@@ -1,6 +1,6 @@
 import { tgpu, d, std, type StorageFlag, type TgpuBuffer, type TgpuRoot } from 'typegpu';
 import { decomposeWorkgroups, dispatchIn, flatWorkgroupIndex } from '../dispatch.ts';
-import { beginRunPass, bindPass } from '../runPass.ts';
+import { beginRunPass, dispatch } from '../runPass.ts';
 import { createPrefixScan } from '../scan/index.ts';
 import type { RunOptions, Sorter } from '../types.ts';
 import { makeCountKernel } from './count.ts';
@@ -178,12 +178,12 @@ export function createRadixSorter<
     run(runOptions?: RunOptions): void {
       const recording = beginRunPass(root.device, runOptions);
       for (const { count, scatter } of passes) {
-        bindPass(count, recording.pass).dispatchWorkgroups(...tileDispatch);
+        dispatch(count, recording.pass, tileDispatch);
         scanPlan.run({ pass: recording.pass });
-        bindPass(scatter, recording.pass).dispatchWorkgroups(...tileDispatch);
+        dispatch(scatter, recording.pass, tileDispatch);
       }
       if (finalCopy) {
-        bindPass(finalCopy, recording.pass).dispatchWorkgroups(...tileDispatch);
+        dispatch(finalCopy, recording.pass, tileDispatch);
       }
       recording.finish();
     },

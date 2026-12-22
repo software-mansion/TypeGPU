@@ -1,4 +1,5 @@
-import { describe, expect, expectTypeOf, it } from 'vitest';
+import { describe, expect, expectTypeOf } from 'vitest';
+import { it } from 'typegpu-testing-utility';
 import {
   vec2f,
   vec2h,
@@ -246,6 +247,24 @@ describe('mod parseResolved test', () => {
       "fn modScalarVec(scalar: f32, vec: vec3f) -> vec3f {
         return (scalar % vec);
       }"
+    `);
+  });
+});
+
+describe('mod on the GPU', () => {
+  it('explains when vector arguments have different types', () => {
+    const mixedPrecision = () => {
+      'use gpu';
+      // @ts-expect-error
+      return mod(d.vec3h(1, 2, 3), d.vec3f(1, 2, 3));
+    };
+
+    expect(() => tgpu.resolve([mixedPrecision])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:mixedPrecision
+      - fn*:mixedPrecision()
+      - fn:mod: Cannot apply operator to vec3h and vec3f: operands must have the same type]
     `);
   });
 });

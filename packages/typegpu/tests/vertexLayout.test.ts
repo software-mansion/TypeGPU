@@ -99,4 +99,20 @@ describe('tgpu.vertexLayout', () => {
   it('throws when trying to use type that has no attribute representation', () => {
     expect(() => tgpu.vertexLayout(d.disarrayOf(d.vec3h))).toThrow();
   });
+
+  it('throws when trying to use complex data types', () => {
+    expect(() => tgpu.vertexLayout(d.arrayOf(d.mat4x4f))).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Unsupported data used in vertex layout: mat4x4f]`,
+    );
+    expect(() =>
+      tgpu.vertexLayout(d.arrayOf(d.arrayOf(d.f32, 2))),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Unsupported data used in vertex layout: arrayOf(f32, 2)]`,
+    );
+    expect(() =>
+      tgpu.vertexLayout(d.disarrayOf(d.unstruct({ pos: d.vec2f, rot: d.mat2x2f }))),
+    ).toThrowErrorMatchingInlineSnapshot(
+      `[Error: Unsupported data used in vertex layout: mat2x2f]`,
+    );
+  });
 });

@@ -20,6 +20,7 @@ declare const tgpu_default: {
   workgroupVar: typeof import('./core/variable/tgpuVariable.ts').workgroupVar;
   vertexLayout: typeof import('./core/vertexLayout/vertexLayout.ts').vertexLayout;
   bindGroupLayout: typeof import('./tgpuBindGroupLayout.ts').bindGroupLayout;
+  bufferRegion: typeof import('./core/buffer/bufferRegion.ts').bufferRegion;
   computeFn: typeof import('./core/function/tgpuComputeFn.ts').computeFn;
   fragmentFn: typeof import('./core/function/tgpuFragmentFn.ts').fragmentFn;
   vertexFn: typeof import('./core/function/tgpuVertexFn.ts').vertexFn;

@@ -29,7 +29,7 @@ pass.end();
 encoder.submit();
 ```
 
-`pipeline.with(encoder)` opens and ends a pass of its own for each draw or dispatch; use it for a pass that runs one pipeline (render pipelines still take `.withColorAttachment(...)`). Open a pass with `beginRenderPass` / `beginComputePass` when several pipelines or draws share it. In a shared pass the pass descriptor owns attachments and timestamp writes: `withColorAttachment`, `withDepthStencilAttachment` and `withTimestampWrites` on the pipeline are ignored there, with a warning. Buffer `clear(encoder)` and `copyFrom(src, encoder)` record into the encoder too (`references/buffers.md`).
+`pipeline.with(encoder)` opens and ends a pass of its own for each draw or dispatch; use it for a pass that runs one pipeline (render pipelines still take `.withColorAttachment(...)`). Open a pass with `beginRenderPass` / `beginComputePass` when several pipelines or draws share it. In a shared pass the pass descriptor owns attachments and timestamp writes: `withColorAttachment`, `withDepthStencilAttachment` and `withTimestampWrites` on the pipeline are ignored there, with a warning. Buffer `clear(encoder)` and `copyFrom(src, encoder)` record into the encoder too (`references/buffers.md`), as do texture `copyFrom(src, encoder)` and `generateMipmaps(base, levels, encoder)` (`references/textures.md`) and `querySet.resolve(encoder)` (`references/timing.md`).
 
 Descriptor conveniences over raw `GPURenderPassDescriptor`:
 
@@ -131,16 +131,17 @@ pass.executeBundles([bundle]);
 
 ## Raw WebGPU interop
 
-Pipelines also accept raw WebGPU encoders via `.with(...)`:
+Pipelines accept raw WebGPU encoders via `.with(...)`, and `root` can wrap them into typed objects:
 
 - `pipeline.with(gpuCommandEncoder)` — TypeGPU opens and ends the needed pass; you finish/submit the encoder.
 - `pipeline.with(gpuRenderPass | gpuComputePass)` — state is applied to the existing pass without ending it; you end it.
 - `pipeline.with(gpuRenderBundleEncoder)` — records draws into the bundle; you finish it.
-- `root.createCommandEncoder(gpuCommandEncoder)` — wraps an encoder other code creates and submits (e.g. a render graph node), so typed passes (`beginRenderPass` / `beginComputePass`) and buffer `clear`/`copyFrom` record into it; you finish/submit it.
+- `root.createCommandEncoder(gpuCommandEncoder)` — wraps a raw command encoder; you finish/submit it.
+- `root.createRenderPass(gpuRenderPass)` / `root.createComputePass(gpuComputePass)` — wraps a raw pass; you end it, and each draw re-applies full state.
 
 Same logging caveat as `finish()`: TypeGPU can't process shader logs or perf callbacks for submissions it doesn't own, and warns in development when they are dropped.
 
-Escape hatch in the other direction: `root.unwrap(encoder)` / `root.unwrap(pass)` return the raw `GPUCommandEncoder` / pass encoder (e.g. for texture copies). Commands recorded raw are invisible to TypeGPU, so after unwrapping a pass, every later typed draw in that pass re-applies its full state.
+Escape hatch in the other direction: `root.unwrap(encoder)` / `root.unwrap(pass)` return the raw `GPUCommandEncoder` / pass encoder (e.g. for buffer-to-texture copies). Commands recorded raw are invisible to TypeGPU, so after unwrapping a pass, every later typed draw in that pass re-applies its full state.
 
 ## Reusable operations in a caller's frame
 

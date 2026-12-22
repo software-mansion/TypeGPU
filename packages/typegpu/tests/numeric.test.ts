@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect } from 'vitest';
+import { it } from 'typegpu-testing-utility';
 import { tgpu, d } from 'typegpu';
 import { UnknownData } from 'typegpu/~internal';
 
@@ -215,5 +216,33 @@ describe('Edge cases', () => {
     expect(() => d.u32(NaN)).toThrowErrorMatchingInlineSnapshot(
       `[Error: Cannot convert value 'NaN' to type u32 because of the Finite Math Assumption (see: https://www.w3.org/TR/WGSL/#finite-math-assumption)]`,
     );
+  });
+});
+
+describe('smallest i32', () => {
+  it('resolves to a valid literal', () => {
+    const direct = () => {
+      'use gpu';
+      return d.i32(-2147483648);
+    };
+    const folded = () => {
+      'use gpu';
+      return d.i32(-2147483647) - 1;
+    };
+    const vector = tgpu.fn([d.i32], d.vec2i)((x) => d.vec2i(x, d.i32(-2147483648)));
+
+    expect(tgpu.resolve([direct, folded, vector])).toMatchInlineSnapshot(`
+      "fn direct() -> i32 {
+        return i32(-2147483648);
+      }
+
+      fn folded() -> i32 {
+        return i32(-2147483648);
+      }
+
+      fn vector(x: i32) -> vec2i {
+        return vec2i(x, i32(-2147483648));
+      }"
+    `);
   });
 });

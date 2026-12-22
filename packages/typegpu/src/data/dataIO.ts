@@ -272,6 +272,15 @@ const dataWriters = {
     dataWriters[schema.inner.type]?.(output, schema, value);
   },
 
+  buffer(output, schema, value) {
+    if (schema.byteSize === 0) {
+      throw new Error('Cannot write using a runtime-sized schema.');
+    }
+    const beginning = output.currentByteOffset;
+    output.writeSlice(bytesOf(value).subarray(0, schema.byteSize));
+    output.seekTo(beginning + schema.byteSize);
+  },
+
   decorated(output, schema, value) {
     const beginning = output.currentByteOffset;
     dataWriters[(schema.inner as AnyData)?.type]?.(output, schema.inner, value);
@@ -453,10 +462,10 @@ const dataWriters = {
   },
   'unorm10-10-10-2'(output, _, value) {
     let packed = 0;
-    packed |= (Math.round(value.x * 1023) & 1023) << 22; // r (10 bits)
-    packed |= (Math.round(value.y * 1023) & 1023) << 12; // g (10 bits)
-    packed |= (Math.round(value.z * 1023) & 1023) << 2; // b (10 bits)
-    packed |= Math.round(value.w * 3) & 3; // a (2 bits)
+    packed |= Math.round(Math.max(0, Math.min(1, value.x)) * 1023) & 1023; // r (10 bits)
+    packed |= (Math.round(Math.max(0, Math.min(1, value.y)) * 1023) & 1023) << 10; // g (10 bits)
+    packed |= (Math.round(Math.max(0, Math.min(1, value.z)) * 1023) & 1023) << 20; // b (10 bits)
+    packed |= (Math.round(Math.max(0, Math.min(1, value.w)) * 3) & 3) << 30; // a (2 bits)
     output.writeUint32(packed);
   },
   'unorm8x4-bgra'(output, _, value) {
@@ -482,6 +491,12 @@ const dataWriters = {
   string,
   (output: ISerialOutput, schema: unknown, value: unknown) => void
 >;
+
+export function bytesOf(value: ArrayBuffer | ArrayBufferView): Uint8Array {
+  return ArrayBuffer.isView(value)
+    ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+    : new Uint8Array(value);
+}
 
 export function writeData<TData extends wgsl.BaseData>(
   output: ISerialOutput,
@@ -667,8 +682,17 @@ const dataReaders = {
     throw new Error('Pointers are not host-shareable');
   },
 
-  atomic(input, schema: wgsl.Atomic): number {
+  atomic(input, schema: wgsl.Atomic): number | wgsl.v2u {
     return readData(input, schema.inner);
+  },
+
+  buffer(input, schema) {
+    if (schema.byteSize === 0) {
+      throw new Error('Cannot read using a runtime-sized schema.');
+    }
+    const bytes = new Uint8Array(schema.byteSize);
+    input.readSlice(bytes, 0, schema.byteSize);
+    return bytes.buffer;
   },
 
   decorated(input, schema: wgsl.Decorated) {
@@ -739,10 +763,10 @@ const dataReaders = {
   sint32x4: (i) => vec4i(i.readInt32(), i.readInt32(), i.readInt32(), i.readInt32()),
   'unorm10-10-10-2'(i) {
     const packed = i.readUint32();
-    const r = (packed >>> 22) / 1023;
-    const g = ((packed >> 12) & 1023) / 1023;
-    const b = ((packed >> 2) & 1023) / 1023;
-    const a = (packed & 3) / 3;
+    const r = (packed & 1023) / 1023;
+    const g = ((packed >>> 10) & 1023) / 1023;
+    const b = ((packed >>> 20) & 1023) / 1023;
+    const a = (packed >>> 30) / 3;
     return vec4f(r, g, b, a);
   },
   'unorm8x4-bgra'(i) {
@@ -817,10 +841,7 @@ export function writeToArrayBuffer<T extends wgsl.BaseData>(
 
   // Fast path: raw byte copy, user guarantees the padded layout
   if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
-    const src =
-      data instanceof ArrayBuffer
-        ? new Uint8Array(data)
-        : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    const src = bytesOf(data);
     const regionSize = endOffset - startOffset;
     if (DEV && src.byteLength !== regionSize) {
       logger.warn(
@@ -864,6 +885,9 @@ export function writeToArrayBuffer<T extends wgsl.BaseData>(
 export function readFromArrayBuffer<T extends wgsl.BaseData>(
   buffer: ArrayBuffer,
   schema: T,
+  offset = 0,
 ): Infer<T> {
-  return readData(new BufferReader(buffer), schema);
+  // Readers align to the start of the buffer they read, which has to be where the data starts
+  const bytes = offset === 0 ? buffer : buffer.slice(offset, offset + sizeOf(schema));
+  return readData(new BufferReader(bytes), schema);
 }

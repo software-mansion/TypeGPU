@@ -1,0 +1,7 @@
+{
+  "title": "Octahedral Impostors",
+  "description": "Renders a field of lit instances that swap from meshes to nearest, blended, or parallax octahedral impostors with distance.",
+  "category": "rendering",
+  "tags": ["3d", "rasterization", "performance", "instancing", "lighting"],
+  "coolFactor": 7
+}

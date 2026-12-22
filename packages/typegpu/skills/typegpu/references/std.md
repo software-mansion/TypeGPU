@@ -23,8 +23,6 @@ std.copy(x)                   // schema-agnostic deep copy (works when exact sch
 std.bitcast(d.u32, d.f32)(x)  // reinterpret bits; any scalar/vector pair of equal size
 ```
 
-The older `std.bitcastU32toF32`, `bitcastU32toI32` and `bitcastF32toU32` are deprecated; use `std.bitcast`.
-
 **Bits** (integer scalars and vectors)
 ```ts
 std.countOneBits  std.countLeadingZeros  std.countTrailingZeros  std.reverseBits
@@ -68,6 +66,13 @@ std.range(end)  std.range(start, end)  std.range(start, end, step)
                       // compile-time integer range for for...of (references/shaders.md)
 ```
 
+**Buffer views** — needs the `buffer_view` extension, not portable yet (`references/buffers.md`)
+```ts
+std.bufferView(schema, buf.$, byteOffset)                      // reference to `schema` at byteOffset
+std.bufferArrayView(d.arrayOf(E), buf.$, byteOffset, byteSize) // runtime-sized array of byteSize bytes
+std.bufferLength(buf.$)                                        // buffer size in bytes
+```
+
 **Texture** — stage and uniformity rules per sampling function: `references/textures.md`
 ```ts
 std.textureSample(view.$, sampler.$, uv)
@@ -105,6 +110,7 @@ std.atomicMin(a, val)     std.atomicMax(a, val)
 std.atomicAnd(a, val)     std.atomicOr(a, val)     std.atomicXor(a, val)
 std.atomicExchange(a, val)
 std.atomicCompareExchangeWeak(a, cmp, val)  // -> { old_value, exchanged }; may fail spuriously, retry in a loop
+std.atomicStoreMin(a, v2u)   std.atomicStoreMax(a, v2u)  // d.atomic(d.vec2u) in storage only, 64-bit unsigned (x low, y high), returns nothing; needs 'atomic-vec2u-min-max'
 ```
 
 **Packing** — the full WGSL set: `pack`/`unpack` × `4x8unorm`, `4x8snorm`, `2x16unorm`, `2x16snorm`, `2x16float`, `4xI8`, `4xU8`, plus `pack4xI8Clamp`/`pack4xU8Clamp` and `dot4I8Packed`/`dot4U8Packed`
@@ -129,7 +135,8 @@ std.isBeingTranspiled()        // true while a 'use gpu' function is generated; 
 std.getTargetShaderLanguage()  // 'wgsl' ('glsl' with @typegpu/gl) during generation, undefined otherwise
 std.getShaderStage()           // 'vertex' | 'fragment' | 'compute' | undefined
 std.extensionEnabled('f16')    // WGSL extension enabled for this shader: 'f16', 'subgroups',
-                               // 'clip_distances', 'dual_source_blending', 'primitive_index'
+                               // 'clip_distances', 'dual_source_blending', 'primitive_index',
+                               // 'atomic_vec2u_min_max'
 std.isKnownAtComptime(value)   // value fixed during generation (captured JS value, slot, fixed array length)
 std.typeOf(value)              // schema of value in the generated shader; GPU-only, compare it immediately
 ```

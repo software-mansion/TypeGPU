@@ -1,7 +1,8 @@
 import * as tinyest from 'tinyest';
 import { stitch } from '../core/resolve/stitch.ts';
 import { arrayOf } from '../data/array.ts';
-import { type AnyData, UnknownData, unptr } from '../data/dataTypes.ts';
+import { isWgslBuffer, type WgslBuffer } from '../data/buffer.ts';
+import { type AnyData, UnknownData, undecorate, unptr } from '../data/dataTypes.ts';
 import { bool, i32, u32 } from '../data/numeric.ts';
 import { vec2u, vec3u, vec4u } from '../data/vector.ts';
 import {
@@ -14,7 +15,7 @@ import {
   type Snippet,
 } from '../data/snippet.ts';
 import * as wgsl from '../data/wgslTypes.ts';
-import { invariant, ResolutionError } from '../errors.ts';
+import { invariant, ResolutionError, WgslTypeError } from '../errors.ts';
 import { getName } from '../shared/meta.ts';
 import {
   $gpuCallable,
@@ -41,6 +42,7 @@ import {
   coerceToSnippet,
   concretize,
   numericLiteralToSnippet,
+  TemplateLiteralExpression,
 } from './generationHelpers.ts';
 import { Swizzle } from './swizzle.ts';
 import { accessIndex } from './accessIndex.ts';
@@ -48,7 +50,9 @@ import { accessProp } from './accessProp.ts';
 import type {
   ShaderGenerator,
   ConstantDefinitionOptions,
+  FunctionDeclarationOptions,
   FunctionDefinitionOptions,
+  OmittedParam,
   VariableDefinitionOptions,
   BinaryOperator,
   ResolvedStatement,
@@ -74,7 +78,7 @@ import type { VariableScope } from '../core/variable/tgpuVariable.ts';
 import { DEV } from '../shared/env.ts';
 import { logger } from '../tgpuLogger.ts';
 import { TgpuDeclareImpl } from '../core/declare/tgpuDeclare.ts';
-import { fail } from './fail.ts';
+import { failResolution } from './failResolution.ts';
 import { isWgslComparisonSampler, isWgslSampler } from '../data/sampler.ts';
 import { isWgslExternalTexture, isWgslStorageTexture, isWgslTexture } from '../data/texture.ts';
 
@@ -156,7 +160,7 @@ const unaryOpCodeToCodegen = {
   void: () => snip(undefined, wgsl.Void, 'constant', false),
   '!': (ctx: ResolutionCtx, [argExpr]: Snippet[]) => {
     if (argExpr === undefined) {
-      fail('The unary operator `!` expects 1 argument, but 0 were provided.', argExpr);
+      failResolution('The unary operator `!` expects 1 argument, but 0 were provided.', argExpr);
     }
 
     const knownArg = asComptime(argExpr);
@@ -167,7 +171,7 @@ const unaryOpCodeToCodegen = {
     const argStr = ctx.resolveSnippet(argExpr).value;
 
     if (!wgsl.isBool(argExpr.dataType)) {
-      fail(
+      failResolution(
         `Unary operator ! requires boolean operand. Got '${stringifySnippet(argExpr)}' of type ${String(argExpr.dataType)}.${
           wgsl.isVecBool(argExpr.dataType)
             ? ` For component-wise negation, use 'std.${not.toString()}'.`
@@ -266,6 +270,7 @@ export class WgslGenerator implements ShaderGenerator {
     [_, statementNodes]: tinyest.Block,
     allowInlining: boolean,
     externalMap?: ExternalMap,
+    omittedParams?: readonly OmittedParam[],
   ): ResolvedStatement {
     this.ctx.pushBlockScope();
 
@@ -285,6 +290,12 @@ export class WgslGenerator implements ShaderGenerator {
       let definesInNearestScope = false;
       let endsWithControlFlow: ResolvedStatement['endsWithControlFlow'];
       this.ctx.indent();
+      for (const statement of this._omittedParams(omittedParams ?? [])) {
+        if (statement.code.length > 0) {
+          body += `${statement.code}\n`;
+        }
+        definesInNearestScope ||= statement.definesInNearestScope ?? false;
+      }
       for (const statementNode of statementNodes) {
         const statement = this._statement(statementNode);
         if (statement.code.length > 0) {
@@ -330,6 +341,34 @@ export class WgslGenerator implements ShaderGenerator {
     }
   }
 
+  /**
+   * Makes parameters omitted at the call site available in the function body.
+   * Default values are declared at the top of the function body, just like local
+   * variables would be, while parameters without a default are comptime-known `undefined`.
+   */
+  protected _omittedParams(omittedParams: readonly OmittedParam[]): ResolvedStatement[] {
+    return omittedParams.map(({ name, default: expression }) => {
+      const snippet = expression === undefined ? undefined : this._expression(expression);
+
+      // No default value, or an explicit `= undefined`
+      if (expression === undefined || snippet === undefined || isUndefinedSnippet(snippet)) {
+        this.ctx.defineVariable(name, snip(undefined, wgsl.Void, 'constant', false));
+        return { code: '', definesInNearestScope: false };
+      }
+
+      if (snippet.dataType === UnknownData || wgsl.isVoid(snippet.dataType)) {
+        const exprStr = stringifyNode(expression);
+        throw new WgslTypeError(
+          `Default value '${exprStr}' of parameter '${name}' is invalid, cannot determine WGSL type of '${exprStr}'${schemaWrappingSuggestion(name, exprStr, snippet.value)}`,
+        );
+      }
+
+      // Bound with the same origin as an argument passed at the call site, so that the
+      // parameter is equally immutable no matter if it was passed or omitted.
+      return this._constDeclaration(name, expression, snippet, /* origin */ 'argument');
+    });
+  }
+
   protected _blockStatement(block: tinyest.Block, externalMap?: ExternalMap): ResolvedStatement {
     const { code, ...properties } = this._block(block, /* allowInlining */ true, externalMap);
 
@@ -368,14 +407,10 @@ export class WgslGenerator implements ShaderGenerator {
   protected _identifier(idNode: tinyest.Identifier): Snippet {
     const id = extractId(idNode);
     invariant(id, 'Expected identifier to not be empty');
-    if (id === 'undefined') {
-      return snip(undefined, wgsl.Void, 'constant', false);
-    }
-
     const res = this.ctx.getById(id);
 
     if (!res) {
-      fail(`Identifier '${id}' not found.`, idNode);
+      failResolution(`Identifier '${id}' not found.`, idNode);
     }
 
     return res;
@@ -450,15 +485,19 @@ export class WgslGenerator implements ShaderGenerator {
           return undefined;
         }
 
-        const converted = args.map((s, idx) => {
-          const argType = shellless.argTypes[idx] as wgsl.BaseData;
-          return tryConvertSnippet(this.ctx, s, argType, /* verbose */ false);
+        const converted = args.flatMap((s, idx) => {
+          const argType = shellless.argTypes[idx];
+          if (argType === undefined || wgsl.isVoid(argType)) {
+            // Omitted, the parameter's default value is used instead
+            return [];
+          }
+          return [tryConvertSnippet(this.ctx, s, argType, /* verbose */ false)];
         });
 
         return this.ctx.withResetIndentLevel(() => {
           const snippet = this.ctx.resolve(shellless);
           return snip(
-            stitch`${snippet.value}(${converted})`,
+            this.emitCall(snippet.value, [], converted),
             snippet.dataType,
             /* origin */ 'runtime',
           );
@@ -516,7 +555,7 @@ export class WgslGenerator implements ShaderGenerator {
     }
 
     if (callee === constant) {
-      fail(
+      failResolution(
         'Constants cannot be defined within TypeGPU function scope. To address this, move the constant definition outside the function scope.',
         calleeSnippet,
       );
@@ -524,7 +563,7 @@ export class WgslGenerator implements ShaderGenerator {
 
     if (isInfixDispatch(callee)) {
       if (!args[0]) {
-        fail(
+        failResolution(
           `An infix operator '${getName(callee.operator)}' was called without any arguments`,
           calleeSnippet,
         );
@@ -583,7 +622,7 @@ export class WgslGenerator implements ShaderGenerator {
       (prop) => Math[prop as keyof typeof Math] === callee,
     );
     if (maybeMathMethod) {
-      fail(
+      failResolution(
         `Unsupported Math functionality 'Math.${maybeMathMethod}()'. Use an std alternative, or implement the function manually.`,
         calleeSnippet,
       );
@@ -593,10 +632,13 @@ export class WgslGenerator implements ShaderGenerator {
       (prop) => console[prop as keyof typeof console] === callee,
     );
     if (maybeConsoleMethod) {
-      fail(`Unsupported console functionality 'console.${maybeConsoleMethod}()'.`, calleeSnippet);
+      failResolution(
+        `Unsupported console functionality 'console.${maybeConsoleMethod}()'.`,
+        calleeSnippet,
+      );
     }
 
-    fail(
+    failResolution(
       `Function '${
         getName(callee) ?? (calleeSnippet ? stringifySnippet(calleeSnippet) : String(callee))
       }' is not marked with the 'use gpu' directive and cannot be used in a shader`,
@@ -626,12 +668,20 @@ export class WgslGenerator implements ShaderGenerator {
       const knownLhs = asComptime(lhsExpr);
       if (knownLhs) {
         const castToBool = wgsl.isBool(this.ctx.expectedType);
-        const evalRhs = op === '&&' ? knownLhs.value : !knownLhs.value;
+        const evalRhs =
+          op === '&&'
+            ? knownLhs.value
+            : op === '||'
+              ? !knownLhs.value
+              : knownLhs.value === null || knownLhs.value === undefined;
 
         if (!evalRhs) {
-          return castToBool
-            ? snip(op === '||', bool, 'constant', false)
-            : coerceToSnippet(knownLhs.value);
+          if (!castToBool) {
+            return coerceToSnippet(knownLhs.value);
+          }
+          // `??` keeps a non-nullish lhs as it is, falsy or not, so its truthiness decides
+          const result = op === '??' ? Boolean(knownLhs.value) : op === '||';
+          return snip(result, bool, 'constant', false);
         }
 
         const rhsExpr = this._expression(rhs);
@@ -643,7 +693,7 @@ export class WgslGenerator implements ShaderGenerator {
         }
 
         if (rhsExpr.dataType === UnknownData) {
-          fail(
+          failResolution(
             `Right-hand side '${stringifySnippet(rhsExpr)}' of '${op}' is of unknown type.`,
             expression,
           );
@@ -653,25 +703,30 @@ export class WgslGenerator implements ShaderGenerator {
         return castToBool ? tryConvertSnippet(this.ctx, rhsExpr, bool, false) : rhsExpr;
       }
 
+      // A runtime value is never null or undefined, so `??` never reaches its rhs
+      if (op === '??') {
+        return lhsExpr;
+      }
+
       const rhsExpr = this._expression(rhs);
 
       // they are not known at comptime
       if (lhsExpr.dataType === UnknownData) {
-        fail(
+        failResolution(
           `Left-hand side '${stringifySnippet(lhsExpr)}' of '${op}' is of unknown type.`,
           expression,
         );
       }
 
       if (!asComptime(rhsExpr) && rhsExpr.dataType === UnknownData) {
-        fail(
+        failResolution(
           `Right-hand side '${stringifySnippet(rhsExpr)}' of '${op}' is of unknown type.`,
           expression,
         );
       }
 
       if (!wgsl.isBool(lhsExpr.dataType) || !wgsl.isBool(rhsExpr.dataType)) {
-        fail(
+        failResolution(
           `Logical expression '${stringifyNode(expression)}' requires boolean operands. Got '${String(lhsExpr.dataType)}' and '${String(rhsExpr.dataType)}'.`,
           expression,
         );
@@ -694,14 +749,14 @@ export class WgslGenerator implements ShaderGenerator {
     }
 
     if (expression[0] === NODE.assignmentExpr) {
-      fail(
+      failResolution(
         `'${stringifyNode(expression)}' is invalid because assignment is only allowed as a standalone statement.`,
         expression,
       );
     }
 
     if (expression[0] === NODE.postUpdate) {
-      fail(
+      failResolution(
         `'${stringifyNode(expression)}' is invalid because update is only allowed as a statement.`,
         expression,
       );
@@ -732,7 +787,10 @@ export class WgslGenerator implements ShaderGenerator {
 
       const accessed = accessProp(target, property);
       if (!accessed) {
-        fail(`Property '${property}' not found on '${stringifyNode(targetNode)}'`, expression);
+        failResolution(
+          `Property '${property}' not found on '${stringifyNode(targetNode)}'`,
+          expression,
+        );
       }
       return accessed;
     }
@@ -748,7 +806,7 @@ export class WgslGenerator implements ShaderGenerator {
 
       const accessed = accessIndex(target, property);
       if (!accessed) {
-        fail(
+        failResolution(
           `Index access '${stringifyNode(expression)}' is invalid. If the value is an array, to address this, consider one of the following approaches: (1) declare the array using 'tgpu.const', (2) store the array in a buffer, or (3) define the array within the GPU function scope.`,
           expression,
         );
@@ -788,7 +846,7 @@ export class WgslGenerator implements ShaderGenerator {
           const argType = strictSignature.argTypes[i];
           if (!argType) {
             const length = strictSignature.argTypes.length;
-            fail(
+            failResolution(
               `Call '${stringifyNode(expression)}' is invalid, the function expected at most ${length} argument${length === 1 ? '' : 's'}`,
               expression,
             );
@@ -816,7 +874,7 @@ export class WgslGenerator implements ShaderGenerator {
         const key = this._resolveObjectPropertyKey(prop);
         const dupProp = seenKeys.get(key);
         if (dupProp) {
-          fail(
+          failResolution(
             `Duplicate object property key found: '${stringifyObjectProperty(dupProp)}' and '${stringifyObjectProperty(prop)}'.`,
             expression,
           );
@@ -841,7 +899,7 @@ export class WgslGenerator implements ShaderGenerator {
             // Generating the expression and inferring the type instead
             expr = this._expression(value);
             if (expr.dataType === UnknownData) {
-              fail(
+              failResolution(
                 `Value '${stringifySnippet(expr)}' of property '${key}' in object literal is of unknown type.`,
                 expression,
               );
@@ -896,7 +954,10 @@ The generated shader will omit it, so its runtime side effects will not occur.`,
 
         for (const key of Object.keys(structType.propTypes)) {
           if (entries[key] === undefined) {
-            fail(`Missing property ${key} in object literal for struct ${structType}`, expression);
+            failResolution(
+              `Missing property ${key} in object literal for struct ${structType}`,
+              expression,
+            );
           }
         }
 
@@ -929,7 +990,7 @@ The generated shader will evaluate them in declaration order.`,
         );
       }
 
-      fail(
+      failResolution(
         `No target type could be inferred for object '${stringifyNode(expression)}', please wrap the object in the corresponding schema.`,
         expression,
       );
@@ -948,7 +1009,7 @@ The generated shader will evaluate them in declaration order.`,
         values = valueNodes.map((value) => this._expressionWithTypeConversion(value, elemType));
         // Since it's an expected type, we enforce the length
         if (values.length !== arrType.elementCount) {
-          fail(
+          failResolution(
             `Cannot create value of type '${arrType}' from an array of length: ${values.length}`,
             expression,
           );
@@ -958,12 +1019,12 @@ The generated shader will evaluate them in declaration order.`,
         const valuesSnippets = valueNodes.map((value) => this._expression(value));
 
         if (valuesSnippets.length === 0) {
-          fail('Cannot infer the type of an empty array literal.', expression);
+          failResolution('Cannot infer the type of an empty array literal.', expression);
         }
 
         const converted = convertToCommonType(this.ctx, valuesSnippets);
         if (!converted) {
-          fail(
+          failResolution(
             `Values '${stringifyNode(expression)}' cannot be automatically converted to a common type. Consider wrapping the array in an appropriate schema`,
             expression,
           );
@@ -1010,7 +1071,7 @@ The generated shader will evaluate them in declaration order.`,
           (isStoredInMemory(consequent) && !wgsl.isNaturallyEphemeral(consequent.dataType)) ||
           (isStoredInMemory(alternative) && !wgsl.isNaturallyEphemeral(alternative.dataType))
         ) {
-          fail(
+          failResolution(
             `Ternary operator '${stringifyNode(expression)}' is invalid. For more complex branching, please use 'std.select' or if/else statements.`,
             expression,
           );
@@ -1030,8 +1091,33 @@ The generated shader will evaluate them in declaration order.`,
       return snip(expression[1], UnknownData, /* origin */ 'constant', false);
     }
 
+    if (expression[0] === NODE.templateLiteral) {
+      const [_, quasis, expressions] = expression;
+      const expressionsSnippets = expressions.map((expr) => this._expression(expr));
+      const allConstant = expressionsSnippets.every((value) => value.origin === 'constant');
+
+      const quasisSnippets = quasis.map((quasi) =>
+        snip(quasi, UnknownData, /* origin */ 'constant', false),
+      );
+
+      const values = quasisSnippets.flatMap((quasi, i) => {
+        const expr = expressionsSnippets[i];
+        if (expr) {
+          return [quasi, expr];
+        }
+        return [quasi];
+      });
+
+      return snip(
+        new TemplateLiteralExpression(values),
+        UnknownData,
+        /* origin */ allConstant ? 'constant' : 'runtime',
+        values.some((v) => v.possibleSideEffects),
+      );
+    }
+
     if (expression[0] === NODE.preUpdate) {
-      fail('Cannot use pre-updates in TypeGPU functions.', expression);
+      failResolution('Cannot use pre-updates in TypeGPU functions.', expression);
     }
 
     if (expression[0] === NODE.nullLiteral) {
@@ -1054,6 +1140,11 @@ The generated shader will evaluate them in declaration order.`,
   }
 
   public declareGlobalVar(options: VariableDefinitionOptions): ResolvedSnippet {
+    const inner = undecorate(options.dataType);
+    if (isWgslBuffer(inner)) {
+      assertBufferScope(inner, options.scope);
+    }
+
     let pre = '';
 
     if (options.group !== undefined) {
@@ -1080,13 +1171,22 @@ The generated shader will evaluate them in declaration order.`,
     return snip(options.id, options.dataType, options.scope);
   }
 
+  public declareFunction(options: FunctionDeclarationOptions): void {
+    this.ctx.addDeclaration(options.code, options.id);
+  }
+
   public functionDefinition(options: FunctionDefinitionOptions): string {
     // Function body
     invariant(
       this.ctx.blockDepth === functionInitialBlockDepth - 1,
       `Expecting exactly ${functionInitialBlockDepth - 1} block(s) before going into the first function block scope`,
     );
-    let body = this._block(options.body, /* allowInlining */ false);
+    let body = this._block(
+      options.body,
+      /* allowInlining */ false,
+      /* externalMap */ undefined,
+      options.omittedParams,
+    );
     const scope = this.ctx.topFunctionScope;
     invariant(scope, 'Expected function scope to be present');
     if (scope.placeholderForVariable.size > 0) {
@@ -1165,7 +1265,7 @@ The generated shader will evaluate them in declaration order.`,
 
   public numericLiteral(value: number, schema: wgsl.BaseData): ResolvedSnippet {
     if (!Number.isFinite(value)) {
-      fail(
+      failResolution(
         `Value '${value}' (${schema.type}) cannot be resolved due to WGSL's Finite Math Assumption (see: https://www.w3.org/TR/WGSL/#finite-math-assumption). This value might be a result of a comptime-evaluated operation.`,
       );
     }
@@ -1177,6 +1277,9 @@ The generated shader will evaluate them in declaration order.`,
       return snip(`${value}u`, schema, /* origin */ 'constant', false);
     }
     if (schema.type === 'i32') {
+      if (value === -(2 ** 31)) {
+        return snip(`i32(${value})`, schema, /* origin */ 'constant', false);
+      }
       return snip(`${value}i`, schema, /* origin */ 'constant', false);
     }
 
@@ -1219,18 +1322,39 @@ The generated shader will evaluate them in declaration order.`,
     const rhsExpr = this._expression(rhs);
 
     if (rhsExpr.value instanceof RefOperator) {
-      fail(
+      failResolution(
         `Cannot assign a ref to an existing variable '${stringifyNode(lhs)}', define a new variable instead.`,
         expression,
       );
     }
 
     if (op === '==') {
-      fail('Please use the === operator instead of ==', expression);
+      failResolution('Please use the === operator instead of ==', expression);
     }
 
     if (op === '!=') {
-      fail('Please use the !== operator instead of !=', expression);
+      failResolution('Please use the !== operator instead of !=', expression);
+    }
+
+    const lhsVoid = wgsl.isVoid(lhsExpr.dataType);
+    const rhsVoid = wgsl.isVoid(rhsExpr.dataType);
+    if ((op === '===' || op === '!==') && (lhsVoid || rhsVoid)) {
+      // Comparing against `undefined` (e.g. an omitted optional parameter) is known at comptime,
+      // since values with a WGSL type are never `undefined`.
+      if (lhsExpr.possibleSideEffects) {
+        const lhsStr = stringifySnippet(lhsExpr);
+        throw new Error(
+          `Cannot compare '${lhsStr}' and '${stringifySnippet(rhsExpr)}', because it would omit '${lhsStr}' side-effects`,
+        );
+      }
+      if (rhsExpr.possibleSideEffects) {
+        const rhsStr = stringifySnippet(rhsExpr);
+        throw new Error(
+          `Cannot compare '${stringifySnippet(lhsExpr)}' and '${rhsStr}', because it would omit '${rhsStr}' side-effects`,
+        );
+      }
+
+      return snip((lhsVoid === rhsVoid) === (op === '==='), bool, 'constant', false);
     }
 
     const stdBinaryRelationalOp = binaryRelationalOpToStdMap[op];
@@ -1249,7 +1373,7 @@ The generated shader will evaluate them in declaration order.`,
 
       if (typeof left !== 'number' || typeof right !== 'number') {
         const bothVectors = wgsl.isVec(lhsExpr.dataType) && wgsl.isVec(rhsExpr.dataType);
-        fail(
+        failResolution(
           `Comparison '${stringifyNode(expression)}' requires numeric operands.${
             bothVectors ? ` For component-wise comparison, use 'std.${stdBinaryRelationalOp}'.` : ''
           }`,
@@ -1270,14 +1394,14 @@ The generated shader will evaluate them in declaration order.`,
     }
 
     if (lhsExpr.dataType === UnknownData) {
-      fail(
+      failResolution(
         `Left-hand side '${stringifySnippet(lhsExpr)}' of '${op}' is of unknown type.`,
         expression,
       );
     }
 
     if (rhsExpr.dataType === UnknownData) {
-      fail(
+      failResolution(
         `Right-hand side '${stringifySnippet(rhsExpr)}' of '${op}' is of unknown type.`,
         expression,
       );
@@ -1294,7 +1418,7 @@ The generated shader will evaluate them in declaration order.`,
     if (bitShiftOps.includes(op)) {
       const lhsDataType = lhsExpr.dataType;
       if (!wgsl.isInteger(lhsDataType) && !wgsl.isIntegerVec(lhsDataType)) {
-        fail(
+        failResolution(
           `Expression: ${stringifyNode(expression)}\nLeft-hand side of '${op}' must be an integer or vector of integers.\nGot ${this.ctx.resolve(lhsDataType).value}.`,
           expression,
         );
@@ -1303,7 +1427,7 @@ The generated shader will evaluate them in declaration order.`,
       const lhsPrimitive = wgsl.isVec(lhsDataType) ? lhsDataType.primitive : lhsDataType;
 
       if (['>>>', '>>>='].includes(op) && lhsPrimitive.type !== 'u32') {
-        fail(
+        failResolution(
           `Expression: ${stringifyNode(expression)}\nLeft-hand side of '${op}' must be an unsigned integer or vector of unsigned integers.\nGot ${this.ctx.resolve(lhsDataType).value}.\nUse ${op.slice(1)} instead.`,
           expression,
         );
@@ -1341,7 +1465,7 @@ The generated shader will evaluate them in declaration order.`,
       this.tryMarkModified(lhs);
       // Compound assignment operators are okay, e.g. +=, -=, *=, /=, ...
       if (op === '=' && isStoredInMemory(rhsExpr) && !wgsl.isNaturallyEphemeral(rhsExpr.dataType)) {
-        fail(
+        failResolution(
           `'${stringifyNode(expression)}' is invalid, because references cannot be assigned.`,
           expression,
           [
@@ -1361,7 +1485,7 @@ The generated shader will evaluate them in declaration order.`,
 
       if (!correctOperandTypes) {
         const bothVectors = wgsl.isVec(convLhs.dataType) && wgsl.isVec(convRhs.dataType);
-        fail(
+        failResolution(
           `Comparison '${stringifyNode(expression)}' requires numeric${equalityCheck ? ' or boolean' : ''} operands. Got '${String(convLhs.dataType)}' and '${String(convRhs.dataType)}'.${
             bothVectors ? ` For component-wise comparison, use 'std.${stdBinaryRelationalOp}'.` : ''
           }`,
@@ -1371,7 +1495,7 @@ The generated shader will evaluate them in declaration order.`,
     }
 
     if (UNSUPPORTED_OPS.includes(op)) {
-      fail(`The \`${op}\` operator is unsupported in TypeGPU functions.`, expression);
+      failResolution(`The \`${op}\` operator is unsupported in TypeGPU functions.`, expression);
     }
 
     return snip(
@@ -1408,7 +1532,10 @@ The generated shader will evaluate them in declaration order.`,
       }
 
       if (returnSnippet.value instanceof RefOperator) {
-        fail(`Cannot return '${stringifyNode(returnNode)}' because it is a d.ref`, statement);
+        failResolution(
+          `Cannot return '${stringifyNode(returnNode)}' because it is a d.ref`,
+          statement,
+        );
       }
 
       // Arguments cannot be returned from functions without copying. A simple example why is:
@@ -1429,7 +1556,7 @@ The generated shader will evaluate them in declaration order.`,
         // is giving up ownership of all references anyway.
         this.ctx.topFunctionScope?.functionType === 'normal'
       ) {
-        fail(
+        failResolution(
           `'${stringifyNode(statement)}' is invalid, cannot return references to arguments. Copy the argument before returning it.`,
           statement,
         );
@@ -1445,7 +1572,7 @@ The generated shader will evaluate them in declaration order.`,
       ) {
         const str = stringifyNode(returnNode);
         const typeStr = this.ctx.resolve(unptr(returnSnippet.dataType)).value;
-        fail(`'return ${str};' is invalid, cannot return references.`, statement, [
+        failResolution(`'return ${str};' is invalid, cannot return references.`, statement, [
           `Try 'return ${typeStr}(${str});' instead.`,
         ]);
       }
@@ -1472,7 +1599,7 @@ The generated shader will evaluate them in declaration order.`,
     const rawId = extractId(rawIdNode);
 
     if (eqNode === undefined) {
-      fail(
+      failResolution(
         `'${stringifyNode(statement)}' is invalid because all variables need initializers.`,
         statement,
       );
@@ -1482,7 +1609,7 @@ The generated shader will evaluate them in declaration order.`,
 
     if (eq.value instanceof RefOperator) {
       const rhsStr = stringifyNode(eqNode);
-      fail(
+      failResolution(
         `'let ${rawId} = ${rhsStr}' is invalid, cannot initialize 'let' variables with d.ref()`,
         statement,
         [`- Try 'const ${rawId} = ${rhsStr}'.`],
@@ -1494,7 +1621,7 @@ The generated shader will evaluate them in declaration order.`,
     if (definitionDataType === UnknownData || wgsl.isVoid(definitionDataType)) {
       const rhsStr = stringifyNode(eqNode);
       const declaration = `let ${rawId}`;
-      fail(
+      failResolution(
         `'${declaration} = ${rhsStr}' is invalid, cannot determine WGSL type of '${rhsStr}'${schemaWrappingSuggestion(declaration, rhsStr, eq.value)}`,
         statement,
       );
@@ -1503,7 +1630,7 @@ The generated shader will evaluate them in declaration order.`,
     if (isHandleData(definitionDataType)) {
       // Handles cannot be reassigned, so only `const` aliases make sense
       const rhsStr = stringifyNode(eqNode);
-      fail(
+      failResolution(
         `'let ${rawId} = ${rhsStr}' is invalid, because textures and samplers cannot be assigned to 'let' variable declarations.`,
         statement,
         [`- Try 'const ${rawId} = ${rhsStr}' instead.`],
@@ -1515,7 +1642,7 @@ The generated shader will evaluate them in declaration order.`,
       const rhsStr = stringifyNode(eqNode);
       const rhsTypeStr = this.ctx.resolve(unptr(eq.dataType)).value;
 
-      fail(
+      failResolution(
         `'let ${rawId} = ${rhsStr}' is invalid, because references cannot be assigned to 'let' variable declarations.`,
         statement,
         [
@@ -1556,21 +1683,32 @@ The generated shader will evaluate them in declaration order.`,
     const rawId = extractId(rawIdNode);
 
     if (eqNode === undefined) {
-      fail(
+      failResolution(
         `'${stringifyNode(statement)}' is invalid because all variables need initializers.`,
         statement,
       );
     }
 
-    const eq = this._expression(eqNode);
+    return this._constDeclaration(rawId, eqNode, this._expression(eqNode));
+  }
 
+  /**
+   * Declares `const <rawId> = <eqNode>;`, where `eq` is the already generated `eqNode`.
+   * @param originOverride The origin to bind `rawId` with, instead of the one inferred from `eq`.
+   */
+  protected _constDeclaration(
+    rawId: string,
+    eqNode: tinyest.Expression,
+    eq: Snippet,
+    originOverride?: Origin,
+  ): ResolvedStatement {
     if (eq.value instanceof RefOperator) {
       // We're assigning a newly created `d.ref()`
       if (eq.value.addressable) {
         const refStr = stringifyNode(eqNode);
-        fail(
+        failResolution(
           `'const ${rawId} = ${refStr}' is invalid, cannot store ${refStr} in a variable if it references another value. Copy the value passed into d.ref() instead, or inline ${refStr}.`,
-          statement,
+          eqNode,
         );
       }
       // Unwrapping the ref, and storing the value it was created from in a new variable
@@ -1598,9 +1736,9 @@ The generated shader will evaluate them in declaration order.`,
     if (definitionDataType === UnknownData || wgsl.isVoid(definitionDataType)) {
       const rhsStr = stringifyNode(eqNode);
       const declaration = `const ${rawId}`;
-      fail(
+      failResolution(
         `'${declaration} = ${rhsStr}' is invalid, cannot determine WGSL type of '${rhsStr}'${schemaWrappingSuggestion(declaration, rhsStr, eq.value)}`,
-        statement,
+        eqNode,
       );
     }
 
@@ -1635,14 +1773,14 @@ The generated shader will evaluate them in declaration order.`,
       varType = '<deferred>';
       varOrigin = 'local-def';
     } else {
-      return this._aliasConstStatement(rawId, eqNode, eq);
+      return this._aliasConstStatement(rawId, eqNode, eq, originOverride);
     }
 
     const concreteType = concretize(definitionDataType);
     const snippet = snip(
       this.ctx.makeUniqueIdentifier(rawId, 'block'),
       concreteType,
-      /* origin */ varOrigin,
+      /* origin */ originOverride ?? varOrigin,
       false,
     );
     this.ctx.defineVariable(rawId, snippet);
@@ -1690,6 +1828,7 @@ The generated shader will evaluate them in declaration order.`,
     rawId: string,
     eqNode: tinyest.Expression,
     eq: Snippet,
+    originOverride?: Origin,
   ): ResolvedStatement {
     // Assigning a reference to a `const` variable means we store the pointer
     // of the rhs.
@@ -1712,8 +1851,8 @@ The generated shader will evaluate them in declaration order.`,
     const snippet = snip(
       this.ctx.makeUniqueIdentifier(rawId, 'block'),
       concreteType,
-      // we pass on the origin
-      /* origin */ eq.origin,
+      // we pass on the origin, unless overridden (e.g. omitted parameters behave like arguments)
+      /* origin */ originOverride ?? eq.origin,
       false,
     );
     this.ctx.defineVariable(rawId, snippet);
@@ -1738,7 +1877,7 @@ The generated shader will evaluate them in declaration order.`,
     }
 
     if (isId(statement) || isBool(statement)) {
-      fail(
+      failResolution(
         `Expression statements like '${stringifyNode(statement)};' are forbidden in WGSL. Remove the statement, or use the result in code (for example, assign it to a variable).`,
         statement,
       );
@@ -1861,7 +2000,7 @@ ${this.ctx.pre}else ${alternate}`,
       const [_, loopVar, iterable, body] = statement;
 
       if (loopVar[0] !== NODE.const) {
-        fail('Only `for (const ... of ... )` loops are supported', statement);
+        failResolution('Only `for (const ... of ... )` loops are supported', statement);
       }
 
       this.tryMarkModified(iterable); // overly-defensive, but let's not tempt fate
@@ -1881,7 +2020,10 @@ ${this.ctx.pre}else ${alternate}`,
         if (shouldUnroll) {
           const knownEnd = asComptime(range.end);
           if (!knownEnd) {
-            fail('Cannot unroll loop. Length of iterable is unknown at comptime.', statement);
+            failResolution(
+              'Cannot unroll loop. Length of iterable is unknown at comptime.',
+              statement,
+            );
           }
           const { value } = iterableSnippet;
 
@@ -1902,7 +2044,7 @@ ${this.ctx.pre}else ${alternate}`,
             asComptime(e) === undefined &&
             !wgsl.isNaturallyEphemeral(e.dataType);
           if (elements.some(constructedInPlace)) {
-            fail(
+            failResolution(
               `Cannot unroll '${stringifyNode(iterable)}'. The elements of iterable are constructed in place but are not value types.`,
               statement,
             );
@@ -2042,7 +2184,10 @@ ${this.ctx.pre}else ${alternate}`,
       caseExprs = caseExprs.map(([test, consequent]) => {
         // TODO(#3148): Remove this throw.
         if (test !== switchDefault && test.dataType === UnknownData) {
-          fail(`Failed to convert one of the switch tests to '${switchType.type}'`, statement);
+          failResolution(
+            `Failed to convert one of the switch tests to '${switchType.type}'`,
+            statement,
+          );
         }
         const convertedTest =
           test === switchDefault ? test : tryConvertSnippet(this.ctx, test, [switchType]);
@@ -2086,7 +2231,7 @@ ${this.ctx.pre}else ${alternate}`,
           if (!isConstant(testExpr)) {
             const testNode = cases[i]?.[0];
             invariant(testNode, `Expected node to be not nullish.`);
-            fail(
+            failResolution(
               `All of switch tests must be constant.
 Test '${stringifyNode(testNode)}' is not constant, making the following switch statement invalid.
 This error may be caused by an implicit conversion.
@@ -2106,7 +2251,7 @@ ${stringifyNode(statement)}`,
           .forEach(([_, consequent]) => {
             const last = consequent.at(-1);
             if (last && !last.endsWithControlFlow) {
-              fail(
+              failResolution(
                 `Switch statement cannot have non-trivial fallthrough.
 The following switch statement is invalid:
 ${stringifyNode(statement)}`,
@@ -2142,7 +2287,7 @@ ${stringifyNode(statement)}`,
 
     if (statement[0] === NODE.continue) {
       if (this.#unrollingChain.length > 0) {
-        fail('Cannot unroll loop containing `continue`', statement);
+        failResolution('Cannot unroll loop containing `continue`', statement);
       }
       return {
         code: `${this.ctx.pre}continue;`,
@@ -2153,7 +2298,7 @@ ${stringifyNode(statement)}`,
 
     if (statement[0] === NODE.break) {
       if (this.#unrollingChain.length > 0) {
-        fail('Cannot unroll loop containing `break`', statement);
+        failResolution('Cannot unroll loop containing `break`', statement);
       }
       return {
         code: `${this.ctx.pre}break;`,
@@ -2173,7 +2318,7 @@ ${stringifyNode(statement)}`,
     ) {
       // `memberAccess` is allowed for raw code snippets, `indexAccess` is allowed for consistency.
       // `stringLiteral` is forbidden by our injection prevention anyway.
-      fail(
+      failResolution(
         `Expression statements like '${stringifyNode(statement)};' are forbidden in WGSL. Remove the statement, or use the result in code (for example, assign it to a variable).`,
         statement,
       );
@@ -2197,14 +2342,14 @@ ${stringifyNode(statement)}`,
     const key = asComptime(this._expression(property[0]));
 
     if (!key) {
-      fail(
+      failResolution(
         `Computed object property key '${stringifyObjectProperty(property)}' must be known at comptime.`,
         property[0],
       );
     }
 
     if (typeof key.value !== 'string') {
-      fail('Object property keys must be strings in TypeGPU functions.', property[0]);
+      failResolution('Object property keys must be strings in TypeGPU functions.', property[0]);
     }
 
     return key.value;
@@ -2239,7 +2384,7 @@ ${stringifyNode(statement)}`,
   private validateSnippetMutation(mutated: Snippet, expr: tinyest.AnyNode) {
     if (mutated.value instanceof Swizzle) {
       if (mutated.value.base.value instanceof Swizzle) {
-        fail(
+        failResolution(
           `'${stringifyNode(expr)}' is invalid. Nested swizzle mutation is disallowed for JS consistency.`,
           expr,
         );
@@ -2252,6 +2397,27 @@ ${stringifyNode(statement)}`,
     } else {
       failIfImmutable(mutated.origin, expr, asComptime(mutated) !== undefined);
     }
+  }
+}
+
+function isUndefinedSnippet(snippet: Snippet): boolean {
+  const known = asComptime(snippet);
+  return known !== undefined && known.value === undefined;
+}
+
+function assertBufferScope(dataType: WgslBuffer, scope: VariableDefinitionOptions['scope']) {
+  if (scope === 'readonly' || scope === 'mutable') {
+    return;
+  }
+  if (scope !== 'uniform' && scope !== 'workgroup') {
+    throw new Error(
+      `d.${dataType} cannot be used in the '${scope}' address space, only in storage, uniform and workgroup variables.`,
+    );
+  }
+  if (dataType.byteSize === 0) {
+    throw new Error(
+      `d.${dataType} needs a size in the '${scope}' address space, only storage allows runtime-sized buffers. Give it a size, e.g. d.buffer(256).`,
+    );
   }
 }
 
@@ -2275,11 +2441,11 @@ function failIfImmutable(origin: Origin, expr: tinyest.AnyNode, knownAtComptime:
     ? 'the left side is immutable during shader execution. Try using tgpu.privateVar or buffers'
     : (immutabilityReasons[origin] ?? 'the left side is not a reference to an existing value');
 
-  fail(`'${stringifyNode(expr)}' is invalid, because ${reason}.`, expr);
+  failResolution(`'${stringifyNode(expr)}' is invalid, because ${reason}.`, expr);
 }
 
 function assertExhaustive(value: never): never {
-  fail(`'${safeStringify(value)}' was not handled by the WGSL generator.`);
+  failResolution(`'${safeStringify(value)}' was not handled by the WGSL generator.`);
 }
 
 function parseNumericString(str: string): number {

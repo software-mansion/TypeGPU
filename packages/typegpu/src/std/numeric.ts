@@ -57,7 +57,7 @@ import {
 import { SignatureNotSupportedError } from '../errors.ts';
 import type { Infer } from '../shared/repr.ts';
 import { assertExhaustive } from '../shared/utilityTypes.ts';
-import { unify } from '../tgsl/conversion.ts';
+import { signatureError, unify } from '../tgsl/conversion.ts';
 import { asComptime, type ResolutionCtx } from '../types.ts';
 import { mul, sub } from './operators.ts';
 
@@ -85,7 +85,7 @@ export function unifyRestrictedSignature(restrict: BaseData[]) {
   return (...args: BaseData[]) => {
     const uargs = unify(args, restrict);
     if (!uargs) {
-      throw new SignatureNotSupportedError(args, restrict);
+      throw signatureError(args, restrict);
     }
     return {
       argTypes: uargs,
@@ -123,6 +123,7 @@ const anyFloat = [...anyFloatPrimitive, ...anyFloatVec];
 const anyConcreteIntegerPrimitive = [i32, u32];
 const anyConcreteIntegerVec = [vec2i, vec3i, vec4i, vec2u, vec3u, vec4u];
 const anyConcreteInteger = [...anyConcreteIntegerPrimitive, ...anyConcreteIntegerVec];
+const anyNumericVec = [...anyFloatVec, ...anyConcreteIntegerVec];
 
 // std
 
@@ -415,7 +416,7 @@ export const distance = dualImpl({
   signature: (...args) => {
     const uargs = unify(args, anyFloat);
     if (!uargs) {
-      throw new SignatureNotSupportedError(args, anyFloat);
+      throw signatureError(args, anyFloat);
     }
     return {
       argTypes: uargs,
@@ -429,10 +430,16 @@ export const distance = dualImpl({
 
 export const dot = dualImpl({
   name: 'dot',
-  signature: (...args) => ({
-    argTypes: args,
-    returnType: (args[0] as VecData).primitive,
-  }),
+  signature: (...args) => {
+    const uargs = unify(args, anyNumericVec);
+    if (!uargs) {
+      throw new SignatureNotSupportedError(args, anyNumericVec);
+    }
+    return {
+      argTypes: uargs,
+      returnType: (uargs[0] as VecData).primitive,
+    };
+  },
   normalImpl: <T extends NumVec>(lhs: T, rhs: T): number => {
     assertKind([lhs, rhs], numericKind, true);
     assertEqualKinds(lhs, rhs);
@@ -535,7 +542,7 @@ function cpuFirstLeadingBit<T extends AnyIntegerVecInstance | number>(_value: T)
 
 export const firstLeadingBit = dualImpl<typeof cpuFirstLeadingBit>({
   name: 'firstLeadingBit',
-  signature: unaryIdentitySignature,
+  signature: unifyRestrictedSignature(anyConcreteInteger),
   normalImpl:
     'CPU implementation for firstLeadingBit not implemented yet. Please submit an issue at https://github.com/software-mansion/TypeGPU/issues',
   codegenImpl: (_ctx, [value]) => stitch`firstLeadingBit(${value})`,
@@ -857,7 +864,7 @@ export const mix = dualImpl({
     }
     const uargs = unify([e1, e2, e3], anyFloat);
     if (!uargs) {
-      throw new SignatureNotSupportedError([e1, e2, e3], anyFloat);
+      throw signatureError([e1, e2, e3], anyFloat);
     }
     return { argTypes: uargs, returnType: uargs[0] };
   },
@@ -1030,7 +1037,7 @@ export const reflect = dualImpl({
   signature: (...args) => {
     const uargs = unify(args, anyFloatVec);
     if (!uargs) {
-      throw new SignatureNotSupportedError(args, anyFloatVec);
+      throw signatureError(args, anyFloatVec);
     }
     return {
       argTypes: uargs,
@@ -1352,7 +1359,7 @@ export const intdiv = dualImpl({
   signature: (lhs, rhs) => {
     const unified = unify([lhs, rhs], [i32, u32]);
     if (!unified) {
-      throw new SignatureNotSupportedError([lhs, rhs], [i32, u32, abstractInt]);
+      throw signatureError([lhs, rhs], [i32, u32, abstractInt]);
     }
     return { argTypes: unified, returnType: unified[0] };
   },

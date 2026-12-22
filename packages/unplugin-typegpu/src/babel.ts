@@ -1,5 +1,4 @@
 import type { NodePath, TraverseOptions } from '@babel/traverse';
-import defu from 'defu';
 import type { Externals } from 'tinyest-for-wgsl';
 import * as t from '@babel/types';
 import type { EncodedSourceMap } from '@jridgewell/trace-mapping';
@@ -7,14 +6,16 @@ import { METADATA_FORMAT_VERSION } from './core/version.ts';
 import {
   type PluginState,
   type PluginTranspilationResult,
-  checkOpts,
-  defaultOptions,
   fallbackSourceTracker,
   functionVisitor,
   getBlockScope,
+  getEarlyPruneRegex,
   initPluginState,
+  pureComments,
   originalMappingFor,
+  resolveOptions,
 } from './core/common.ts';
+import type { FunctionAst, FunctionExternals } from './core/embeddedMetadata.ts';
 import { createFilterForId } from './core/filter.ts';
 
 function i(identifier: string): t.Identifier {
@@ -133,7 +134,29 @@ function assignMetadata(
   path.skip();
 }
 
+function replaceWithObfuscated(
+  this: PluginState,
+  astPath: NodePath<t.ObjectExpression>,
+  obfuscatedAst: FunctionAst,
+  embeddedExternals: FunctionExternals,
+  externalKeyToObfuscatedMap: Map<string, string>,
+): void {
+  astPath.replaceWith(t.valueToNode(obfuscatedAst));
+
+  for (const [key, propertyPath] of embeddedExternals) {
+    propertyPath
+      .get('key')
+      .replaceWith(t.stringLiteral(externalKeyToObfuscatedMap.get(key) as string));
+  }
+}
+
 function wrapInAutoName(path: NodePath<t.Expression>, name: string): void {
+  const node = path.node;
+  const pure = pureComments(node);
+  if (pure.length > 0) {
+    node.leadingComments =
+      node.leadingComments?.filter((comment) => !pure.includes(comment)) ?? null;
+  }
   // /*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(<node>, '<name>')
   const callExpr = t.callExpression(
     t.logicalExpression(
@@ -143,10 +166,13 @@ function wrapInAutoName(path: NodePath<t.Expression>, name: string): void {
       // (a => a)
       t.arrowFunctionExpression([i('a')], i('a')),
     ),
-    [path.node, t.stringLiteral(name)],
+    [node, t.stringLiteral(name)],
   );
   t.addComment(callExpr, 'leading', '#__PURE__');
   path.replaceWith(callExpr);
+  if (pure.length > 0) {
+    t.addComment(node, 'leading', '#__PURE__');
+  }
 }
 
 function replaceWithAssignmentOverload(
@@ -176,7 +202,7 @@ export default function TypeGPUPlugin() {
   return {
     name: 'typegpu',
     pre(this: PluginState, file: BabelFile) {
-      this.opts = checkOpts(defu(this.opts, defaultOptions));
+      this.opts = resolveOptions(this.opts);
       if (this.opts.unstable_sourceMaps) {
         const inputMap = file.inputMap?.toObject();
         this.sourceTracker = inputMap
@@ -184,8 +210,9 @@ export default function TypeGPUPlugin() {
           : fallbackSourceTracker(this.filename);
       }
       initPluginState(this, {
-        warn: (message) => console.warn(message),
+        warn: (message) => console.warn(`[unplugin-typegpu] ${message}`),
         assignMetadata,
+        replaceWithObfuscated,
         wrapInAutoName,
         replaceWithAssignmentOverload,
         replaceWithBinaryOverload,
@@ -195,6 +222,15 @@ export default function TypeGPUPlugin() {
       Program(path, state) {
         const filter = createFilterForId(state.opts);
         if (state.filename && filter && !filter?.(state.filename)) {
+          return;
+        }
+
+        const code = path.hub.getCode();
+        if (
+          state.opts.earlyPruning &&
+          code &&
+          getEarlyPruneRegex(state.opts.unstable_obfuscate).every((pattern) => !pattern.test(code))
+        ) {
           return;
         }
 

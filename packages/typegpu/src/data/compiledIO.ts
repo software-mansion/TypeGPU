@@ -20,9 +20,13 @@ let evalAllowedInEnv: boolean | undefined;
  * - `'auto'` (default) - checks lazily if eval is allowed in the environment, and uses it if so.
  * - `'disabled'` - never uses eval, falls back to the default writer. Useful in environments
  *   with a strict Content Security Policy, where even probing for eval reports a violation.
+ *
+ * @returns The previous preference, useful for restoring it later.
  */
-export function setGlobalJITPreference(preference: JITPreference): void {
+export function setGlobalJITPreference(preference: JITPreference): JITPreference {
+  const previous = jitPreference;
   jitPreference = preference;
+  return previous;
 }
 
 function isEvalAllowed(): boolean {
@@ -153,7 +157,7 @@ const specialPackedFormats = {
   'unorm10-10-10-2': {
     writeFunction: 'setUint32',
     generator: (offsetExpr: string, valueExpr: string) =>
-      `output.setUint32(${offsetExpr}, ((Math.round(${valueExpr}.x*1023)&0x3FF)<<22)|((Math.round(${valueExpr}.y*1023)&0x3FF)<<12)|((Math.round(${valueExpr}.z*1023)&0x3FF)<<2)|(Math.round(${valueExpr}.w*3)&3), littleEndian);\n`,
+      `output.setUint32(${offsetExpr}, (Math.round(Math.max(0, Math.min(1, ${valueExpr}.x))*1023)&0x3FF)|((Math.round(Math.max(0, Math.min(1, ${valueExpr}.y))*1023)&0x3FF)<<10)|((Math.round(Math.max(0, Math.min(1, ${valueExpr}.z))*1023)&0x3FF)<<20)|((Math.round(Math.max(0, Math.min(1, ${valueExpr}.w))*3)&3)<<30), littleEndian);\n`,
   },
   'unorm8x4-bgra': {
     writeFunction: 'setUint8',

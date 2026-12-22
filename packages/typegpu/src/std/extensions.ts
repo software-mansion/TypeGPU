@@ -6,7 +6,7 @@ export const extensionEnabled = comptime((extensionName: WgslEnableExtension): b
   const resolutionCtx = getResolutionCtx();
   if (!resolutionCtx) {
     throw new Error(
-      "Functions using `extensionEnabled` cannot be called directly. Either generate WGSL from them, or use tgpu['~unstable'].simulate(...)",
+      'Functions using `extensionEnabled` cannot be called directly, only during shader generation',
     );
   }
 

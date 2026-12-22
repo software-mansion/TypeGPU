@@ -320,6 +320,11 @@ export const builtins = new Set([
   'select',
   // array
   'arrayLength',
+  // buffer view
+  'buffer',
+  'bufferArrayView',
+  'bufferLength',
+  'bufferView',
   // numeric
   'abs',
   'acos',
@@ -420,6 +425,8 @@ export const builtins = new Set([
   'atomicXor',
   'atomicExchange',
   'atomicCompareExchangeWeak',
+  'atomicStoreMin',
+  'atomicStoreMax',
   // data packing
   'pack4x8snorm',
   'pack4x8unorm',

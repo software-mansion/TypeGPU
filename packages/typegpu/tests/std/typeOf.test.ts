@@ -231,7 +231,7 @@ describe('std.typeOf of an abstruct', () => {
 
     tgpu.resolve([main]);
 
-    const [f32Result, vec3fResult, abstractResult] = types as d.AnyWgslStruct[];
+    const [f32Result, vec3fResult, abstractResult] = types as d.WgslStruct[];
     expect(f32Result?.type).toBe('struct');
     expect(f32Result?.propTypes).toStrictEqual({ fract: d.f32, exp: d.i32 });
     expect(vec3fResult?.type).toBe('struct');
@@ -257,7 +257,7 @@ describe('std.typeOf of an abstruct', () => {
 
     tgpu.resolve([fn]);
 
-    const [f32Result, vec2hResult] = types as d.AnyWgslStruct[];
+    const [f32Result, vec2hResult] = types as d.WgslStruct[];
     expect(f32Result?.propTypes).toStrictEqual({ fract: d.f32, whole: d.f32 });
     expect(vec2hResult?.propTypes).toStrictEqual({ fract: d.vec2h, whole: d.vec2h });
   });
@@ -277,7 +277,7 @@ describe('std.typeOf of an abstruct', () => {
 
     tgpu.resolve([fn]);
 
-    const [result] = types as d.AnyWgslStruct[];
+    const [result] = types as d.WgslStruct[];
     expect(result?.type).toBe('struct');
     expect(result?.propTypes).toStrictEqual({ old_value: d.u32, exchanged: d.bool });
   });

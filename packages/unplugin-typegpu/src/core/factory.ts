@@ -1,4 +1,3 @@
-import defu from 'defu';
 import MagicString from 'magic-string';
 import { getBabelParserOptions, getLang } from 'ast-kit';
 import type { UnpluginBuildContext, UnpluginContext, UnpluginFactory } from 'unplugin';
@@ -9,16 +8,15 @@ import * as t from '@babel/types';
 import { METADATA_FORMAT_VERSION } from './version.ts';
 import type { SourceMap } from 'rollup';
 import {
-  defaultOptions,
-  earlyPruneRegex,
+  getEarlyPruneRegex,
   initPluginState,
+  resolveOptions,
   functionVisitor,
   getBlockScope,
-  checkOpts,
   originalMappingFor,
   fallbackSourceTracker,
+  pureComments,
 } from './common.ts';
-
 import type {
   Options,
   UnpluginPluginState,
@@ -27,6 +25,7 @@ import type {
   PluginTranspilationResult,
   SourceTracker,
 } from './common.ts';
+import type { FunctionAst, FunctionExternals } from './embeddedMetadata.ts';
 
 // I love CommonJS 💔
 let traverse = _traverse;
@@ -114,15 +113,37 @@ function assignMetadata(
   }
 }
 
+function replaceWithObfuscated(
+  this: UnpluginPluginState,
+  astPath: NodePath<t.ObjectExpression>,
+  obfuscatedAst: FunctionAst,
+  embeddedExternals: FunctionExternals,
+  externalKeyToObfuscatedMap: Map<string, string>,
+): void {
+  this.overwrite(astPath.node, embedJSON(obfuscatedAst));
+
+  for (const [key, propertyPath] of embeddedExternals) {
+    this.overwrite(propertyPath.node.key, `"${externalKeyToObfuscatedMap.get(key)}"`);
+  }
+}
+
 function wrapInAutoName(
   this: UnpluginPluginState,
   path: NodePath<t.Expression>,
   name: string,
 ): void {
+  const pure = pureComments(path.node);
+  for (const comment of pure) {
+    let end = comment.end ?? 0;
+    while (/\s/.test(this.magicString.original[end] ?? '')) {
+      end++;
+    }
+    this.magicString.remove(comment.start ?? 0, end);
+  }
   this.magicString
     .appendLeft(
       path.node.start ?? 0,
-      '(/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(',
+      `(/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(${pure.length > 0 ? '/*#__PURE__*/' : ''}`,
     )
     .prependRight(path.node.end ?? 0, `, "${name}"))`);
 }
@@ -171,10 +192,10 @@ function supportsCombinedSourcemap(
 
 const warnAboutSourceMapsOnce = (() => {
   let warned = false;
-  return () => {
+  return (ctx: UnpluginContext) => {
     if (!warned) {
-      console.warn(`\
-[unplugin-typegpu] The current bundler does not provide combined source maps (getCombinedSourcemap).
+      ctx.warn(`\
+The current bundler does not provide combined source maps (getCombinedSourcemap).
 If another plugin modifies the code, source maps may point to modified locations.`);
       warned = true;
     }
@@ -186,7 +207,7 @@ function tryGetSourceTracker(
   fallbackFilename: string,
 ): SourceTracker {
   if (!supportsCombinedSourcemap(ctx)) {
-    warnAboutSourceMapsOnce();
+    warnAboutSourceMapsOnce(ctx);
     return fallbackSourceTracker(fallbackFilename);
   }
 
@@ -195,7 +216,7 @@ function tryGetSourceTracker(
 }
 
 export const unpluginFactory = ((rawOptions, _meta) => {
-  const options = checkOpts(defu(rawOptions, defaultOptions));
+  const options = resolveOptions(rawOptions);
 
   return {
     name: 'unplugin-typegpu' as const,
@@ -204,7 +225,7 @@ export const unpluginFactory = ((rawOptions, _meta) => {
       filter: options.earlyPruning
         ? {
             id: options,
-            code: earlyPruneRegex,
+            code: getEarlyPruneRegex(options.unstable_obfuscate),
           }
         : {
             id: options,
@@ -220,8 +241,8 @@ export const unpluginFactory = ((rawOptions, _meta) => {
             }),
           );
         } catch (cause) {
-          console.warn(
-            `[unplugin-typegpu] Failed to parse ${id}. Cause: ${
+          this.warn(
+            `Failed to parse ${id}. Cause: ${
               typeof cause === 'object' && cause && 'message' in cause ? cause.message : cause
             }`,
           );
@@ -241,6 +262,7 @@ export const unpluginFactory = ((rawOptions, _meta) => {
         initPluginState(state, {
           warn: (message) => this.warn(message),
           assignMetadata,
+          replaceWithObfuscated,
           wrapInAutoName,
           replaceWithAssignmentOverload,
           replaceWithBinaryOverload,

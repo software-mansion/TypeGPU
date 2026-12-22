@@ -310,9 +310,10 @@ describe('source maps', () => {
       // The warn is module-scoped, so we need to reset the module before testing it.
       vi.resetModules();
       const { webpackTransform } = await import('./transform.ts');
-      using consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-      const transformed = await webpackTransform(code, { unstable_sourceMaps: true });
+      const { code: transformed, warnings } = await webpackTransform(code, {
+        unstable_sourceMaps: true,
+      });
       const body = extractEmbeddedBody(transformed);
 
       expect(countMapped(transformed)).toMatchInlineSnapshot(`3`);
@@ -320,17 +321,14 @@ describe('source maps', () => {
         `"[-1,1,30,[0,[[-1,3,8,[10,[-1,3,15,[5,"1"]]]]]]]"`,
       );
 
-      expect(consoleWarnSpy).toHaveBeenCalledTimes(1);
-      expect(consoleWarnSpy.mock.calls[0]).toMatchInlineSnapshot(`
-        [
-          "[unplugin-typegpu] The current bundler does not provide combined source maps (getCombinedSourcemap).
-        If another plugin modifies the code, source maps may point to modified locations.",
-        ]
-      `);
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain(
+        'The current bundler does not provide combined source maps (getCombinedSourcemap).\nIf another plugin modifies the code, source maps may point to modified locations.',
+      );
     });
 
     test('[WEBPACK] falls back to node position when run second and plugin does not expose `getCombinedSourcemap`', async () => {
-      const transformed = await webpackTransform(code, { unstable_sourceMaps: true }, [
+      const { code: transformed } = await webpackTransform(code, { unstable_sourceMaps: true }, [
         webpackPlugin,
       ]);
       const body = extractEmbeddedBody(transformed);
@@ -345,22 +343,23 @@ describe('source maps', () => {
     test('[WEBPACK] warns only once', async () => {
       vi.resetModules();
       const { webpackTransform } = await import('./transform.ts');
-      using consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-      await webpackTransform(code, { unstable_sourceMaps: true }, [webpackPlugin]);
-      await webpackTransform(code, { unstable_sourceMaps: true }, [webpackPlugin]);
+      const first = await webpackTransform(code, { unstable_sourceMaps: true }, [webpackPlugin]);
+      const second = await webpackTransform(code, { unstable_sourceMaps: true }, [webpackPlugin]);
 
-      expect(consoleWarnSpy).toHaveBeenCalledTimes(1);
+      expect(first.warnings).toHaveLength(1);
+      expect(second.warnings).toHaveLength(0);
     });
 
     test('[WEBPACK] does not warn when source maps are disabled', async () => {
       vi.resetModules();
       const { webpackTransform } = await import('./transform.ts');
-      using consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-      await webpackTransform(code, { unstable_sourceMaps: false }, [webpackPlugin]);
+      const { warnings } = await webpackTransform(code, { unstable_sourceMaps: false }, [
+        webpackPlugin,
+      ]);
 
-      expect(consoleWarnSpy).toHaveBeenCalledTimes(0);
+      expect(warnings).toHaveLength(0);
     });
 
     test('[BABEL] retains original source maps when given `inputSourceMap`', () => {
