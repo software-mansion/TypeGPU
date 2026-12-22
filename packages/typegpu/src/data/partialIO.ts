@@ -25,16 +25,23 @@ interface Segment {
   padding?: number | undefined;
 }
 
+interface RunTarget {
+  start: number;
+  bytes: Uint8Array<ArrayBuffer>;
+  view: DataView;
+}
+
 /**
+ * Lays out the patched values, each contiguous run in bytes of its own.
+ * @param byteLength Size of the target, used to bound runtime-sized arrays.
  * @param validateRange Called for every byte range that is about to be written, before any data
- *   is written into `targetBuffer`. Returns how many bytes to upload for that range.
- *   Throwing from it leaves `targetBuffer` untouched.
- * @param baseOffset Where the data of `schema` starts in `targetBuffer`.
+ *   is written. Returns how many bytes to upload for that range.
+ * @param baseOffset Where the data of `schema` starts in the target.
  */
 export function getPatchInstructions<TData extends wgsl.BaseData>(
   schema: TData,
   data: unknown,
-  targetBuffer?: ArrayBuffer,
+  byteLength?: number,
   validateRange?: (start: number, end: number) => number,
   baseOffset = 0,
 ): WriteInstruction[] {
@@ -43,13 +50,11 @@ export function getPatchInstructions<TData extends wgsl.BaseData>(
     return [];
   }
 
-  const buf = targetBuffer ?? new ArrayBuffer(totalSize);
-  const writer = new BufferWriter(buf);
-  const compiledView = new DataView(buf);
+  const bufferLength = byteLength ?? totalSize;
 
   const segments: Segment[] = [];
-  // Deferred until every range is validated
-  const pendingWrites: (() => void)[] = [];
+  // Deferred until every range is validated, one per segment
+  const pendingWrites: ((run: RunTarget) => void)[] = [];
 
   function collectRaw(
     value: ArrayBuffer | ArrayBufferView,
@@ -59,9 +64,7 @@ export function getPatchInstructions<TData extends wgsl.BaseData>(
   ) {
     const bytes = bytesOf(value);
     const copyLen = Math.min(bytes.byteLength, maxSize);
-    pendingWrites.push(() => {
-      new Uint8Array(buf, offset, copyLen).set(bytes.subarray(0, copyLen));
-    });
+    pendingWrites.push((run) => run.bytes.set(bytes.subarray(0, copyLen), offset - run.start));
     segments.push({ start: offset, end: offset + copyLen, padding });
   }
 
@@ -92,7 +95,7 @@ export function getPatchInstructions<TData extends wgsl.BaseData>(
         isWgslArray(inner) && inner.elementCount === 0
           ? Math.max(
               0,
-              Math.floor((buf.byteLength - offset - sizeOf(inner.elementType)) / elementStride) + 1,
+              Math.floor((bufferLength - offset - sizeOf(inner.elementType)) / elementStride) + 1,
             )
           : inner.elementCount;
 
@@ -100,7 +103,7 @@ export function getPatchInstructions<TData extends wgsl.BaseData>(
         collectRaw(
           value,
           offset,
-          Math.min(elementCount * elementStride, buf.byteLength - offset),
+          Math.min(elementCount * elementStride, bufferLength - offset),
           padding,
         );
         return;
@@ -137,11 +140,13 @@ export function getPatchInstructions<TData extends wgsl.BaseData>(
 
     const leafSize = sizeOf(node);
     const compiledWriter = getCompiledWriter(node);
-    pendingWrites.push(() => {
+    pendingWrites.push((run) => {
+      const at = offset - run.start;
       if (compiledWriter) {
-        compiledWriter(compiledView, offset, value, isLittleEndian, offset + leafSize);
+        compiledWriter(run.view, at, value, isLittleEndian, at + leafSize);
       } else {
-        writer.seekTo(offset);
+        const writer = new BufferWriter(run.bytes.buffer);
+        writer.seekTo(at);
         writeData(writer, node, value);
       }
     });
@@ -151,36 +156,32 @@ export function getPatchInstructions<TData extends wgsl.BaseData>(
   collect(schema, data, baseOffset);
 
   const runs: Segment[] = [];
-  let run: Segment | null = null;
+  const runOfSegment: number[] = [];
 
   for (const seg of segments) {
-    if (run && seg.start === run.end + (run.padding ?? 0)) {
-      run = { start: run.start, end: seg.end, padding: seg.padding };
+    const last = runs[runs.length - 1];
+    if (last && seg.start === last.end + (last.padding ?? 0)) {
+      runs[runs.length - 1] = { start: last.start, end: seg.end, padding: seg.padding };
     } else {
-      if (run) {
-        runs.push(run);
-      }
-      run = seg;
+      runs.push(seg);
     }
-  }
-  if (run) {
-    runs.push(run);
+    runOfSegment.push(runs.length - 1);
   }
 
-  const uploads = runs.map(({ start, end }) => ({
-    start,
-    end,
-    uploadSize: validateRange?.(start, end) ?? end - start,
-  }));
+  const uploadSizes = runs.map(({ start, end }) => validateRange?.(start, end) ?? end - start);
 
-  for (const write of pendingWrites) {
-    write();
+  const targets = runs.map(({ start }, i): RunTarget => {
+    const bytes = new Uint8Array(uploadSizes[i] as number);
+    return { start, bytes, view: new DataView(bytes.buffer) };
+  });
+  for (let i = 0; i < pendingWrites.length; i++) {
+    pendingWrites[i]?.(targets[runOfSegment[i] as number] as RunTarget);
   }
 
-  return uploads.map(({ start, end, uploadSize }) => ({
+  return runs.map(({ start, end }, i) => ({
     gpuOffset: start,
-    data: new Uint8Array(buf, start, end - start).slice(),
-    uploadSize,
+    data: (targets[i] as RunTarget).bytes.subarray(0, end - start),
+    uploadSize: uploadSizes[i] as number,
   }));
 }
 
@@ -190,7 +191,7 @@ export function patchArrayBuffer<T extends BaseData>(
   data: InferPatch<T>,
   baseOffset?: number,
 ) {
-  const instructions = getPatchInstructions(schema, data, buffer, undefined, baseOffset);
+  const instructions = getPatchInstructions(schema, data, buffer.byteLength, undefined, baseOffset);
   const mappedView = new Uint8Array(buffer);
   for (const { data, gpuOffset } of instructions) {
     mappedView.set(data, gpuOffset);

@@ -1,6 +1,7 @@
 import { describe, expect } from 'vitest';
 import { d, tgpu } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
+import { gpuContents } from './utils/gpuUploads.ts';
 
 const Boid = d.struct({
   position: d.vec2f,
@@ -88,7 +89,7 @@ describe('tgpu.bufferRegion', () => {
 });
 
 describe('buffer region IO', () => {
-  it("writes and patches only its bytes, through the buffer's CPU copy", ({ root, device }) => {
+  it('writes and patches only its bytes', ({ root, device }) => {
     const buffer = root.createBuffer(Scene).$usage('storage');
     const rawBuffer = root.unwrap(buffer);
     const third = tgpu.bufferRegion(buffer, Boid, (scene) => scene.boids[2]);
@@ -97,10 +98,10 @@ describe('buffer region IO', () => {
     third.patch({ velocity: d.vec2f(5, 6) });
 
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
-      [rawBuffer, 40, buffer.arrayBuffer, 40, 16],
+      [rawBuffer, 40, new Uint8Array(new Float32Array([1, 2, 3, 4]).buffer)],
       [rawBuffer, 48, new Uint8Array(new Float32Array([5, 6]).buffer)],
     ]);
-    expect([...new Float32Array(buffer.arrayBuffer, 40, 4)]).toStrictEqual([1, 2, 5, 6]);
+    expect([...new Float32Array(gpuContents(device), 40, 4)]).toStrictEqual([1, 2, 5, 6]);
   });
 
   it('writes raw bytes from typed arrays as they are', ({ root, device }) => {
@@ -112,18 +113,17 @@ describe('buffer region IO', () => {
     boids.write(rows.subarray(4), { startOffset: 16 });
 
     expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
-      [rawBuffer, 24, buffer.arrayBuffer, 24, 16],
+      [rawBuffer, 24, new Uint8Array(rows.buffer, 16, 16)],
     ]);
-    expect([...new Float32Array(buffer.arrayBuffer, 24, 4)]).toStrictEqual([1, 2, 3, 4]);
   });
 
-  it('keeps writes inside the region', ({ root }) => {
+  it('keeps writes inside the region', ({ root, device }) => {
     const buffer = root.createBuffer(d.arrayOf(d.u32, 3));
     const middle = tgpu.bufferRegion(buffer, d.u32, (words) => words[1]);
 
     middle.write(new Uint32Array([1, 2]), { endOffset: 8 });
 
-    expect([...new Uint32Array(buffer.arrayBuffer)]).toStrictEqual([0, 1, 0]);
+    expect([...new Uint32Array(gpuContents(device))]).toStrictEqual([0, 1, 0]);
   });
 
   it('rejects writes that do not start and end at a multiple of 4 bytes', ({ root }) => {
