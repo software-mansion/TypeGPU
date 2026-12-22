@@ -66,6 +66,11 @@ export function makeReduceKernel(
   );
 }
 
+function padded(i: number): number {
+  'use gpu';
+  return i + (i >>> 5);
+}
+
 const claimedThreads = tgpu.workgroupVar(d.atomic(d.u32));
 
 /**
@@ -89,7 +94,7 @@ export function makeScanKernel(
   identity: number,
   subgroups: boolean,
 ) {
-  const { elementType, scanLayout, threadSums, groupSums } = schemas;
+  const { elementType, scanLayout, tile, threadSums, groupSums } = schemas;
   const load = makeLoad(schemas, identity);
   const isSubgroupSum = subgroups && op === std.add && identity === 0;
 
@@ -162,8 +167,16 @@ export function makeScanKernel(
     const before = op(scanLayout.$.sums[blockIdx] as number, beforeThread);
 
     for (const i of tgpu.unroll(std.range(ELEMENTS_PER_THREAD))) {
-      if (firstIdx + i < scanLayout.$.input.length) {
-        scanLayout.$.input[firstIdx + i] = op(before, partialSums[i] as number);
+      tile.$[padded(threadIdx * ELEMENTS_PER_THREAD + i)] = op(before, partialSums[i] as number);
+    }
+    std.workgroupBarrier();
+
+    // Some GPUs are only fast when neighboring threads store to neighboring elements
+    for (const i of tgpu.unroll(std.range(ELEMENTS_PER_THREAD))) {
+      const tileIdx = i * WORKGROUP_SIZE + lid.x;
+      const idx = blockIdx * BLOCK_SIZE + tileIdx;
+      if (idx < scanLayout.$.input.length) {
+        scanLayout.$.input[idx] = tile.$[padded(tileIdx)] as number;
       }
     }
   });
