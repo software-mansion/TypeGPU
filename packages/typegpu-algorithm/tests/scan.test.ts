@@ -21,20 +21,15 @@ describe('prefix scan', () => {
   });
 
   it('types the workgroup memory and layouts after the element type', () => {
-    const { workgroupMemory, tile, scanLayout, applySumsLayout } = makeScanSchemas(d.i32);
-    expect(tgpu.resolve([workgroupMemory, tile, scanLayout, applySumsLayout]))
-      .toMatchInlineSnapshot(`
+    const { workgroupMemory, tile, scanLayout } = makeScanSchemas(d.i32);
+    expect(tgpu.resolve([workgroupMemory, tile, scanLayout])).toMatchInlineSnapshot(`
       "var<workgroup> workgroupMemory: array<i32, 256>;
 
       var<workgroup> tile: array<i32, 2112>;
 
       @group(0) @binding(0) var<storage, read_write> input: array<i32>;
 
-      @group(0) @binding(1) var<storage, read_write> sums: array<i32>;
-
-      @group(1) @binding(0) var<storage, read_write> input_1: array<i32>;
-
-      @group(1) @binding(1) var<storage, read> sums_1: array<i32>;"
+      @group(0) @binding(1) var<storage, read_write> sums: array<i32>;"
     `);
   });
 
@@ -76,7 +71,7 @@ describe('prefix scan', () => {
 
     const scanPlan = createPrefixScan(root, buffer, add);
     await scanPlan.initAsync();
-    expect(device.mock.createComputePipelineAsync.mock.calls.length).toMatchInlineSnapshot(`3`);
+    expect(device.mock.createComputePipelineAsync.mock.calls.length).toMatchInlineSnapshot(`2`);
 
     reducePlan.run();
     scanPlan.run();

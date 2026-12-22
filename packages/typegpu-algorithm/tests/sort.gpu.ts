@@ -95,6 +95,21 @@ describe('subgroup sums on a real device', () => {
     });
   }
 
+  gpuIt('f32 sums over three levels', async ({ subgroupRoot: root }) => {
+    const size = 2048 * 2048 + 1;
+    const next = lcg(23);
+    // Small multiples of 1/4 keep every partial sum exact, whatever the summation order
+    const input = new Float32Array(size).map(() => ((next() >>> 16) % 3) / 4);
+    const buffer = root.createBuffer(d.arrayOf(d.f32, size)).$usage('storage');
+    root.device.queue.writeBuffer(root.unwrap(buffer), 0, input);
+
+    prefixScan(root, buffer, { operation: std.add, identityElement: 0 });
+
+    let sum = 0;
+    const expected = input.map((v) => (sum += v) - v);
+    expect(new Float32Array(await buffer.read())).toStrictEqual(expected);
+  });
+
   gpuIt('radix sort stays stable', async ({ subgroupRoot: root }) => {
     const size = 100_000;
     const next = lcg(17);

@@ -9,9 +9,13 @@ import {
 import { decomposeWorkgroups } from '../dispatch.ts';
 import { type DispatchStep, stepRunner } from '../runPass.ts';
 import type { RunOptions } from '../types.ts';
-import { makeApplySumsKernel, makeScanKernel } from './kernels.ts';
+import { makeScanKernel } from './kernels.ts';
 import { BLOCK_SIZE, makeScanSchemas, type ScanElementType, type ScanSchemas } from './schemas.ts';
-import { makeSubgroupSumKernel, maxSubgroupsIn } from './subgroupKernel.ts';
+import {
+  hasSubgroups,
+  makeSubgroupReduceKernel,
+  makeSubgroupScanKernel,
+} from './subgroupKernel.ts';
 import type { BinaryOp } from './types.ts';
 
 export type ScanBuffer<TElement extends ScanElementType = ScanElementType> = TgpuBuffer<
@@ -46,8 +50,8 @@ export interface PrefixScanPlan<TElement extends ScanElementType = ScanElementTy
 
 interface ScanPipelines {
   schemas: ScanSchemas;
+  reduce: TgpuComputePipeline;
   scan: TgpuComputePipeline;
-  applySums: TgpuComputePipeline;
 }
 
 interface CacheLike<K, V> {
@@ -75,28 +79,30 @@ function pipelinesFor(
   root: TgpuRoot,
   elementType: ScanElementType,
   options: PrefixScanOptions,
-  reduceOnly: boolean,
 ): ScanPipelines {
   const { operation, identityElement } = options;
   const byOperation = getOrCreate(pipelineCache, root, () => new WeakMap());
   const byVariant = getOrCreate(byOperation, operation, () => new Map());
 
-  return getOrCreate(byVariant, `${elementType.type}_${identityElement}_${reduceOnly}`, () => {
+  return getOrCreate(byVariant, `${elementType.type}_${identityElement}`, () => {
     const schemas = makeScanSchemas(elementType);
-    const isSum = operation === std.add && identityElement === 0;
-    const maxSubgroups = isSum ? maxSubgroupsIn(root) : undefined;
+    const subgroups = operation === std.add && identityElement === 0 && hasSubgroups(root);
+    const reduce = subgroups
+      ? makeSubgroupReduceKernel(schemas)
+      : makeScanKernel(schemas, operation, identityElement, true);
+    const scan = subgroups
+      ? makeSubgroupScanKernel(schemas)
+      : makeScanKernel(schemas, operation, identityElement, false);
     return {
       schemas,
-      scan: root.createComputePipeline({
-        compute: maxSubgroups
-          ? makeSubgroupSumKernel(schemas, reduceOnly, maxSubgroups)
-          : makeScanKernel(schemas, operation, identityElement, reduceOnly),
-      }),
-      applySums: root.createComputePipeline({
-        compute: makeApplySumsKernel(schemas, operation),
-      }),
+      reduce: root.createComputePipeline({ compute: reduce }),
+      scan: root.createComputePipeline({ compute: scan }),
     };
   });
+}
+
+function blockCount(buffer: ScanBuffer): number {
+  return Math.ceil(buffer.dataType.elementCount / BLOCK_SIZE);
 }
 
 function prepare(root: TgpuRoot, buffer: ScanBuffer, options: PrefixScanOptions) {
@@ -106,46 +112,42 @@ function prepare(root: TgpuRoot, buffer: ScanBuffer, options: PrefixScanOptions)
 
   const reduceOnly = options.reduceOnly ?? false;
   const elementType = buffer.dataType.elementType;
-  const { schemas, scan, applySums } = pipelinesFor(root, elementType, options, reduceOnly);
+  const { schemas, scan, reduce } = pipelinesFor(root, elementType, options);
 
   const steps: DispatchStep[] = [];
   const scratch: ScanBuffer[] = [];
-  const applyLevels: { target: ScanBuffer; sums: ScanBuffer; numWorkgroups: number }[] = [];
 
-  let current: ScanBuffer = buffer;
-  let resultBuffer: ScanBuffer = buffer;
-
-  for (;;) {
-    const numWorkgroups = Math.ceil(current.dataType.elementCount / BLOCK_SIZE);
-    const sums = root.createBuffer(d.arrayOf(elementType, numWorkgroups)).$usage('storage');
-    scratch.push(sums);
-
+  function addStep(pipeline: TgpuComputePipeline, input: ScanBuffer, sums: ScanBuffer) {
     steps.push({
-      pipeline: scan.with(root.createBindGroup(schemas.scanLayout, { input: current, sums })),
-      workgroups: decomposeWorkgroups(numWorkgroups),
+      pipeline: pipeline.with(root.createBindGroup(schemas.scanLayout, { input, sums })),
+      workgroups: decomposeWorkgroups(blockCount(input)),
     });
+  }
 
-    if (numWorkgroups === 1) {
-      if (reduceOnly) {
-        resultBuffer = sums;
-      }
-      break;
-    }
-
-    applyLevels.push({ target: current, sums, numWorkgroups });
-    current = sums;
+  // Each level holds the block sums of the one before
+  const levels = [buffer];
+  let top = buffer;
+  const isDone = () =>
+    reduceOnly ? top !== buffer && top.dataType.elementCount === 1 : blockCount(top) === 1;
+  while (!isDone()) {
+    const sums = root.createBuffer(d.arrayOf(elementType, blockCount(top))).$usage('storage');
+    addStep(reduce, top, sums);
+    scratch.push(sums);
+    levels.push(sums);
+    top = sums;
   }
 
   if (!reduceOnly) {
-    for (const level of applyLevels.toReversed()) {
-      steps.push({
-        pipeline: applySums.with(
-          root.createBindGroup(schemas.applySumsLayout, { input: level.target, sums: level.sums }),
-        ),
-        workgroups: decomposeWorkgroups(level.numWorkgroups),
-      });
+    let carry: ScanBuffer = root
+      .createBuffer(d.arrayOf(elementType, 1), [options.identityElement])
+      .$usage('storage');
+    scratch.push(carry);
+    for (const level of levels.toReversed()) {
+      addStep(scan, level, carry);
+      carry = level;
     }
   }
+  const resultBuffer = reduceOnly ? top : buffer;
 
   const plan: PrefixScanPlan = {
     resultBuffer,

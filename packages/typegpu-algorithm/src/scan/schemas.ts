@@ -14,10 +14,6 @@ export function makeScanSchemas(elementType: ScanElementType) {
       input: { storage: d.arrayOf(elementType), access: 'mutable' },
       sums: { storage: d.arrayOf(elementType), access: 'mutable' },
     }),
-    applySumsLayout: tgpu.bindGroupLayout({
-      input: { storage: d.arrayOf(elementType), access: 'mutable' },
-      sums: { storage: d.arrayOf(elementType), access: 'readonly' },
-    }),
     workgroupMemory: tgpu.workgroupVar(d.arrayOf(elementType, WORKGROUP_SIZE)),
     tile: tgpu.workgroupVar(d.arrayOf(elementType, TILE_SLOTS)),
   };

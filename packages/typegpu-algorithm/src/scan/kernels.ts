@@ -77,9 +77,10 @@ export function makeScanKernel(
       upsweep(localIdx);
 
       if (localIdx === 0 && workgroupId < scanLayout.$.sums.length) {
-        scanLayout.$.sums[workgroupId] = workgroupMemory.$[WORKGROUP_SIZE - 1] as number;
-        if (!reduceOnly) {
-          workgroupMemory.$[WORKGROUP_SIZE - 1] = elementType(identity);
+        if (reduceOnly) {
+          scanLayout.$.sums[workgroupId] = workgroupMemory.$[WORKGROUP_SIZE - 1] as number;
+        } else {
+          workgroupMemory.$[WORKGROUP_SIZE - 1] = scanLayout.$.sums[workgroupId] as number;
         }
       }
 
@@ -102,29 +103,6 @@ export function makeScanKernel(
           if (idx < length) {
             scanLayout.$.input[idx] = tile.$[padded(k * WORKGROUP_SIZE + localIdx)] as number;
           }
-        }
-      }
-    },
-  );
-}
-
-export function makeApplySumsKernel(schemas: ScanSchemas, op: BinaryOp['operation']) {
-  const { applySumsLayout } = schemas;
-
-  return tgpu.computeFn({ workgroupSize: [WORKGROUP_SIZE], in: dispatchIn })(
-    ({ lid, wid, numWorkgroups }) => {
-      const workgroupId = flatWorkgroupIndex(wid, numWorkgroups);
-      if (workgroupId >= applySumsLayout.$.sums.length) {
-        return;
-      }
-
-      const tileBase = workgroupId * BLOCK_SIZE;
-      const blockSum = applySumsLayout.$.sums[workgroupId] as number;
-
-      for (const k of tgpu.unroll(std.range(ELEMENTS_PER_THREAD))) {
-        const idx = tileBase + k * WORKGROUP_SIZE + lid.x;
-        if (idx < applySumsLayout.$.input.length) {
-          applySumsLayout.$.input[idx] = op(blockSum, applySumsLayout.$.input[idx] as number);
         }
       }
     },

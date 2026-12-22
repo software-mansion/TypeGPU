@@ -144,6 +144,9 @@ feature, which also speeds up radix sort. Request it when available:
 const root = await tgpu.init({ device: { optionalFeatures: ['subgroups'] } });
 ```
 
+The order in which `f32` values are added depends on the device, so rounding can differ
+between devices and between the two paths.
+
 ## Composing with your own passes
 
 Every `run()`, on sorters and scan plans alike, accepts an `encoder` or `pass`
