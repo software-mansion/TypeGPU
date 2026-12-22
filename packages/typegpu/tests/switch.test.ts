@@ -920,7 +920,7 @@ describe(`switch statement in 'use gpu' functions`, () => {
           {
             return 2.5;
           }
-          return -1;
+          return -1f;
         }"
       `);
     });
@@ -946,7 +946,7 @@ describe(`switch statement in 'use gpu' functions`, () => {
           {
             return 2.5;
           }
-          return -1;
+          return -1f;
         }"
       `);
     });
