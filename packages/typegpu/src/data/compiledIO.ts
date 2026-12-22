@@ -318,19 +318,27 @@ export function buildWriter(
   return go(node, offsetExpr, valueExpr, depth);
 }
 
-export function getCompiledWriter(schema: wgsl.BaseData): CompiledWriter | undefined {
+export function canGenerateCode(): boolean {
   if (jitPreference === 'disabled') {
-    return undefined;
+    return false;
   }
 
   if (!isEvalAllowed()) {
     if (DEV && !didWarnAboutEvalFallback) {
       logger.warn(
         'fallback',
-        'This environment does not allow eval - using default writer as fallback',
+        'This environment does not allow eval - using slower writers as fallback',
       );
       didWarnAboutEvalFallback = true;
     }
+    return false;
+  }
+
+  return true;
+}
+
+export function getCompiledWriter(schema: wgsl.BaseData): CompiledWriter | undefined {
+  if (!canGenerateCode()) {
     return undefined;
   }
 
@@ -366,4 +374,100 @@ export function getCompiledWriter(schema: wgsl.BaseData): CompiledWriter | undef
       );
     }
   }
+}
+
+export type CompiledReader = (input: DataView, offset: number, littleEndian: boolean) => unknown;
+
+const compiledReaders = new WeakMap<wgsl.BaseData, CompiledReader | null>();
+
+function compileReader(schema: wgsl.BaseData): CompiledReader {
+  const constructors: Record<string, unknown> = {};
+  const helpers: Record<string, string> = {};
+  let code = '';
+  let arrayCount = 0;
+
+  const read = (type: string, addr: string) => {
+    const primitive = typeToPrimitive[type as keyof typeof typeToPrimitive];
+    const readFunc = primitiveToWriteFunction[primitive]?.replace('set', 'get');
+    if (!readFunc || !(readFunc in DataView.prototype)) {
+      throw new Error(`Type ${type} is unsupported by compiled reader`);
+    }
+    return `input.${readFunc}(${addr}, littleEndian)`;
+  };
+
+  // Emits the loops that fill arrays into `code`, and returns the expression for the value
+  function go(node: wgsl.BaseData, offsetExpr: string): string {
+    if (wgsl.isAtomic(node) || wgsl.isDecorated(node) || isLooseDecorated(node)) {
+      return go(node.inner, offsetExpr);
+    }
+
+    if (wgsl.isWgslStruct(node) || isUnstruct(node)) {
+      const props = Object.entries(offsetsForProps(node)).map(
+        ([key, { offset }]) =>
+          `${JSON.stringify(key)}: ${go(node.propTypes[key] as wgsl.BaseData, `${offsetExpr} + ${offset}`)}`,
+      );
+      return `{ ${props.join(', ')} }`;
+    }
+
+    if (wgsl.isWgslArray(node) || isDisarray(node)) {
+      if (node.elementCount === 0) {
+        throw new Error('Cannot read using a runtime-sized schema.');
+      }
+      const id = arrayCount++;
+      code += `const a${id} = [];\nfor (let i${id} = 0; i${id} < ${node.elementCount}; i${id}++) {\n`;
+      const element = go(node.elementType, `${offsetExpr} + i${id} * ${strideOf(node)}`);
+      code += `a${id}.push(${element});\n}\n`;
+      return `a${id}`;
+    }
+
+    if (wgsl.isVec(node) || wgsl.isMat(node)) {
+      // 'vec3f', 'mat3x3f' and their f16 versions all keep the dimension at index 3
+      const rows = Number(node.type[3]);
+      const columns = wgsl.isVec(node) ? 1 : rows;
+      const columnStride = sizeOf(node) / columns;
+      const scalarSize = sizeOf(node.primitive);
+      const elements = Array.from({ length: columns * rows }, (_, i) =>
+        read(
+          node.type,
+          `${offsetExpr} + ${Math.floor(i / rows) * columnStride + (i % rows) * scalarSize}`,
+        ),
+      );
+      // The schema call copies its arguments, which costs more than reading them
+      constructors[node.type] = (node as unknown as () => object)().constructor;
+      // Values from the buffer skip the casts, but non-finite floats still go through them to throw
+      const args = elements.map((_, i) => `v${i}`).join(', ');
+      const finite = node.primitive.type.startsWith('f')
+        ? `Number.isFinite(${args.replaceAll(', ', ' + ')})`
+        : 'true';
+      helpers[node.type] =
+        `const make_${node.type} = (${args}) => ${finite} ? new ${node.type}(${args}, true) : new ${node.type}(${args});`;
+      return `make_${node.type}(${elements.join(', ')})`;
+    }
+
+    return read(node.type, offsetExpr);
+  }
+
+  const result = go(schema, 'offset');
+  // oxlint-disable-next-line typescript-eslint/no-implied-eval
+  return new Function(
+    `{ ${Object.keys(constructors).join(', ')} }`,
+    `${Object.values(helpers).join('\n')}\nreturn (input, offset, littleEndian) => {\n${code}return ${result};\n}`,
+  )(constructors) as CompiledReader;
+}
+
+export function getCompiledReader(schema: wgsl.BaseData): CompiledReader | null {
+  if (!canGenerateCode()) {
+    return null;
+  }
+
+  let reader = compiledReaders.get(schema);
+  if (reader === undefined) {
+    try {
+      reader = compileReader(schema);
+    } catch {
+      reader = null;
+    }
+    compiledReaders.set(schema, reader);
+  }
+  return reader;
 }
