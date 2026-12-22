@@ -1,10 +1,12 @@
 import { tgpu, common, d, std } from 'typegpu';
 import { defineControls } from '../../common/defineControls.ts';
+import { getSharedValue } from '../../common/getSharedValue.ts';
 
 const root = await tgpu.init();
 const presentationFormat = navigator.gpu.getPreferredCanvasFormat();
 
 const spanUniform = root.createUniform(d.vec2f);
+const span = getSharedValue(spanUniform, d.vec2f(10));
 
 const fragment = tgpu.fragmentFn({
   in: { uv: d.vec2f },
@@ -24,14 +26,9 @@ const pipeline = root.createRenderPipeline({
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const context = root.configureContext({ canvas, alphaMode: 'premultiplied' });
 
-function draw(spanXValue: number, spanYValue: number) {
-  spanUniform.write(d.vec2f(spanXValue, spanYValue));
-
+function draw() {
   pipeline.withColorAttachment({ view: context }).draw(3);
 }
-
-let spanX = 10;
-let spanY = 10;
 
 const autoResizer = common.attachAutoResizer({
   root,
@@ -41,7 +38,7 @@ const autoResizer = common.attachAutoResizer({
     const size = Math.min(canvas.width, canvas.height);
     canvas.width = size;
     canvas.height = size;
-    draw(spanX, spanY);
+    draw();
   },
 });
 
@@ -49,24 +46,24 @@ const autoResizer = common.attachAutoResizer({
 
 export const controls = defineControls({
   'x span ↔️': {
-    initial: spanX,
+    initial: span.value.x,
     min: 0,
     max: 20,
     step: 1,
     onSliderChange: (newValue) => {
-      spanX = newValue;
-      draw(spanX, spanY);
+      span.value = d.vec2f(newValue, span.value.y);
+      draw();
     },
   },
 
   'y span ↕️': {
-    initial: spanY,
+    initial: span.value.y,
     min: 0,
     max: 20,
     step: 1,
     onSliderChange: (newValue) => {
-      spanY = newValue;
-      draw(spanX, spanY);
+      span.value = d.vec2f(span.value.x, newValue);
+      draw();
     },
   },
 });
