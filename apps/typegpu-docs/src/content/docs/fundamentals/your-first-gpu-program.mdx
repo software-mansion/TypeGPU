@@ -37,13 +37,18 @@ And that's it! You just ran your first GPU program from JavaScript. Of course, i
 
 1. **Initialize the `root`**, which holds the reference to the GPU device and serves as the middleman when creating GPU resources:
 
-   ```ts
+   ```ts twoslash
+   import { tgpu } from 'typegpu';
+   // ---cut---
    const root = await tgpu.init();
    ```
 
 2. **Create a guarded compute pipeline**, which we can think of for now as a function that will run on the GPU:
 
-   ```ts
+   ```ts twoslash
+   import { tgpu } from 'typegpu';
+   const root = await tgpu.init();
+   // ---cut---
    const program = root.createGuardedComputePipeline(() => {
      'use gpu';
      const hello = 12;

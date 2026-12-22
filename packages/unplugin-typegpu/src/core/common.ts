@@ -1,6 +1,7 @@
 import * as t from '@babel/types';
 import type { NodePath, TraverseOptions } from '@babel/traverse';
 import type { FilterPattern } from 'unplugin';
+import defu, { type Defu } from 'defu';
 import MagicString from 'magic-string';
 import type { NodePositionProvider, TranspilationResult } from 'tinyest-for-wgsl';
 import { transpileBabelFn } from 'tinyest-for-wgsl';
@@ -144,6 +145,22 @@ export interface TransformMethods {
   replaceWithBinaryOverload(path: NodePath<t.BinaryExpression>, runtimeFn: string): void;
 }
 
+/** Per-file state stored as bits in {@link PluginState.fileContextFlags}. */
+const FileContextFlag = {
+  WARNED_UNSUPPORTED_METADATA_VERSION: 1, // 1 << 0,
+  WARNED_SOURCE_MAPPED_FUNCTION: 2, // 1 << 1,
+} as const;
+
+type FileContextFlag = (typeof FileContextFlag)[keyof typeof FileContextFlag];
+
+function hasFlag(state: PluginState, flag: FileContextFlag): boolean {
+  return (state.fileContextFlags & flag) !== 0;
+}
+
+function setFlag(state: PluginState, flag: FileContextFlag): void {
+  state.fileContextFlags |= flag;
+}
+
 export interface PluginState extends TransformMethods {
   /**
    * How the `tgpu` object is used in code. Since it can be aliased, we
@@ -161,17 +178,16 @@ export interface PluginState extends TransformMethods {
    * In Babel, options are assigned to the property `opts` on the plugin state.
    * We use this pattern everywhere for consistency.
    */
-  opts: Required<Options>;
+  opts: ResolvedOptions;
 
   inUseGpuScope: boolean;
 
   sourceTracker?: SourceTracker | undefined;
 
-  /** Used to warn about unsupported metadata versions at most once per file. */
-  warnedAboutMetadataVersion: boolean;
-
-  /** Used to warn about skipping source-mapped functions at most once per file. */
-  warnedAboutSourceMaps: boolean;
+  /**
+   * Bit set of {@link FileContextFlag}s for the current file.
+   */
+  fileContextFlags: number;
 }
 
 export type SourceTracker = {
@@ -193,10 +209,9 @@ export interface UnpluginPluginState extends PluginState {
 
 export function initPluginState(state: PluginState, methods: TransformMethods): void {
   state.tgpuAliases = new Set<string>(state.opts.forceTgpuAlias ? [state.opts.forceTgpuAlias] : []);
-  state.autoNamingEnabled = state.opts.autoNamingEnabled ?? true;
+  state.autoNamingEnabled = state.opts.autoNamingEnabled;
   state.inUseGpuScope = false;
-  state.warnedAboutMetadataVersion = false;
-  state.warnedAboutSourceMaps = false;
+  state.fileContextFlags = 0;
   Object.assign(state, methods);
 }
 
@@ -215,7 +230,22 @@ export const defaultOptions = {
   earlyPruning: true,
   unstable_obfuscate: false,
   unstable_sourceMaps: false,
-} satisfies Partial<Options>;
+} satisfies Options;
+
+type Prettify<T> = { [K in keyof T]: T[K] } & {};
+
+export type ResolvedOptions = Prettify<Defu<Options, [typeof defaultOptions]>>;
+
+/**
+ * Applies defaults and validates the options.
+ * `platformDefaults` take precedence over `defaultOptions`, but not over user options.
+ */
+export function resolveOptions(
+  rawOptions: Options | undefined,
+  platformDefaults: Options = {},
+): ResolvedOptions {
+  return checkOpts(defu(rawOptions, platformDefaults, defaultOptions));
+}
 
 /**
  * Returns the block scope of a function declaration, if one exists.
@@ -552,22 +582,19 @@ function isSourceMapped(ast: FunctionAst): boolean {
   return sourceMap.size > 0;
 }
 
-function warnOnce(
-  state: PluginState,
-  flag: 'warnedAboutMetadataVersion' | 'warnedAboutSourceMaps',
-  message: string,
-): void {
-  if (!state[flag]) {
-    state[flag] = true;
-    state.warn(message);
+function warnOnce(state: PluginState, flag: FileContextFlag, message: string): void {
+  if (hasFlag(state, flag)) {
+    return;
   }
+  setFlag(state, flag);
+  state.warn(message);
 }
 
 function reobfuscateEmbedded(state: PluginState, metadata: EmbeddedTypegpuMetadata) {
   if (metadata.v !== METADATA_FORMAT_VERSION || metadata.function === undefined) {
     warnOnce(
       state,
-      'warnedAboutMetadataVersion',
+      FileContextFlag.WARNED_UNSUPPORTED_METADATA_VERSION,
       `Cannot obfuscate already transformed functions in ${state.filename ?? '<unknown>'}: unsupported metadata version ${metadata.v} (expected ${METADATA_FORMAT_VERSION}).`,
     );
     return;
@@ -578,7 +605,7 @@ function reobfuscateEmbedded(state: PluginState, metadata: EmbeddedTypegpuMetada
   if (isSourceMapped(ast)) {
     warnOnce(
       state,
-      'warnedAboutSourceMaps',
+      FileContextFlag.WARNED_SOURCE_MAPPED_FUNCTION,
       `Skipped obfuscation of already transformed functions in ${state.filename ?? '<unknown>'}: functions built with source maps are not supported yet.`,
     );
     return;

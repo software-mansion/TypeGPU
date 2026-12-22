@@ -237,10 +237,16 @@ For advanced cases that generate several related modules, an [experimental share
 :::note
 If you are using the [TypeGPU Build Plugin](/TypeGPU/tooling/unplugin-typegpu), then most TypeGPU resources will be auto-named for you.
 
-```ts
+```ts twoslash
+import { d } from 'typegpu';
+// ---cut---
 // before unplugin-typegpu
 const myStruct = d.struct({ pos: d.vec3f });
+```
 
+```ts twoslash
+import { d } from 'typegpu';
+// ---cut---
 // after unplugin-typegpu
 const myStruct = d.struct({ pos: d.vec3f }).$name("myStruct");
 ```

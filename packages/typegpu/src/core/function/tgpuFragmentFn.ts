@@ -76,9 +76,9 @@ type CleanIO<T> =
 export interface TgpuFragmentFnShell<
   // We force the variance to be covariant, since shells are just containers of
   // schemas that coincidentally can be called to create a fragment function.
-  // @ts-expect-error: We override the variance
+  /** @ts-expect-error: We override the variance */
   out TIn extends TgpuFragmentFn.In = TgpuFragmentFn.In,
-  // @ts-expect-error: We override the variance
+  /** @ts-expect-error: We override the variance */
   out TOut extends TgpuFragmentFn.Out = TgpuFragmentFn.Out,
 > extends TgpuFragmentFnShellHeader<TIn, TOut> {
   /**
@@ -104,7 +104,7 @@ export interface TgpuFragmentFnShell<
 }
 
 export interface TgpuFragmentFn<
-  // @ts-expect-error: We override the variance
+  /** @ts-expect-error: We override the variance */
   in Varying extends TgpuFragmentFn.In = never,
   out Output extends TgpuFragmentFn.Out = TgpuFragmentFn.Out,
 > extends TgpuNamable {
