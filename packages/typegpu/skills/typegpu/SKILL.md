@@ -126,6 +126,16 @@ These cause most build errors and wrong results. Details in [shaders](references
 10. **Brace every `if` body**, including a single `return`.
 11. **Fragment colour outputs have 4 components**: `d.vec4f` for float and unorm targets, even `r8unorm` or `rg16float`, and `d.vec4u` / `d.vec4i` for integer targets (these need a `tgpu.fragmentFn` shell).
 
+## Upgrading TypeGPU
+
+Below 1.0, every minor version can have breaking changes. Read https://docs.swmansion.com/TypeGPU/migrations.md before changing the version, then:
+
+- Go through every minor version between the installed one and the target (`0.8` → `0.9` → `0.10` → ...), and finish one before starting the next. Move `typegpu`, `unplugin-typegpu` and all `@typegpu/*` packages to the same minor version together.
+- Read the whole guide of each version (`https://docs.swmansion.com/TypeGPU/migrations/0-9.md`, `0-10.md`, `0-11.md`, `0-12.md`) and search the project for every pattern it lists, not only the ones that fail to compile.
+- Do not fix code until the types pass and stop there. Some changes only affect the generated WGSL: since `0.9`, `const p = boids.$[0].position` is a reference, where it used to be a copy.
+- Do not silence errors with casts or `any`. Execute or resolve every shader, and compare the results with the previous version.
+- This skill describes the installed version. While stopping at an older version, use its guide and its `.d.ts` files instead.
+
 ## Checking the result
 
 - Run the project's type check and linter after each edit. `eslint-plugin-typegpu` flags `Math.*`, integer division, invalid assignments, uninitialised variables, unsupported syntax and object literals not wrapped in a schema in `'use gpu'` code. Projects made with the CLI have `types` and `check` scripts.

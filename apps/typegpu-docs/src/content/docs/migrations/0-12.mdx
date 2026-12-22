@@ -5,6 +5,8 @@ description: Changes required when upgrading to TypeGPU 0.12, including removed 
 
 TypeGPU 0.12 removes several APIs that were deprecated in previous releases. This guide covers the required changes, as well as behavioral changes in companion packages.
 
+If you're upgrading across more than one version, read [Upgrading TypeGPU](/TypeGPU/migrations/) first.
+
 ## Use the named `tgpu` export
 
 The default export is still available, but the named export is now recommended. It improves tree-shaking and keeps all TypeGPU imports consistent.

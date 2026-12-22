@@ -1,0 +1,158 @@
+---
+title: Migrating to 0.10
+description: Changes required when upgrading from TypeGPU 0.9 to 0.10, including the new pipeline API and stabilized features.
+---
+
+TypeGPU 0.10 stabilizes pipelines, entry functions and accessors, and introduces a new way of creating pipelines. Most of the previous APIs still work in this version, but are deprecated. Replace them now, as some of them are removed in 0.12.
+
+Update `typegpu`, `unplugin-typegpu` and all `@typegpu/*` packages to `^0.10.0` together. If you're upgrading across more than one version, read [Upgrading TypeGPU](/TypeGPU/migrations/) first.
+
+## Pin `tinyest` while on 0.10
+
+A new installation of `unplugin-typegpu` 0.10 gets a version of `tinyest` that it is not compatible with, and fails with the following error:
+
+```
+The requested module 'tinyest' does not provide an export named 'FORMAT_VERSION'
+```
+
+Pin `tinyest` to `0.3.1` in `package.json`. The field is `overrides` for npm and Bun, `pnpm.overrides` for pnpm (or `overrides` in `pnpm-workspace.yaml`), and `resolutions` for Yarn.
+
+```json
+{
+  "overrides": {
+    "tinyest": "0.3.1"
+  }
+}
+```
+
+Remove the pin when moving on to 0.11.
+
+## Rename `derived` to `lazy`
+
+`tgpu['~unstable'].derived` is now stable, and is called `tgpu.lazy`. The `TgpuDerived` type and the `isDerived` function have been removed, use `TgpuLazy` and `isLazy`.
+
+```diff lang=ts
+-import tgpu, { isDerived, type TgpuDerived } from 'typegpu';
++import tgpu, { isLazy, type TgpuLazy } from 'typegpu';
+
+-const doubled: TgpuDerived<number> = tgpu['~unstable'].derived(() => sizeSlot.$ * 2);
++const doubled: TgpuLazy<number> = tgpu.lazy(() => sizeSlot.$ * 2);
+```
+
+The `resourceType` of these objects is now `'lazy'` instead of `'derived'`.
+
+## Specify the output of `TgpuRenderPipeline`
+
+`TgpuRenderPipeline` without a type argument no longer accepts any color attachment. If you annotate a pipeline and call `withColorAttachment` on it, pass the output of the fragment function as the type argument.
+
+```diff lang=ts
+-let pipeline: TgpuRenderPipeline;
++let pipeline: TgpuRenderPipeline<d.Vec4f>;
+
+pipeline.withColorAttachment({ view, loadOp: 'clear', storeOp: 'store' }).draw(3);
+```
+
+For multiple targets, use a record, for example `TgpuRenderPipeline<{ color: d.Vec4f; normal: d.Vec4f }>`.
+
+## Create pipelines with a single call
+
+The `withVertex(...).withFragment(...).createPipeline()` and `withCompute(...).createPipeline()` chains are deprecated, and removed in 0.12. Use `root.createRenderPipeline` and `root.createComputePipeline`.
+
+```diff lang=ts
+-const renderPipeline = root['~unstable']
+-  .withVertex(vertex, { position: vertexLayout.attrib })
+-  .withFragment(fragment, { format: 'rgba8unorm' })
+-  .withDepthStencil({
+-    format: 'depth24plus',
+-    depthWriteEnabled: true,
+-    depthCompare: 'less',
+-  })
+-  .createPipeline();
++const renderPipeline = root.createRenderPipeline({
++  attribs: { position: vertexLayout.attrib },
++  vertex,
++  fragment,
++  targets: { format: 'rgba8unorm' },
++  depthStencil: {
++    format: 'depth24plus',
++    depthWriteEnabled: true,
++    depthCompare: 'less',
++  },
++});
+
+-const computePipeline = root['~unstable']
+-  .withCompute(compute)
+-  .createPipeline();
++const computePipeline = root.createComputePipeline({ compute });
+```
+
+Each of the remaining builder methods has a matching property:
+
+| 0.9                         | 0.10           |
+| --------------------------- | -------------- |
+| `withVertex(_, attribs)`    | `attribs`      |
+| `withFragment(_, targets)`  | `targets`      |
+| `withPrimitive(state)`      | `primitive`    |
+| `withDepthStencil(state)`   | `depthStencil` |
+| `withMultisample(state)`    | `multisample`  |
+
+Slots and accessors are still provided on the root, before creating the pipeline.
+
+```diff lang=ts
+-const pipeline = root['~unstable']
+-  .with(tintAccess, tintUniform)
+-  .withCompute(compute)
+-  .createPipeline();
++const pipeline = root
++  .with(tintAccess, tintUniform)
++  .createComputePipeline({ compute });
+```
+
+## Drop the `['~unstable']` prefix from stable APIs
+
+The following APIs are now stable, and their unstable counterparts are deprecated.
+
+- On `tgpu`: `vertexFn`, `fragmentFn`, `computeFn`, `accessor` and `comptime`.
+- On `root`: `with`, `pipe` and `createGuardedComputePipeline`.
+
+```diff lang=ts
+-const main = tgpu['~unstable'].computeFn({ workgroupSize: [1] })(() => {
++const main = tgpu.computeFn({ workgroupSize: [1] })(() => {
+  // ...
+});
+```
+
+Textures and samplers are **not** a part of this change. `root['~unstable'].createTexture` and `root['~unstable'].createSampler` become stable in [0.11](/TypeGPU/migrations/0-11/).
+
+## Replace `.value` with `.$`, and `layout.bound` with `layout.$`
+
+`.value` and `layout.bound` are deprecated, and removed in 0.12. Replace `.value` with `.$` on buffer usages, constants, variables, slots, accessors and bind group layouts.
+
+```diff lang=ts
+const main = tgpu.fn([], d.f32)(() => {
+-  return time.value * layout.bound.scale.value;
++  return time.$ * layout.$.scale;
+});
+```
+
+Note that `layout.$` gives the value directly, without another `.$` at the end.
+
+## Remove `valuesSlot` from `@typegpu/noise` caches
+
+The objects returned by `perlin2d.dynamicCacheConfig()` and `perlin3d.dynamicCacheConfig()` no longer have a `valuesSlot` property. Provide the layout values through `inject`.
+
+```diff lang=ts
+-root['~unstable'].with(cacheConfig.valuesSlot, cacheLayout.$)
++root.pipe(cacheConfig.inject(cacheLayout.$))
+```
+
+## Optional: import `d` and `std` from `typegpu`
+
+The `d`, `std` and `common` modules are now available directly from `typegpu`. The `typegpu/data`, `typegpu/std` and `typegpu/common` entry points still work.
+
+```diff lang=ts
+-import tgpu from 'typegpu';
+-import * as d from 'typegpu/data';
+-import * as std from 'typegpu/std';
++import tgpu, { d, std } from 'typegpu';
+```
