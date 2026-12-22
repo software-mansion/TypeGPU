@@ -25,6 +25,8 @@ area(d.vec3f(3, 4, 5)); // fn area_1(shape: vec3f) -> f32 { ...; return (base * 
 
 `if` and ternary conditions on compile-time-known captured values, inequality comparisons included, also keep only the winning branch. `tgpu.const` values are the exception: they stay runtime constants and are never pruned on.
 
+An optional parameter compared to `undefined` (`if (period !== undefined)`) is also known at compile time, so each call shape keeps only its branch. A default value (`cyclic = false`) is not, and both branches stay. See "Default and optional parameters" in `references/shaders.md`.
+
 Pruning follows terminating control flow: when a compile-time-selected branch returns, statements after the `if` are emitted only for specializations where they remain reachable, so an early return splits paths as well as `if`/`else` does.
 
 `std.typeOf(x)` returns the schema `x` has in the generated shader (`d.f32`, `d.i32`, a struct schema), or `undefined` when it has none. Use it to specialize on types that `.kind` doesn't cover, such as scalars. Compare it immediately or pass it to a `tgpu.comptime` function; storing it in a variable throws, and calling it outside shader generation throws:
