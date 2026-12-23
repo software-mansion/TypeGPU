@@ -109,8 +109,8 @@ function constructMessage(
 export class ResolutionError extends Error {
   readonly cause: unknown;
   readonly trace: unknown[];
-  readonly node: tinyest.AnyNode | undefined;
-  readonly sourceMap: CombinedSourceMap | undefined;
+  #node: tinyest.AnyNode | undefined;
+  #sourceMap: CombinedSourceMap | undefined;
 
   constructor(
     cause: unknown,
@@ -122,8 +122,8 @@ export class ResolutionError extends Error {
 
     this.cause = cause;
     this.trace = trace;
-    this.node = node;
-    this.sourceMap = sourceMap;
+    this.#node = node;
+    this.#sourceMap = sourceMap;
 
     // Set the prototype explicitly.
     Object.setPrototypeOf(this, ResolutionError.prototype);
@@ -133,13 +133,13 @@ export class ResolutionError extends Error {
    * Exact error source, undefined if exact source is unknown.
    */
   get source(): ErrorSource | undefined {
-    return this.node ? this.sourceMap?.get(this.node) : undefined;
+    return this.#node ? this.#sourceMap?.get(this.#node) : undefined;
   }
 
   appendToTrace(ancestor: unknown): ResolutionError {
     const newTrace = [ancestor, ...this.trace];
 
-    return new ResolutionError(this.cause, newTrace, this.node, this.sourceMap);
+    return new ResolutionError(this.cause, newTrace, this.#node, this.#sourceMap);
   }
 }
 
