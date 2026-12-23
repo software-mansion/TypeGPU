@@ -7,7 +7,7 @@ import { getName, hasTinyestMetadata } from './shared/meta.ts';
 import { DEV, ERROR_SOURCE_PREFERENCE } from './shared/env.ts';
 import type { TgpuBindGroupLayout } from './tgpuBindGroupLayout.ts';
 import type * as tinyest from 'tinyest';
-import type { CombinedSourceMap, Source } from './types.ts';
+import type { CombinedSourceMap, ErrorSource } from './types.ts';
 import { $internal } from './shared/symbols.ts';
 import type { FnCore } from './core/function/fnCore.ts';
 
@@ -42,16 +42,14 @@ export function invariant(
   throw new Error(value);
 }
 
-function getFnSource(item: unknown, sourceMap?: CombinedSourceMap): Source | undefined {
+function getFnSource(item: unknown, sourceMap?: CombinedSourceMap): ErrorSource | undefined {
   const core = (item as { [$internal]?: { fnCore?: FnCore } } | undefined)?.[$internal]?.fnCore;
   return core !== undefined ? sourceMap?.get(core) : undefined;
 }
 
-function stringifySource(source: Source): string | undefined {
+function stringifySource(source: ErrorSource): string | undefined {
   const filename = source.file.split(/[/\\]/).at(-1) as string;
-  // Plugin uses zero-indexed columns,
-  // while editors usually interpret columns as one-indexed.
-  const location = `${source.location[0]}:${source.location[1] + 1}`;
+  const location = `${source.location[0]}:${source.location[1]}`;
 
   switch (ERROR_SOURCE_PREFERENCE) {
     case 'none':
@@ -108,8 +106,8 @@ function constructMessage(
 export class ResolutionError extends Error {
   readonly cause: unknown;
   readonly trace: unknown[];
-  readonly node: tinyest.AnyNode | undefined;
-  readonly sourceMap: CombinedSourceMap | undefined;
+  #node: tinyest.AnyNode | undefined;
+  #sourceMap: CombinedSourceMap | undefined;
 
   constructor(
     cause: unknown,
@@ -121,8 +119,8 @@ export class ResolutionError extends Error {
 
     this.cause = cause;
     this.trace = trace;
-    this.node = node;
-    this.sourceMap = sourceMap;
+    this.#node = node;
+    this.#sourceMap = sourceMap;
 
     // Set the prototype explicitly.
     Object.setPrototypeOf(this, ResolutionError.prototype);
@@ -131,14 +129,14 @@ export class ResolutionError extends Error {
   /**
    * Exact error source, undefined if exact source is unknown.
    */
-  get source(): Source | undefined {
-    return this.node ? this.sourceMap?.get(this.node) : undefined;
+  get source(): ErrorSource | undefined {
+    return this.#node ? this.#sourceMap?.get(this.#node) : undefined;
   }
 
   appendToTrace(ancestor: unknown): ResolutionError {
     const newTrace = [ancestor, ...this.trace];
 
-    return new ResolutionError(this.cause, newTrace, this.node, this.sourceMap);
+    return new ResolutionError(this.cause, newTrace, this.#node, this.#sourceMap);
   }
 }
 

@@ -51,7 +51,7 @@ export { patchArrayBuffer } from './data/partialIO.ts';
 export { setGlobalJITPreference } from './data/compiledIO.ts';
 export { setGlobalErrorSourcePreference } from './shared/env.ts';
 export type { ErrorSourcePreference } from './shared/env.ts';
-export type { Source } from './types.ts';
+export type { ErrorSource } from './types.ts';
 export type { JITPreference } from './data/compiledIO.ts';
 export { warn } from './tgpuLogger.ts';
 

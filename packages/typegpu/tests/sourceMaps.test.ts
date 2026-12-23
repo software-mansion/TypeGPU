@@ -47,7 +47,7 @@ describe('[filepath-and-location] source mapped errors', () => {
     expect(err.source?.location).toMatchInlineSnapshot(`
       [
         8,
-        10,
+        11,
       ]
     `);
   });

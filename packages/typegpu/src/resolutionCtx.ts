@@ -634,14 +634,18 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     this._itemStateStack.clearBlockExternals();
   }
 
-  addSourceMap(core: FnCore, body: Block, map: SourceMap, file: string) {
-    map.forEach((value, key) => this.sourceMap.set(key, { file, location: value }));
-    const maybeSource = map.get(body);
+  addSourceMap(map: SourceMap, file: string) {
+    map.forEach((location, key) =>
+      // Plugin uses zero-indexed columns,
+      // while editors usually interpret columns as one-indexed.
+      this.sourceMap.set(key, { file, location: [location[0], location[1] + 1] }),
+    );
+  }
+
+  linkSource(target: FnCore, source: Block) {
+    const maybeSource = this.sourceMap.get(source);
     if (maybeSource) {
-      this.sourceMap.set(core, {
-        file: file,
-        location: maybeSource,
-      });
+      this.sourceMap.set(target, maybeSource);
     }
   }
 

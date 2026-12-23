@@ -245,8 +245,9 @@ export type ExecState = NormalState | CodegenState;
 
 type MapKey = SourceMap extends Map<infer K, unknown> ? K : never;
 type MapValue = SourceMap extends Map<unknown, infer V> ? V : never;
-export type Source = { file: string; location: MapValue };
-export type CombinedSourceMap = Map<MapKey | FnCore, Source>;
+/** columns in ErrorSource are 1-based */
+export type ErrorSource = { file: string; location: MapValue };
+export type CombinedSourceMap = Map<MapKey | FnCore, ErrorSource>;
 
 /**
  * Passed into each resolvable item. All items in a tree share a resolution ctx,
@@ -411,7 +412,8 @@ export interface ResolutionCtx {
   defineVariable(id: string, snippet: Snippet): void;
   setBlockExternals(externals: Record<string, Snippet>): void;
   clearBlockExternals(): void;
-  addSourceMap(core: FnCore, body: Block, map: SourceMap, file: string): void;
+  addSourceMap(map: SourceMap, file: string): void;
+  linkSource(target: FnCore, source: Block): void;
 
   /**
    * Types that are used in `return` statements are
