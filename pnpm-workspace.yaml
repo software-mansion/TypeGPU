@@ -4,6 +4,9 @@ packages:
 
 shellEmulator: true
 
+# TODO(#3635): Remove this
+ignoreWorkspaceCycles: true
+
 allowBuilds:
   '@rolldown/browser': true
   bun: true
