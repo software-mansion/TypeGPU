@@ -1,4 +1,12 @@
+import type { TgpuImmediateVar } from './core/immediate/immediateVar.ts';
 import type { Namespace, NamespaceInternal } from './core/resolve/namespace.ts';
+import {
+  type BindingUse,
+  bindingUseProbe,
+  type FixedBindingConfig,
+  layoutEntryForUses,
+} from './core/resolve/bindingUse.ts';
+import { type Probe, ProbeFrame, type ProbeSets } from './core/resolve/probe.ts';
 import { ConfigurableImpl } from './core/root/configurableImpl.ts';
 import type { Configurable, ExperimentalTgpuRoot } from './core/root/rootTypes.ts';
 import {
@@ -10,6 +18,7 @@ import {
   type TgpuLazy,
   type TgpuSlot,
 } from './core/slot/slotTypes.ts';
+import { shaderStageSlot } from './core/slot/internalSlots.ts';
 import { isData, UnknownData } from './data/dataTypes.ts';
 import { bool } from './data/numeric.ts';
 import {
@@ -19,7 +28,7 @@ import {
   type Snippet,
   withValue,
 } from './data/snippet.ts';
-import { type BaseData, isPtr, isWgslArray, isWgslStruct, Void } from './data/wgslTypes.ts';
+import { type BaseData, isPtr, isVoid, isWgslArray, isWgslStruct, Void } from './data/wgslTypes.ts';
 import { invariant, MissingSlotValueError, ResolutionError, WgslTypeError } from './errors.ts';
 import { provideCtx, topLevelState } from './execMode.ts';
 import { naturalsExcept } from './shared/generators.ts';
@@ -38,7 +47,7 @@ import { LogGeneratorImpl, LogGeneratorNullImpl } from './tgsl/consoleLog/logGen
 import type { LogGenerator, LogResources, SupportedLogOp } from './tgsl/consoleLog/types.ts';
 import { getBestConversion } from './tgsl/conversion.ts';
 import { coerceToSnippet, concretize, numericLiteralToSnippet } from './tgsl/generationHelpers.ts';
-import type { ShaderGenerator } from './tgsl/shaderGenerator.ts';
+import type { OmittedParam, ShaderGenerator } from './tgsl/shaderGenerator.ts';
 import { WgslGenerator } from './tgsl/wgslGenerator.ts';
 import type {
   BlockScopeLayer,
@@ -53,11 +62,12 @@ import type {
   StackLayer,
   ShaderStage,
   Wgsl,
+  CombinedSourceMap,
 } from './types.ts';
 import { CodegenState, isSelfResolvable, NormalState, type FunctionArgument } from './types.ts';
 import type { WgslEnableExtension } from './wgslExtensions.ts';
 import { getName, hasTinyestMetadata, isNamable, setName } from './shared/meta.ts';
-import { FuncParameterType } from 'tinyest';
+import { FuncParameterType, type SourceMap } from 'tinyest';
 import { accessProp } from './tgsl/accessProp.ts';
 import { createIoSchema } from './core/function/ioSchema.ts';
 import { isShelllessImpl } from './core/function/shelllessImpl.ts';
@@ -65,7 +75,13 @@ import { isTgpuFn } from './core/function/tgpuFn.ts';
 import type { IOData } from './core/function/fnTypes.ts';
 import { AutoStruct } from './data/autoStruct.ts';
 import { EntryInputRouter } from './core/function/entryInputRouter.ts';
-import { validateIdentifier, sanitizePrimer, bannedTokens } from './nameUtils.ts';
+import {
+  validateIdentifier,
+  sanitizePrimer,
+  bannedTokens,
+  builtins,
+  templateEnumerants,
+} from './nameUtils.ts';
 import { minify } from './minify.ts';
 
 /**
@@ -154,6 +170,7 @@ class ItemStateStackImpl implements ItemStateStack {
       argAccess,
       returnType,
       externalMap,
+      externalSnippets: new Map(),
       reportedReturnTypes: new Set(),
       placeholderForVariable: new Map(),
       modifiedVariables: new Set(),
@@ -214,17 +231,23 @@ class ItemStateStackImpl implements ItemStateStack {
       const layer = this._stack[i];
 
       if (layer?.type === 'functionScope') {
-        const access = layer.argAccess[id];
+        const access = Object.hasOwn(layer.argAccess, id) ? layer.argAccess[id] : undefined;
         if (access) {
           return access();
         }
 
+        const cached = layer.externalSnippets.get(id);
+        if (cached) {
+          return cached;
+        }
         if (Object.hasOwn(layer.externalMap, id)) {
           const external = layer.externalMap[id];
           if (isNamable(external) && getName(external) === undefined) {
             setName(external, id.replaceAll('.', '_'));
           }
-          return coerceToSnippet(external);
+          const snippet = coerceToSnippet(external);
+          layer.externalSnippets.set(id, snippet);
+          return snippet;
         }
 
         return undefined;
@@ -373,20 +396,16 @@ export class IndentController {
   }
 }
 
-interface FixedBindingConfig {
-  layoutEntry: TgpuLayoutEntry;
-  resource: object;
-}
-
 function createArgument(
   name: string,
   type: BaseData,
-  origin: Origin = 'argument',
+  { origin = 'argument', ioSchemaKey }: { origin?: Origin; ioSchemaKey?: string } = {},
 ): FunctionArgument {
   let used = false;
 
   return {
     name,
+    ioSchemaKey,
     access: () => {
       used = true;
       return snip(name, type, origin, /* possibleSideEffects */ false);
@@ -412,6 +431,7 @@ function createArgumentPropAccess(
 }
 
 export class ResolutionCtxImpl implements ResolutionCtx {
+  readonly namespace: Namespace;
   readonly #namespaceInternal: NamespaceInternal;
 
   private readonly _indentController = new IndentController();
@@ -451,8 +471,13 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   public readonly fixedBindings: FixedBindingConfig[] = [];
   // --
 
+  #topProbeFrame: ProbeFrame = new ProbeFrame();
+
   public readonly enableExtensions: WgslEnableExtension[] | undefined;
   public expectedType: BaseData | undefined;
+  public readonly sourceMap: CombinedSourceMap = new Map();
+
+  #usedImmediate: TgpuImmediateVar | undefined;
 
   /**
    * A counter used to generate unique identifiers for globally-scoped definitions in the 'random' strategy.
@@ -462,9 +487,25 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   constructor(opts: ResolutionCtxImplOptions) {
     this.enableExtensions = opts.enableExtensions;
     this.#logGenerator = opts.root ? new LogGeneratorImpl(opts.root) : new LogGeneratorNullImpl();
+    this.namespace = opts.namespace;
     this.#namespaceInternal = opts.namespace[$internal];
     this.gen = opts.shaderGenerator ?? new WgslGenerator();
     this.gen.initGenerator(this);
+  }
+
+  registerImmediate(immediate: TgpuImmediateVar): void {
+    if (this.#usedImmediate !== undefined && this.#usedImmediate !== immediate) {
+      throw new Error(
+        `Cannot use both immediate variables '${getName(this.#usedImmediate) ?? '<unnamed>'}' and '${
+          getName(immediate) ?? '<unnamed>'
+        }' in a single shader. At most one immediate variable is allowed per resolution.`,
+      );
+    }
+    this.#usedImmediate = immediate;
+  }
+
+  get usedImmediate(): TgpuImmediateVar | undefined {
+    return this.#usedImmediate;
   }
 
   isIdentifierBanned(name: string): boolean {
@@ -473,6 +514,9 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
   isIdentifierTaken(name: string, scope: 'global' | 'block'): boolean {
     return (
+      bannedTokens.has(name) ||
+      builtins.has(name) ||
+      templateEnumerants.has(name) ||
       this.#namespaceInternal.takenGlobalIdentifiers.has(name) ||
       (scope === 'block'
         ? this._itemStateStack.isIdentifierTakenLocally(name)
@@ -546,7 +590,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   getDedented(code: string): string {
-    return code.replaceAll(`\n${INDENT[1]}`, '\n');
+    return code.replaceAll(`\n${INDENT[1]}`, '\n').replaceAll(new RegExp(`^${INDENT[1]}`, 'g'), '');
   }
 
   withResetIndentLevel<T>(callback: () => T): T {
@@ -589,7 +633,16 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     this._itemStateStack.clearBlockExternals();
   }
 
-  generateLog(op: SupportedLogOp, args: Snippet[]): Snippet {
+  addSourceMap(map: SourceMap, file: string) {
+    map.forEach((value, key) => {
+      const [line, column] = value;
+      // Plugin uses zero-indexed columns,
+      // while editors usually interpret columns as one-indexed.
+      this.sourceMap.set(key, { file, location: [line, column + 1] });
+    });
+  }
+
+  generateLog(op: SupportedLogOp, args: readonly Snippet[]): Snippet {
     return this.#logGenerator.generateLog(this, op, args);
   }
 
@@ -607,6 +660,19 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       );
       // Pushing a block scope as well, so that any identifiers declared at this point will be scoped to the function body.
       this._itemStateStack.pushBlockScope();
+
+      // Shelled functions have their signature defined by the shell, so there's no
+      // room for parameters to be omitted.
+      const shellless = options.returnType === undefined;
+      if (!shellless) {
+        for (const param of options.params) {
+          if (param.type === FuncParameterType.identifier && param.default !== undefined) {
+            throw new Error(
+              `Parameter '${param.name}' has a default value, which is only supported in shellless functions.`,
+            );
+          }
+        }
+      }
 
       const args: FunctionArgument[] = [];
 
@@ -627,7 +693,9 @@ export class ResolutionCtxImpl implements ResolutionCtx {
           for (const { name, alias } of firstParam.props) {
             const argInfo = positionalArgs.find((a) => a.schemaKey === name);
             if (argInfo) {
-              const arg = createArgument(this.makeUniqueIdentifier(alias, 'block'), argInfo.type);
+              const arg = createArgument(this.makeUniqueIdentifier(alias, 'block'), argInfo.type, {
+                ioSchemaKey: argInfo.schemaKey,
+              });
               args.push(arg);
               scope.argAccess[alias] = arg.access;
             } else if (structArg) {
@@ -639,23 +707,27 @@ export class ResolutionCtxImpl implements ResolutionCtx {
           const proxyEntries: Array<{ schemaKey: string; arg: FunctionArgumentAccess }> = [];
           for (const a of positionalArgs) {
             const argName = this.makeUniqueIdentifier(a.schemaKey, 'block');
-            const arg = createArgument(argName, a.type);
+            const arg = createArgument(argName, a.type, { ioSchemaKey: a.schemaKey });
             args.push(arg);
             proxyEntries.push({ schemaKey: a.schemaKey, arg: arg.access });
           }
           const router = new EntryInputRouter(structArg?.access, proxyEntries);
-          scope.argAccess[firstParam.name] = () => snip('N/A', router, 'argument');
+          scope.argAccess[firstParam.name] = () => snip(router, router, 'argument', false);
         } else {
           // No first param: push positional args with schema key names.
           for (const a of positionalArgs) {
             const argName = this.makeUniqueIdentifier(`_arg_${a.schemaKey}`, 'block');
-            const arg = createArgument(argName, a.type);
+            const arg = createArgument(argName, a.type, { ioSchemaKey: a.schemaKey });
             args.push(arg);
             scope.argAccess[argName] = arg.access;
           }
         }
       } else {
         for (const [i, argType] of options.argTypes.entries()) {
+          if (isVoid(argType)) {
+            // Omitted at the call site, the parameter's default value is used instead
+            continue;
+          }
           const astParam = options.params[i];
           // We know if arguments are passed by reference or by value, because we
           // enforce that based on the whether the argument is a pointer or not.
@@ -677,7 +749,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
               const arg = createArgument(
                 this.makeUniqueIdentifier(astParam.name, 'block'),
                 argType,
-                origin,
+                { origin },
               );
               args.push(arg);
               scope.argAccess[astParam.name] = arg.access;
@@ -687,7 +759,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
               const objArg = createArgument(
                 this.makeUniqueIdentifier(`_arg_${i}`, 'block'),
                 argType,
-                origin,
+                { origin },
               );
               args.push(objArg);
               for (const { name, alias } of astParam.props) {
@@ -716,6 +788,19 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         }
       }
 
+      // Parameters omitted at the call site fall back to their default values (`(a, b = 2) => ...`),
+      // or become comptime-known `undefined` if they don't have one (`(a, b?: number) => ...`)
+      const omittedParams: OmittedParam[] = [];
+      if (shellless) {
+        for (const [i, param] of options.params.entries()) {
+          const argType = options.argTypes[i];
+          const omitted = argType === undefined || isVoid(argType);
+          if (omitted && param.type === FuncParameterType.identifier) {
+            omittedParams.push({ name: param.name, default: param.default });
+          }
+        }
+      }
+
       let returnType: BaseData | undefined;
 
       const code = this.gen.functionDefinition({
@@ -724,6 +809,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         workgroupSize: options.workgroupSize,
         args,
         body: options.body,
+        omittedParams,
         determineReturnType: () => {
           if (returnType) {
             // Already determined
@@ -810,12 +896,47 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     resource: object,
   ): { group: string; binding: number } {
     const binding = this.fixedBindings.length;
-    this.fixedBindings.push({ layoutEntry, resource });
+    const config: FixedBindingConfig = { layoutEntry, resource };
+    this.fixedBindings.push(config);
+    this.report(bindingUseProbe, { binding: config, entryStage: 'none' });
 
     return {
       group: CATCHALL_BIND_GROUP_IDX_MARKER,
       binding,
     };
+  }
+
+  /**
+   * Gives users of the resolution context access to the probes reached during resolution. Only carries
+   * the correct values once resolution is done, not to be used internally.
+   */
+  get rootProbes(): ProbeSets {
+    return this.#topProbeFrame;
+  }
+
+  report<T>(probe: Probe<T>, payload: T): void {
+    this.#topProbeFrame.report(probe, payload);
+  }
+
+  withProbeTransform<T, R>(probe: Probe<T>, transform: (payload: T) => T, callback: () => R): R {
+    return this.#topProbeFrame.withTransform(probe, transform, callback);
+  }
+
+  withShaderStage<T>(stage: ShaderStage, callback: () => T): T {
+    const assignStage = (use: BindingUse): BindingUse =>
+      use.entryStage === 'none' ? { ...use, entryStage: stage } : use;
+
+    return this.withSlots([[shaderStageSlot, stage]], () =>
+      this.withProbeTransform(bindingUseProbe, assignStage, callback),
+    );
+  }
+
+  #reportAll(probes: ProbeSets) {
+    for (const [probe, payloads] of probes.entries()) {
+      for (const payload of payloads) {
+        this.report(probe, payload);
+      }
+    }
   }
 
   readSlot<T>(slot: TgpuSlot<T>): T {
@@ -893,6 +1014,18 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     return maybeEventual;
   }
 
+  /**
+   * Whether every slot in the map currently has a value equal to the one recorded in it.
+   */
+  #slotsHaveValues(slotToValueMap: Map<TgpuSlot<unknown>, unknown>): boolean {
+    for (const [slot, expectedValue] of slotToValueMap) {
+      if (!slot.areEqual(this._itemStateStack.readSlot(slot), expectedValue)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   _getOrCompute<T>(lazy: TgpuLazy<T>): T {
     // All memoized versions of `lazy`
     const instances = this.#namespaceInternal.memoizedLazy.get(lazy) ?? [];
@@ -901,19 +1034,13 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
     try {
       for (const instance of instances) {
-        const slotValuePairs = [...instance.slotToValueMap.entries()];
-
-        if (
-          slotValuePairs.every(([slot, expectedValue]) =>
-            slot.areEqual(this._itemStateStack.readSlot(slot), expectedValue),
-          )
-        ) {
+        if (this.#slotsHaveValues(instance.slotToValueMap)) {
           return instance.result as T;
         }
       }
 
       // If we got here, no item with the given slot-to-value combo exists in cache yet
-      // Getting out of codegen or simulation mode so we can execute JS normally.
+      // Getting out of codegen mode so we can execute JS normally.
       this.pushMode(new NormalState());
 
       let result: T;
@@ -954,42 +1081,47 @@ export class ResolutionCtxImpl implements ResolutionCtx {
 
     try {
       for (const instance of instances) {
-        const slotValuePairs = [...instance.slotToValueMap.entries()];
-
-        if (
-          slotValuePairs.every(([slot, expectedValue]) =>
-            slot.areEqual(this._itemStateStack.readSlot(slot), expectedValue),
-          )
-        ) {
+        if (this.#slotsHaveValues(instance.slotToValueMap)) {
+          if (instance.probes) {
+            this.#reportAll(instance.probes);
+          }
           return instance.result;
         }
       }
 
       // If we got here, no item with the given slot-to-value combo exists in cache yet
+      const probes = new ProbeFrame();
+      const prevProbeFrame = this.#topProbeFrame;
+      this.#topProbeFrame = probes;
       let result: ResolvedSnippet;
-      if (isData(item)) {
-        // Ref is arbitrary, as we're resolving a schema
-        result = snip(this.gen.emitTypeAnnotation(item), Void, /* origin */ 'runtime');
-      } else if (isLazy(item) || isSlot(item)) {
-        result = this.resolve(this.unwrap(item));
-      } else if (isSelfResolvable(item)) {
-        result = item[$resolve](this);
-      } else if (hasTinyestMetadata(item)) {
-        // Resolving a function with tinyest metadata directly means calling it with no arguments, since
-        // we cannot infer the types of the arguments from a WGSL string.
-        const shellless = this.#namespaceInternal.shelllessRepo.get(
-          item,
-          /* no arguments */ undefined,
-        );
-        if (!shellless) {
-          throw new Error(
-            `Couldn't resolve ${item.name}. Make sure it's a function that accepts no arguments, or call it from another TypeGPU function.`,
+      try {
+        if (isData(item)) {
+          // Ref is arbitrary, as we're resolving a schema
+          result = snip(this.gen.emitTypeAnnotation(item), Void, /* origin */ 'runtime');
+        } else if (isLazy(item) || isSlot(item)) {
+          result = this.resolve(this.unwrap(item));
+        } else if (isSelfResolvable(item)) {
+          result = item[$resolve](this);
+        } else if (hasTinyestMetadata(item)) {
+          // Resolving a function with tinyest metadata directly means calling it with no arguments, since
+          // we cannot infer the types of the arguments from a WGSL string.
+          const shellless = this.#namespaceInternal.shelllessRepo.get(
+            item,
+            /* no arguments */ undefined,
           );
-        }
+          if (!shellless) {
+            throw new Error(
+              `Couldn't resolve ${item.name}. Make sure it's a function that accepts no arguments, or call it from another TypeGPU function.`,
+            );
+          }
 
-        return this.withResetIndentLevel(() => this.resolve(shellless));
-      } else {
-        throw new TypeError(`Unresolvable internal value: ${safeStringify(item)}`);
+          return this.withResetIndentLevel(() => this.resolve(shellless));
+        } else {
+          throw new TypeError(`Unresolvable internal value: ${safeStringify(item)}`);
+        }
+      } finally {
+        this.#topProbeFrame = prevProbeFrame;
+        this.#reportAll(probes);
       }
 
       // We know which slots the item used while resolving
@@ -998,7 +1130,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         slotToValueMap.set(usedSlot, this._itemStateStack.readSlot(usedSlot));
       }
 
-      instances.push({ slotToValueMap, result });
+      instances.push({ slotToValueMap, result, probes: probes.isEmpty ? undefined : probes });
       this.#namespaceInternal.memoizedResolves.set(item, instances);
 
       return result;
@@ -1161,6 +1293,7 @@ export interface ResolvedDeclaration {
  * @param usedBindGroupLayouts - List of used `tgpu.bindGroupLayout`s.
  * @param catchall - Automatically constructed bind group for buffer usages and buffer bindings, preceded by its index.
  * @param logResources - Buffers and information about used console.logs needed to decode the raw data.
+ * @param usedImmediate - The immediate variable used by the shader, if any.
  */
 export interface ResolutionResult {
   code: string;
@@ -1168,6 +1301,7 @@ export interface ResolutionResult {
   usedBindGroupLayouts: TgpuBindGroupLayout[];
   catchall: [number, TgpuBindGroup] | undefined;
   logResources: LogResources | undefined;
+  usedImmediate: TgpuImmediateVar | undefined;
 }
 
 export function resolve(item: Wgsl, options: ResolutionCtxImplOptions): ResolutionResult {
@@ -1185,8 +1319,10 @@ export function resolve(item: Wgsl, options: ResolutionCtxImplOptions): Resoluti
 
   const automaticIds = naturalsExcept(takenIndices);
 
+  const bindingUses = [...ctx.rootProbes.get(bindingUseProbe)];
   const layoutEntries = ctx.fixedBindings.map(
-    (binding, idx) => [String(idx), binding.layoutEntry] as [string, TgpuLayoutEntry],
+    (binding, idx) =>
+      [String(idx), layoutEntryForUses(binding, bindingUses)] as [string, TgpuLayoutEntry],
   );
 
   // Bind group indices are only known now, so the same placeholder
@@ -1251,5 +1387,6 @@ export function resolve(item: Wgsl, options: ResolutionCtxImplOptions): Resoluti
     usedBindGroupLayouts,
     catchall,
     logResources: ctx.logResources,
+    usedImmediate: ctx.usedImmediate,
   };
 }

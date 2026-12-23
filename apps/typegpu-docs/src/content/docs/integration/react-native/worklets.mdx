@@ -42,7 +42,15 @@ After changing the babel config, clear the Metro cache with `npx expo start --cl
 
 Create resources on the RN thread, then use them freely inside a `useFrame` worklet:
 
-```tsx
+```tsx twoslash
+// @filename: react-native-webgpu.d.ts
+declare module 'react-native-webgpu' {
+  import type { ComponentType, Ref } from 'react';
+  export const Canvas: ComponentType<{ ref?: Ref<any>; style?: object; transparent?: boolean }>;
+}
+// @filename: index.tsx
+import React from 'react';
+// ---cut---
 import { useMemo } from 'react';
 import { Canvas } from 'react-native-webgpu';
 import tgpu, { common, d } from 'typegpu';
@@ -92,7 +100,11 @@ Standalone data schemas and vector/matrix instances cannot be captured directly 
 
 To keep everything on the RN thread even with `react-native-worklets` installed, pass `disableWorklets` to the `Root` provider:
 
-```tsx
+```tsx twoslash
+import React from 'react';
+import { Root } from '@typegpu/react';
+const Pulse = () => null;
+// ---cut---
 <Root disableWorklets>
   <Pulse />
 </Root>

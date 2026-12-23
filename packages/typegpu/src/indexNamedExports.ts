@@ -6,6 +6,7 @@ export * as common from './common/index.ts';
 
 export {
   MissingBindGroupsError,
+  MissingImmediatesError,
   MissingSlotValueError,
   MissingVertexBuffersError,
   NotUniformError,
@@ -24,11 +25,11 @@ export {
 } from './types.ts';
 export {
   isBufferBinding,
-  isBufferShorthand,
   isMutableBinding,
   isReadonlyBinding,
   isUniformBinding,
 } from './core/buffer/bufferBinding.ts';
+export { isBufferRegion } from './core/buffer/bufferRegionTypes.ts';
 export { isBindGroup, isBindGroupLayout } from './tgpuBindGroupLayout.ts';
 export { isTgpuFn } from './core/function/tgpuFn.ts';
 export { isTgpuFragmentFn } from './core/function/tgpuFragmentFn.ts';
@@ -38,6 +39,7 @@ export { isComputePipeline, isPipeline, isRenderPipeline } from './core/pipeline
 export { isQuerySet } from './core/querySet/querySet.ts';
 export { isVariable } from './core/variable/tgpuVariable.ts';
 export { isVertexLayout } from './core/vertexLayout/vertexLayout.ts';
+export { isImmediateVar } from './core/immediate/immediateVar.ts';
 export type {
   /** @deprecated Import from 'typegpu/~internal' instead */ ShaderGenerator,
 } from './tgsl/shaderGenerator.ts';
@@ -46,6 +48,11 @@ export {
 } from './tgsl/wgslGenerator.ts';
 export { readFromArrayBuffer, writeToArrayBuffer } from './data/dataIO.ts';
 export { patchArrayBuffer } from './data/partialIO.ts';
+export { setGlobalJITPreference } from './data/compiledIO.ts';
+export { setGlobalErrorSourcePreference } from './shared/env.ts';
+export type { ErrorSourcePreference } from './shared/env.ts';
+export type { ErrorSource } from './types.ts';
+export type { JITPreference } from './data/compiledIO.ts';
 export { warn } from './tgpuLogger.ts';
 
 // types
@@ -62,7 +69,7 @@ export type {
   Withable,
   WithBinding,
 } from './core/root/rootTypes.ts';
-export type { Storage, StorageFlag } from './extension.ts';
+export type { StorageFlag } from './extension.ts';
 export type { TgpuVertexLayout } from './core/vertexLayout/vertexLayout.ts';
 export type { TgpuPrimitiveState, TgpuRenderPipeline } from './core/pipeline/renderPipeline.ts';
 export type { ColorAttachment, DepthStencilAttachment } from './core/commandEncoder/attachments.ts';
@@ -82,11 +89,9 @@ export type {
   IndirectFlag,
   IndexFlag,
   TgpuBuffer,
-  Uniform,
   UniformFlag,
   UsageLiteral,
   ValidUsagesFor,
-  Vertex,
   VertexFlag,
   TgpuStorageBuffer,
   TgpuUniformBuffer,
@@ -97,16 +102,12 @@ export type {
   BufferInitialData,
 } from './core/buffer/buffer.ts';
 export type {
-  TgpuBufferMutable,
-  TgpuBufferReadonly,
-  TgpuBufferUniform,
-} from './core/buffer/bufferUsage.ts';
-export type {
   TgpuBufferBinding,
   TgpuMutable,
   TgpuReadonly,
   TgpuUniform,
 } from './core/buffer/bufferBinding.ts';
+export type { BufferRegionOptions, TgpuBufferRegion } from './core/buffer/bufferRegionTypes.ts';
 export type {
   Eventual,
   TgpuAccessor,
@@ -118,17 +119,21 @@ export type {
   RawCodeSnippetOrigin,
   TgpuRawCodeSnippet,
 } from './core/rawCodeSnippet/tgpuRawCodeSnippet.ts';
+export type { TgpuTexture, TgpuTextureView } from './core/texture/texture.ts';
 export type {
+  TextureBlobWriteOptions,
+  TextureChannel,
+  TextureCopyOptions,
+  TextureRawWriteOptions,
   TextureWriteFit,
   TextureWriteOptions,
-  TgpuTexture,
-  TgpuTextureView,
-} from './core/texture/texture.ts';
+} from './core/texture/textureWrite.ts';
 export type { TextureProps } from './core/texture/textureProps.ts';
 export type { RenderFlag, SampledFlag } from './core/texture/usageExtension.ts';
 export type { InitFromDeviceOptions, InitOptions } from './core/root/init.ts';
 export type { TgpuConst } from './core/constant/tgpuConstant.ts';
 export type { TgpuVar, VariableScope } from './core/variable/tgpuVariable.ts';
+export type { TgpuImmediateVar } from './core/immediate/immediateVar.ts';
 export type {
   TgpuComparisonSampler,
   TgpuFixedComparisonSampler,
@@ -154,23 +159,9 @@ export type { TgpuComptime } from './core/function/comptime.ts';
 export type { TgpuVertexFn, TgpuVertexFnShell } from './core/function/tgpuVertexFn.ts';
 export type { TgpuFragmentFn, TgpuFragmentFnShell } from './core/function/tgpuFragmentFn.ts';
 export type { TgpuComputeFn, TgpuComputeFnShell } from './core/function/tgpuComputeFn.ts';
-export type {
-  AnyAutoCustoms,
-  /** @deprecated use TgpuFragmentFn.AutoIn */
-  AutoFragmentIn,
-  /** @deprecated use TgpuFragmentFn.AutoOut */
-  AutoFragmentOut,
-  /** @deprecated use TgpuVertexFn.AutoIn */
-  _AutoVertexIn as AutoVertexIn,
-  /** @deprecated use TgpuVertexFn.AutoOut */
-  AutoVertexOut,
-} from './core/function/autoIO.ts';
+export type { AnyAutoCustoms } from './core/function/autoIO.ts';
 export type { TgpuDeclare } from './core/declare/tgpuDeclare.ts';
 export type { Namespace } from './core/resolve/namespace.ts';
 // Exported for being able to track use of these global extensions easier,
 // and to establish a solid contract between tooling using them.
 export type { INTERNAL_GlobalExt } from './shared/meta.ts';
-
-/** @deprecated Use TgpuRenderPipeline.Descriptor */
-export type TgpuRenderPipelineDescriptor =
-  import('./core/pipeline/renderPipeline.ts').TgpuRenderPipeline.Descriptor;

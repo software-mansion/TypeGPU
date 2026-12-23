@@ -1,12 +1,14 @@
 import type { ArrowFunctionExpression } from '@babel/types';
 import { transpileBabelFn } from 'tinyest-for-wgsl';
-import { describe, expect, it, test } from 'vitest';
+import { describe, expect, it, test, vi } from 'vitest';
 import { obfuscate } from '../src/core/obfuscate.ts';
 import babelParser from '@babel/parser';
 import { stringifyNode } from 'typegpu/~internal';
 import { babelTransform, rollupTransform } from './transform.ts';
 import { bunPlugin, rollupPlugin } from '../src/index.ts';
-import { defaultOptions } from '../src/core/common.ts';
+import * as common from '../src/core/common.ts';
+
+const USE_GPU_DIRECTIVE_REGEX = /^[ \t]*['"]use gpu['"];?\r?\n/gm;
 
 describe('plugin obfuscation', () => {
   describe('assigns obfuscated metadata', () => {
@@ -127,6 +129,303 @@ describe('plugin obfuscation', () => {
     });
   });
 
+  describe('obfuscates built shellless functions', () => {
+    const code = `\
+      const external = { n: 1 }
+
+      export const fn = (argument) => {
+        'use gpu';
+        const variable = 3;
+        return external.n + argument + variable;
+      };`;
+
+    test('[BABEL]', () => {
+      const built = babelTransform(code, { unstable_obfuscate: false }) as string;
+      expect(babelTransform(built, { unstable_obfuscate: true })).toMatchInlineSnapshot(`
+        "const external = {
+          n: 1
+        };
+        export const fn = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = argument => {
+          'use gpu';
+
+          const variable = 3;
+          return __tsover_add(__tsover_add(external.n, argument), variable);
+        }, {
+          v: 2,
+          name: "fn",
+          ast: {
+            params: [{
+              type: "i",
+              name: "a"
+            }],
+            body: [0, [[13, "b", [5, "3"]], [10, [1, [1, "c", "+", "a"], "+", "b"]]]]
+          },
+          externals: {
+            "c": () => external.n
+          }
+        }) && $.f)({});"
+      `);
+    });
+
+    test('[ROLLUP]', async () => {
+      const built = await rollupTransform(code, { unstable_obfuscate: false });
+      expect(await rollupTransform(built, { unstable_obfuscate: true })).toMatchInlineSnapshot(`
+        "const external = { n: 1 };
+
+              const fn = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = ((argument) => {
+                'use gpu';
+                const variable = 3;
+                return __tsover_add(__tsover_add(external.n, argument), variable);
+              }), {
+            v: 2,
+            name: "fn",
+            ast: {"params":[{"type":"i","name":"a"}],"body":[0,[[13,"b",[5,"3"]],[10,[1,[1,"c","+","a"],"+","b"]]]]},
+            externals: {"c":() => external.n}
+          }) && $.f)({}));
+
+        export { fn };
+        "
+      `);
+    });
+  });
+
+  describe('obfuscates built shelled functions', () => {
+    const code = `\
+      import { tgpu, d } from 'typegpu';
+
+      const external = { n: 1 }
+
+      export const fn = tgpu.fn([d.f32], d.f32)((argument) => {
+        const variable = 3;
+        return external.n + argument + variable;
+      });`;
+
+    test('[BABEL]', () => {
+      const built = babelTransform(code, { unstable_obfuscate: false }) as string;
+      expect(babelTransform(built, { unstable_obfuscate: true })).toMatchInlineSnapshot(`
+        "import { tgpu, d } from 'typegpu';
+        const external = {
+          n: 1
+        };
+        export const fn = tgpu.fn([d.f32], d.f32)(/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = argument => {
+          const variable = 3;
+          return external.n + argument + variable;
+        }, {
+          v: 2,
+          name: undefined,
+          ast: {
+            params: [{
+              type: "i",
+              name: "a"
+            }],
+            body: [0, [[13, "b", [5, "3"]], [10, [1, [1, "c", "+", "a"], "+", "b"]]]]
+          },
+          externals: {
+            "c": () => external.n
+          }
+        }) && $.f)({}));"
+      `);
+    });
+
+    test('[ROLLUP]', async () => {
+      const built = await rollupTransform(code, { unstable_obfuscate: false });
+      expect(await rollupTransform(built, { unstable_obfuscate: true })).toMatchInlineSnapshot(`
+        "import { tgpu, d } from 'typegpu';
+
+        const external = { n: 1 };
+
+              const fn = tgpu.fn([d.f32], d.f32)((/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = ((argument) => {
+                const variable = 3;
+                return external.n + argument + variable;
+              }), {
+            v: 2,
+            name: undefined,
+            ast: {"params":[{"type":"i","name":"a"}],"body":[0,[[13,"b",[5,"3"]],[10,[1,[1,"c","+","a"],"+","b"]]]]},
+            externals: {"c":() => external.n}
+          }) && $.f)({})));
+
+        export { fn };
+        "
+      `);
+    });
+  });
+
+  describe('is idempotent', () => {
+    const code = `\
+      const external = { n: 1 }
+
+      export const fn = (argument) => {
+        'use gpu';
+        const variable = 3;
+        return external.n + argument + variable;
+      };`;
+
+    test('[BABEL]', () => {
+      const once = babelTransform(code, { unstable_obfuscate: true }) as string;
+      const twice = babelTransform(once, { unstable_obfuscate: true });
+      expect(twice).toBe(once);
+    });
+
+    test('[ROLLUP]', async () => {
+      const once = await rollupTransform(code, { unstable_obfuscate: true });
+      const twice = await rollupTransform(once, { unstable_obfuscate: true });
+      expect(twice).toBe(once);
+    });
+  });
+
+  describe('warns once per file about unsupported metadata versions', () => {
+    const code = `\
+      export const a = () => {
+        'use gpu';
+      };
+      export const b = () => {
+        'use gpu';
+      };`;
+
+    test('[BABEL]', () => {
+      using warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const built = babelTransform(code, { unstable_obfuscate: false }) as string;
+      const unsupported = built.replace(/\bv: \d+/g, 'v: 1');
+      void babelTransform(unsupported, { unstable_obfuscate: true });
+
+      expect(warn.mock.calls).toHaveLength(1);
+      expect(warn.mock.calls[0]?.[0]).toMatch(
+        /^\[unplugin-typegpu\] Cannot obfuscate already transformed functions.*unsupported metadata version 1 \(expected 2\)/,
+      );
+    });
+
+    test('[ROLLUP]', async () => {
+      using warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const built = await rollupTransform(code, { unstable_obfuscate: false });
+      const unsupported = built.replace(/\bv: \d+/g, 'v: 1');
+      void (await rollupTransform(unsupported, { unstable_obfuscate: true }));
+
+      expect(warn.mock.calls).toHaveLength(1);
+      expect(warn.mock.calls[0]?.[0]).toMatch(
+        /Cannot obfuscate already transformed functions.*unsupported metadata version 1 \(expected 2\)/,
+      );
+    });
+  });
+
+  describe('skips and warns once per file about source-mapped functions', () => {
+    const code = `\
+      export const a = (argument) => {
+        'use gpu';
+        return argument * 2;
+      };
+      export const b = () => {
+        'use gpu';
+      };`;
+
+    test('[BABEL]', () => {
+      using warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const built = babelTransform(code, { unstable_sourceMaps: true }) as string;
+      const reobfuscated = babelTransform(built, { unstable_obfuscate: true }) as string;
+
+      expect(reobfuscated).toBe(built);
+      expect(warn.mock.calls).toHaveLength(1);
+      expect(warn.mock.calls[0]?.[0]).toMatch(
+        /^\[unplugin-typegpu\] Skipped obfuscation of already transformed functions.*functions built with source maps are not supported yet/,
+      );
+    });
+
+    test('[ROLLUP]', async () => {
+      using warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const built = await rollupTransform(code, { unstable_sourceMaps: true });
+      const reobfuscated = await rollupTransform(built, { unstable_obfuscate: true });
+
+      expect(reobfuscated).toBe(built);
+      expect(warn.mock.calls).toHaveLength(1);
+      expect(warn.mock.calls[0]?.[0]).toMatch(
+        /Skipped obfuscation of already transformed functions.*functions built with source maps are not supported yet/,
+      );
+    });
+  });
+
+  describe('does not prune files that only contain embedded metadata when obfuscation is on', () => {
+    const code = `\
+      const external = { n: 1 };
+      export const fn = () => {
+        'use gpu';
+        return external.n;
+      };`;
+
+    test('[BABEL]', () => {
+      const built = babelTransform(code, { unstable_obfuscate: false }) as string;
+      const withoutDirective = built.replace(USE_GPU_DIRECTIVE_REGEX, '');
+
+      expect(babelTransform(withoutDirective, { unstable_obfuscate: true })).toMatchInlineSnapshot(`
+          "const external = {
+            n: 1
+          };
+          export const fn = /*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = () => {
+            return external.n;
+          }, {
+            v: 2,
+            name: "fn",
+            ast: {
+              params: [],
+              body: [0, [[10, "a"]]]
+            },
+            externals: {
+              "a": () => external.n
+            }
+          }) && $.f)({});"
+        `);
+    });
+
+    test('[ROLLUP]', async () => {
+      const built = await rollupTransform(code, { unstable_obfuscate: false });
+      const withoutDirective = built.replace(USE_GPU_DIRECTIVE_REGEX, '');
+
+      expect(await rollupTransform(withoutDirective, { unstable_obfuscate: true }))
+        .toMatchInlineSnapshot(`
+      "const external = { n: 1 };
+            const fn = (/*#__PURE__*/($ => (globalThis.__TYPEGPU_META__ ??= new WeakMap()).set($.f = (() => {
+              return external.n;
+            }), {
+          v: 2,
+          name: "fn",
+          ast: {"params":[],"body":[0,[[10,"a"]]]},
+          externals: {"a":() => external.n}
+        }) && $.f)({}));
+
+      export { fn };
+      "
+      `);
+    });
+  });
+
+  describe('prunes files that only contain embedded metadata when obfuscation is off', () => {
+    const code = `\
+      export const fn = () => {
+        'use gpu';
+        return 42;
+      };`;
+
+    test('[BABEL]', () => {
+      const built = babelTransform(code, { unstable_obfuscate: false }) as string;
+      const withoutDirective = built.replace(USE_GPU_DIRECTIVE_REGEX, '');
+
+      using visitor = vi.spyOn(common, 'functionVisitor', 'get');
+      babelTransform(withoutDirective, { unstable_obfuscate: false });
+      expect(visitor).not.toHaveBeenCalled();
+    });
+
+    test('[ROLLUP]', async () => {
+      const built = await rollupTransform(code, { unstable_obfuscate: false });
+      const withoutDirective = built.replace(USE_GPU_DIRECTIVE_REGEX, '');
+
+      using visitor = vi.spyOn(common, 'functionVisitor', 'get');
+      await rollupTransform(withoutDirective, { unstable_obfuscate: false });
+      expect(visitor).not.toHaveBeenCalled();
+    });
+  });
+
   describe('conflicting options', () => {
     test('[BABEL]', () => {
       expect(() =>
@@ -138,7 +437,11 @@ describe('plugin obfuscation', () => {
 
     test('[ROLLUP]', async () => {
       expect(() =>
-        rollupPlugin({ ...defaultOptions, unstable_obfuscate: true, autoNamingEnabled: true }),
+        rollupPlugin({
+          ...common.defaultOptions,
+          unstable_obfuscate: true,
+          autoNamingEnabled: true,
+        }),
       ).toThrowErrorMatchingInlineSnapshot(
         `[Error: Options 'unstable_obfuscate' and 'autoNamingEnabled' cannot be enabled at the same time.]`,
       );
@@ -149,6 +452,43 @@ describe('plugin obfuscation', () => {
         bunPlugin({ autoNamingEnabled: true, unstable_obfuscate: true }),
       ).toThrowErrorMatchingInlineSnapshot(
         `[Error: Options 'unstable_obfuscate' and 'autoNamingEnabled' cannot be enabled at the same time.]`,
+      );
+    });
+
+    test('[BABEL]', () => {
+      expect(() =>
+        babelTransform('', {
+          autoNamingEnabled: false,
+          unstable_obfuscate: true,
+          unstable_sourceMaps: true,
+        }),
+      ).toThrowErrorMatchingInlineSnapshot(
+        `[Error: unknown file: Options 'unstable_obfuscate' and 'unstable_sourceMaps' cannot be enabled at the same time.]`,
+      );
+    });
+
+    test('[ROLLUP]', async () => {
+      expect(() =>
+        rollupPlugin({
+          ...common.defaultOptions,
+          autoNamingEnabled: false,
+          unstable_obfuscate: true,
+          unstable_sourceMaps: true,
+        }),
+      ).toThrowErrorMatchingInlineSnapshot(
+        `[Error: Options 'unstable_obfuscate' and 'unstable_sourceMaps' cannot be enabled at the same time.]`,
+      );
+    });
+
+    test('[BUN]', async () => {
+      expect(() =>
+        bunPlugin({
+          autoNamingEnabled: false,
+          unstable_sourceMaps: true,
+          unstable_obfuscate: true,
+        }),
+      ).toThrowErrorMatchingInlineSnapshot(
+        `[Error: Options 'unstable_obfuscate' and 'unstable_sourceMaps' cannot be enabled at the same time.]`,
       );
     });
   });
@@ -189,6 +529,13 @@ describe('obfuscate', () => {
       }"
     `);
     expect(externalNames).toMatchInlineSnapshot(`Map {}`);
+  });
+
+  it('keeps the source map', () => {
+    const code = `() => { const variable = 1; return variable; }`;
+    const transpiled = transpileBabelFn(parse(code));
+
+    expect(obfuscate(transpiled).sourceMap).toBe(transpiled.sourceMap);
   });
 
   it('remembers obfuscated names', () => {
@@ -310,6 +657,42 @@ describe('obfuscate', () => {
       }"
     `);
     expect(externalNames).toMatchInlineSnapshot(`Map {}`);
+  });
+
+  it('obfuscates default parameter values', () => {
+    const code = `(param1, param2 = param1 * ext.value) => { return param2 + param1; }`;
+    const transpiled = transpileBabelFn(parse(code));
+
+    const { params, body, externalNames } = obfuscate(transpiled);
+
+    expect(params).toMatchInlineSnapshot(`
+      [
+        {
+          "name": "a",
+          "type": "i",
+        },
+        {
+          "default": [
+            1,
+            "a",
+            "*",
+            "c",
+          ],
+          "name": "b",
+          "type": "i",
+        },
+      ]
+    `);
+    expect(stringifyNode(body)).toMatchInlineSnapshot(`
+      "{
+        return b + a;
+      }"
+    `);
+    expect(externalNames).toMatchInlineSnapshot(`
+      Map {
+        "c" => "ext.value",
+      }
+    `);
   });
 
   it('obfuscates destructured parameters', () => {
@@ -541,7 +924,7 @@ describe('obfuscate', () => {
     expect(stringifyNode(body)).toMatchInlineSnapshot(`
       "{
         const a = 1;
-      {
+        {
           const a = 2;
           if (false) {
             return a;
@@ -577,7 +960,7 @@ describe('obfuscate', () => {
     `);
     expect(stringifyNode(body)).toMatchInlineSnapshot(`
       "{
-      {
+        {
           const a = 2;
           if (false) {
             return a;
@@ -606,7 +989,7 @@ describe('obfuscate', () => {
     expect(stringifyNode(body)).toMatchInlineSnapshot(`
       "{
         const a = b;
-      {
+        {
           const b = 1;
           return b;
         }
@@ -631,6 +1014,90 @@ describe('obfuscate', () => {
     expect(stringifiedBody).toContain('z');
     expect(stringifiedBody).toContain('aa');
     expect(stringifiedBody).toContain('ab');
+    expect(externalNames).toMatchInlineSnapshot(`Map {}`);
+  });
+
+  it('correctly handles switch cases', () => {
+    const code = `(param) => { 
+      const myVar = 1;
+      switch (myVar) {
+        case 1:
+          return param;
+        case "error":
+        default:
+          return 3;
+        case 2: {
+          const myVar = 2;
+          return myVar + param;
+        }
+      }
+    }`;
+    const transpiled = transpileBabelFn(parse(code));
+
+    const { params, body, externalNames } = obfuscate(transpiled);
+
+    expect(params).toMatchInlineSnapshot(`
+      [
+        {
+          "name": "a",
+          "type": "i",
+        },
+      ]
+    `);
+    expect(stringifyNode(body)).toMatchInlineSnapshot(`
+      "{
+        const b = 1;
+        switch (b) {
+          case 1:
+            return a;
+          case "error":
+          default:
+            return 3;
+          case 2:
+            {
+              const b = 2;
+              return b + a;
+            }
+        }
+      }"
+    `);
+    expect(externalNames).toMatchInlineSnapshot(`Map {}`);
+  });
+
+  it('supports boolean nodes', () => {
+    const code = `() => { return true || false; }`;
+    const transpiled = transpileBabelFn(parse(code), { verboseNodes: true });
+
+    const { params, body, externalNames } = obfuscate(transpiled);
+
+    expect(params).toMatchInlineSnapshot(`[]`);
+    expect(stringifyNode(body)).toMatchInlineSnapshot(`
+      "{
+        return true || false;
+      }"
+    `);
+    expect(externalNames).toMatchInlineSnapshot(`Map {}`);
+  });
+
+  it('supports identifier nodes', () => {
+    const code = `(param) => { return param; }`;
+    const transpiled = transpileBabelFn(parse(code), { verboseNodes: true });
+
+    const { params, body, externalNames } = obfuscate(transpiled);
+
+    expect(params).toMatchInlineSnapshot(`
+      [
+        {
+          "name": "a",
+          "type": "i",
+        },
+      ]
+    `);
+    expect(stringifyNode(body)).toMatchInlineSnapshot(`
+      "{
+        return a;
+      }"
+    `);
     expect(externalNames).toMatchInlineSnapshot(`Map {}`);
   });
 });

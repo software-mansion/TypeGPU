@@ -96,6 +96,59 @@ describe('transpileBabelFn and transpileAcornFn', () => {
   );
 
   it(
+    'supports default parameter values',
+    dualTest((p, transpileFn) => {
+      const { params, body, externalNames } = transpileFn(p('(a, b = 2, c = e) => a + b + c'));
+
+      expect(params).toStrictEqual([
+        { type: 'i', name: 'a' },
+        { type: 'i', name: 'b', default: [5, '2'] },
+        { type: 'i', name: 'c', default: 'e' },
+      ]);
+      expect(JSON.stringify(body)).toMatchInlineSnapshot(
+        `"[0,[[10,[1,[1,"a","+","b"],"+","c"]]]]"`,
+      );
+      // 'e' is external, even though it only appears in a default value.
+      expect(externalNames).toMatchInlineSnapshot(`
+        Map {
+          "e" => "e",
+        }
+      `);
+    }),
+  );
+
+  it(
+    'does not treat params referenced in default values as external names',
+    dualTest((p, transpileFn) => {
+      const { params, externalNames } = transpileFn(p('(a, b = a) => a + b'));
+
+      expect(params).toStrictEqual([
+        { type: 'i', name: 'a' },
+        { type: 'i', name: 'b', default: 'a' },
+      ]);
+      expect(externalNames).toMatchInlineSnapshot(`Map {}`);
+    }),
+  );
+
+  it(
+    'treats later params referenced in default values as external names',
+    dualTest((p, transpileFn) => {
+      const { params, externalNames } = transpileFn(p('(a = b, b = 1) => a + b'));
+
+      expect(params).toStrictEqual([
+        { type: 'i', name: 'a', default: 'b' },
+        { type: 'i', name: 'b', default: [5, '1'] },
+      ]);
+      // Just like in JS, 'b' isn't in scope yet when the default value of 'a' is evaluated.
+      expect(externalNames).toMatchInlineSnapshot(`
+        Map {
+          "b" => "b",
+        }
+      `);
+    }),
+  );
+
+  it(
     'respects local declarations when gathering external names',
     dualTest((p, transpileFn) => {
       const { params, body, externalNames } = transpileFn(
@@ -468,6 +521,61 @@ describe('transpileBabelFn and transpileAcornFn', () => {
         "getId" => "getId",
       }
     `);
+    }),
+  );
+
+  it(
+    'handles switch cases',
+    dualTest((p) => {
+      const { params, body, externalNames } = transpileFn(
+        p(`() => {
+          const a = 1;
+          switch (a) {
+            case 1:
+              return 2;
+            case "error":
+            default:
+              return 3;
+            case 2: {
+              const a = 2;
+              return a;
+            }
+          }
+        }`),
+      );
+
+      expect(params).toStrictEqual([]);
+      expect(JSON.stringify(body)).toMatchInlineSnapshot(
+        `"[0,[[13,"a",[5,"1"]],[19,"a",[[[5,"1"],[[10,[5,"2"]]]],[[103,"error"],[]],[null,[[10,[5,"3"]]]],[[5,"2"],[[0,[[13,"a",[5,"2"]],[10,"a"]]]]]]]]]"`,
+      );
+      expect(externalNames).toMatchInlineSnapshot(`Map {}`);
+    }),
+  );
+
+  it(
+    'pushes new scope for switch cases',
+    dualTest((p) => {
+      const { params, body, externalNames } = transpileFn(
+        p(`() => {
+          switch (1) {
+            case 1:
+              const v = 1;
+              return v;
+          }
+          return v;
+        }`),
+      );
+
+      expect(params).toStrictEqual([]);
+      expect(JSON.stringify(body)).toMatchInlineSnapshot(
+        `"[0,[[19,[5,"1"],[[[5,"1"],[[13,"v",[5,"1"]],[10,"v"]]]]],[10,"v"]]]"`,
+      );
+      // 'v' should be caught as an external.
+      expect(externalNames).toMatchInlineSnapshot(`
+        Map {
+          "v" => "v",
+        }
+      `);
     }),
   );
 });

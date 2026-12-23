@@ -9,6 +9,7 @@ import type {
   RawMetadataV1,
   RawMetadataV2,
 } from '../../src/shared/normalizeMetadata.ts';
+import type { Block, SourceMap } from 'tinyest';
 
 // functions in this file intentionally have no 'use gpu' directive
 describe('meta', () => {
@@ -203,6 +204,82 @@ describe('meta', () => {
     });
   });
 
+  it('correctly handles bool node', () => {
+    const fn = () => {};
+    const meta: RawMetadataV2 = {
+      v: 2,
+      name: 'fn',
+      externals: {},
+      ast: {
+        params: [],
+        body: [NODE.block, [[NODE.let, 'a', [NODE.booleanLiteral, true]]]],
+      },
+    };
+    assignMetadata(fn, meta);
+
+    expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
+      "fn fn_1() {
+        let a = true;
+      }"
+    `);
+  });
+
+  it('correctly handles ident node', () => {
+    const fn = () => {};
+    const meta: RawMetadataV2 = {
+      v: 2,
+      name: 'fn',
+      externals: { c: () => ({ d: 1 }) },
+      ast: {
+        params: [],
+        body: [
+          NODE.block,
+          [
+            [NODE.let, [NODE.identifier, 'a'], [NODE.numericLiteral, '1']],
+            [NODE.const, [NODE.identifier, 'b'], [NODE.numericLiteral, '1']],
+            [NODE.memberAccess, [NODE.identifier, 'c'], [NODE.identifier, 'd']],
+          ],
+        ],
+      },
+    };
+    assignMetadata(fn, meta);
+
+    expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
+      "fn fn_1() {
+        let a = 1;
+        const b = 1;
+        1;
+      }"
+    `);
+  });
+
+  it('correctly unwraps ident node', () => {
+    const fn = () => {};
+    const meta: RawMetadataV2 = {
+      v: 2,
+      name: 'fn',
+      externals: { c: () => ({ d: 1 }) },
+      ast: {
+        params: [],
+        body: [
+          NODE.block,
+          [
+            [NODE.let, [NODE.identifier, 'a'], [NODE.numericLiteral, '1']],
+            [NODE.assignmentExpr, [NODE.identifier, 'a'], '=', [NODE.numericLiteral, '1']],
+          ],
+        ],
+      },
+    };
+    assignMetadata(fn, meta);
+
+    expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
+      "fn fn_1() {
+        var a = 1;
+        a = 1i;
+      }"
+    `);
+  });
+
   it('correctly handles invalid identifiers', () => {
     const fn = () => {};
     const meta: RawMetadataV2 = {
@@ -232,6 +309,32 @@ describe('meta', () => {
         let for_1 = 1;
         let let_1 = 1;
         let var_1 = 1;
+      }"
+    `);
+  });
+
+  it('correctly strips source-mapped functions', () => {
+    const fn = () => {};
+    const ast: Block = [
+      NODE.block,
+      [[NODE.const, [NODE.identifier, 'a'], [NODE.numericLiteral, '1']]],
+    ];
+    const sourceMap: SourceMap = new Map();
+    sourceMap.get = () => [1, 1];
+    const meta: RawMetadataV2 = {
+      v: 2,
+      name: 'fn',
+      externals: {},
+      ast: {
+        params: [],
+        body: tinyest.embedSourceMap(ast, sourceMap),
+      },
+    };
+    assignMetadata(fn, meta);
+
+    expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
+      "fn fn_1() {
+        const a = 1;
       }"
     `);
   });

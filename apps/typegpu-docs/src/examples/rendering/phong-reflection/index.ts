@@ -1,4 +1,4 @@
-import { tgpu, d, std } from 'typegpu';
+import { tgpu, common, d, std } from 'typegpu';
 import * as p from './params.ts';
 import {
   ExampleControls,
@@ -7,7 +7,7 @@ import {
   ModelVertexOutput,
 } from './schemas.ts';
 import { loadModel } from './load-model.ts';
-import { Camera, setupOrbitCamera } from '../../common/setup-orbit-camera.ts';
+import { setupOrbitCamera } from '../../common/setup-orbit-camera.ts';
 import { defineControls } from '../../common/defineControls.ts';
 
 // setup
@@ -19,6 +19,7 @@ const context = root.configureContext({ canvas, alphaMode: 'premultiplied' });
 const model = await loadModel(root, '/TypeGPU/assets/phong/teapot.obj');
 
 // camera
+const Camera = d.struct({ position: d.vec4f, viewProjection: d.mat4x4f });
 const cameraUniform = root.createUniform(Camera);
 
 const { cleanupCamera } = setupOrbitCamera(
@@ -29,7 +30,7 @@ const { cleanupCamera } = setupOrbitCamera(
     minZoom: 8,
     maxZoom: 40,
   },
-  (updates) => cameraUniform.patch(updates),
+  (state) => cameraUniform.write(state),
 );
 
 // shaders
@@ -42,7 +43,7 @@ const vertexShader = tgpu.vertexFn({
   const worldPosition = d.vec4f(input.modelPosition, 1);
   const camera = cameraUniform.$;
 
-  const canvasPosition = camera.projection.mul(camera.view).mul(worldPosition);
+  const canvasPosition = camera.viewProjection.mul(worldPosition);
 
   return {
     worldPosition: input.modelPosition,
@@ -95,32 +96,51 @@ const renderPipeline = root.createRenderPipeline({
   },
 });
 
-let depthTexture = root.device.createTexture({
-  size: [canvas.width, canvas.height, 1],
-  format: 'depth24plus',
-  usage: GPUTextureUsage.RENDER_ATTACHMENT,
-});
+let depthTexture = root
+  .createTexture({
+    size: [canvas.width, canvas.height, 1],
+    format: 'depth24plus',
+  })
+  .$usage('render');
 
-// frame
-let frameId: number;
-function frame() {
+function render() {
   renderPipeline
     .withColorAttachment({
       view: context,
       clearValue: [p.backgroundColor.x, p.backgroundColor.y, p.backgroundColor.z, 1],
     })
     .withDepthStencilAttachment({
-      view: depthTexture.createView(),
+      view: depthTexture,
       depthClearValue: 1,
       depthLoadOp: 'clear',
       depthStoreOp: 'store',
     })
     .with(modelVertexLayout, model.vertexBuffer)
     .draw(model.polygonCount);
+}
 
+// frame
+let frameId: number;
+function frame() {
+  render();
   frameId = requestAnimationFrame(frame);
 }
 frameId = requestAnimationFrame(frame);
+
+const autoResizer = common.attachAutoResizer({
+  root,
+  canvas,
+  onResize() {
+    depthTexture.destroy();
+    depthTexture = root
+      .createTexture({
+        size: [canvas.width, canvas.height, 1],
+        format: 'depth24plus',
+      })
+      .$usage('render');
+    render();
+  },
+});
 
 // #region Example controls and cleanup
 export const controls = defineControls({
@@ -165,20 +185,10 @@ export const controls = defineControls({
   },
 });
 
-const resizeObserver = new ResizeObserver(() => {
-  depthTexture.destroy();
-  depthTexture = root.device.createTexture({
-    size: [canvas.width, canvas.height, 1],
-    format: 'depth24plus',
-    usage: GPUTextureUsage.RENDER_ATTACHMENT,
-  });
-});
-resizeObserver.observe(canvas);
-
 export function onCleanup() {
   cancelAnimationFrame(frameId);
   cleanupCamera();
-  resizeObserver.unobserve(canvas);
+  autoResizer.detach();
   root.destroy();
 }
 

@@ -36,12 +36,7 @@ describe('uniformity test example', () => {
       }
 
       struct Camera {
-        position: vec4f,
-        targetPos: vec4f,
-        view: mat4x4f,
-        projection: mat4x4f,
-        viewInverse: mat4x4f,
-        projectionInverse: mat4x4f,
+        viewProjectionInverse: mat4x4f,
       }
 
       @group(0) @binding(0) var<uniform> cameraUniform: Camera;
@@ -81,9 +76,9 @@ describe('uniformity test example', () => {
 
       @fragment fn fragment(_arg_0: FragmentIn) -> @location(0) vec4f {
         let ndc = vec2f(((_arg_0.uv.x * 2f) - 1f), (1f - (_arg_0.uv.y * 2f)));
-        let invViewProj = (cameraUniform.viewInverse * cameraUniform.projectionInverse);
-        let worldNear = (invViewProj * vec4f(ndc, 0f, 1f));
-        let worldFar = (invViewProj * vec4f(ndc, 1f, 1f));
+        let invViewProj = (&cameraUniform.viewProjectionInverse);
+        let worldNear = ((*invViewProj) * vec4f(ndc, 0f, 1f));
+        let worldFar = ((*invViewProj) * vec4f(ndc, 1f, 1f));
         let rayOrigin = (worldNear.xyz / worldNear.w);
         let rayDir = normalize(((worldFar.xyz / worldFar.w) - rayOrigin));
         let gridSize = configUniform.gridSize;
@@ -156,12 +151,12 @@ describe('uniformity test example', () => {
 
       fn next() -> u32 {
         {
-          let s0 = gpuSeed[0i];
-          var s1 = gpuSeed[1i];
+          let s0 = gpuSeed.x;
+          var s1 = gpuSeed.y;
           s1 ^= s0;
-          gpuSeed[0i] = ((rotl(s0, 26u) ^ s1) ^ (s1 << 9u));
-          gpuSeed[1i] = rotl(s1, 13u);
-          return (rotl((gpuSeed[0i] * 2654435771u), 5u) * 5u);
+          gpuSeed.x = ((rotl(s0, 26u) ^ s1) ^ (s1 << 9u));
+          gpuSeed.y = rotl(s1, 13u);
+          return (rotl((gpuSeed.x * 2654435771u), 5u) * 5u);
         }
       }
 

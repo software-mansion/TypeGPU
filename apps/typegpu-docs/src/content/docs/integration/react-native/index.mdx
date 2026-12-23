@@ -124,7 +124,15 @@ import Xcode2 from "./xcode-2.png";
 If you want to quickly test if the installation was successful, here's a simple example component, rendering a blue triangle,
 that you can use in your app:
 
-```ts
+```tsx twoslash
+// @filename: react-native-webgpu.d.ts
+declare module 'react-native-webgpu' {
+  import type { ComponentType, Ref } from 'react';
+  export const Canvas: ComponentType<{ ref?: Ref<any>; style?: object; transparent?: boolean }>;
+}
+// @filename: index.tsx
+import React from 'react';
+// ---cut---
 import { useMemo } from 'react';
 import { Canvas } from 'react-native-webgpu';
 import { tgpu, d } from 'typegpu';
@@ -174,3 +182,4 @@ export function Triangle() {
 
 - To learn more about how to use TypeGPU in React, head on over to the [@typegpu/react](/TypeGPU/ecosystem/typegpu-react) documentation.
 - To learn graphics programming from the ground-up using TypeGPU, start with our [Fundamentals](/TypeGPU/fundamentals/your-first-gpu-program) series of guides.
+- To run the same scene on the web and in React Native, try [TypeGPU Kit](/TypeGPU/ecosystem/typegpu-kit). Its [`useScene`](https://docs.swmansion.com/typegpu-kit/kit/hosting/#on-react-native) hook hosts a scene file on a React Native canvas, on a worker by default.

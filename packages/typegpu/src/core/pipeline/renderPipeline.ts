@@ -8,6 +8,7 @@ import { type ResolvedSnippet, snip } from '../../data/snippet.ts';
 import { formatToWGSLType } from '../../data/vertexFormatData.ts';
 import {
   type AnyVecInstance,
+  type AnyWgslData,
   type BaseData,
   isWgslData,
   type U16,
@@ -21,6 +22,7 @@ import { invariant } from '../../errors.ts';
 import { resolve } from '../../resolutionCtx.ts';
 import type { TgpuNamable } from '../../shared/meta.ts';
 import { getName, PERF, setName } from '../../shared/meta.ts';
+import type { InferInput } from '../../shared/repr.ts';
 import type { TgpuDeviceOwningSoul } from '../../shared/soul.ts';
 import { $getNameForward, $internal, $resolve, $soul } from '../../shared/symbols.ts';
 import type { AnyVertexAttribs, TgpuVertexAttrib } from '../../shared/vertexFormat.ts';
@@ -52,13 +54,20 @@ import type { TgpuSlot } from '../slot/slotTypes.ts';
 import { connectAttributesToShader } from '../vertexLayout/connectAttributesToShader.ts';
 import { isVertexLayout, type TgpuVertexLayout } from '../vertexLayout/vertexLayout.ts';
 import { connectAttachmentToShader } from './connectAttachmentToShader.ts';
-import { connectTargetsToShader } from './connectTargetsToShader.ts';
+import { connectTargetsToShader, type ConnectedTarget } from './connectTargetsToShader.ts';
 import {
   INTERNAL_adoptCommandEncoder,
   INTERNAL_createCommandEncoder,
   type TgpuCommandEncoder,
 } from '../commandEncoder/commandEncoder.ts';
 import type { ColorAttachment, DepthStencilAttachment } from '../commandEncoder/attachments.ts';
+import {
+  createImmediateSnapshot,
+  type ImmediateSnapshot,
+  isImmediateVar,
+  type TgpuImmediateVar,
+  validateImmediateUsage,
+} from '../immediate/immediateVar.ts';
 import {
   INTERNAL_adoptRenderCommands,
   type TgpuRenderCommands,
@@ -110,8 +119,10 @@ export interface TgpuRenderPipelineSoul extends TgpuDeviceOwningSoul<
 > {
   usedBindGroupLayouts?: TgpuBindGroupLayout[] | undefined;
   usedVertexLayouts?: TgpuVertexLayout[] | undefined;
-  fragmentOut?: BaseData | undefined;
+  connectedTargets?: (ConnectedTarget | null)[] | undefined;
   bindGroups?: [TgpuBindGroupLayout, TgpuBindGroup | GPUBindGroup][] | undefined;
+  usedImmediate?: TgpuImmediateVar | undefined;
+  immediates?: [TgpuImmediateVar, ImmediateSnapshot][] | undefined;
   vertexBuffers?: [TgpuVertexLayout, (TgpuBuffer<BaseData> & VertexFlag) | GPUBuffer][] | undefined;
   indexBuffer?:
     | {
@@ -174,16 +185,24 @@ export interface TgpuRenderPipeline<in Targets = never>
     vertexLayout: TgpuVertexLayout<TData>,
     buffer: (TgpuBuffer<TData> & VertexFlag) | GPUBuffer,
   ): this;
-  /**
-   * @deprecated This overload is outdated.
-   * Call `pipeline.with(bindGroup)` instead.
-   */
   with<Entries extends Record<string, TgpuLayoutEntry | null>>(
     bindGroupLayout: TgpuBindGroupLayout<Entries>,
-    bindGroup: TgpuBindGroup<Entries>,
+    bindGroup: TgpuBindGroup<Entries> | GPUBindGroup,
   ): this;
-  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: GPUBindGroup): this;
   with(bindGroup: TgpuBindGroup): this;
+  /**
+   * Provides a value for the given immediate variable, applied on draw like
+   * the rest of the pipeline-held state and overridden by `pass.setImmediates`.
+   * The value is captured (copied) at call time; mutating it afterwards has
+   * no effect.
+   *
+   * Passing an `ArrayBuffer` or typed array skips serialization entirely; the bytes
+   * are copied verbatim and the caller guarantees they match the schema's layout.
+   */
+  with<T extends AnyWgslData>(
+    immediate: TgpuImmediateVar<T>,
+    value: InferInput<T> | ArrayBuffer | ArrayBufferView,
+  ): this;
   /**
    * Directs subsequent draw calls into the given render pass or render bundle
    * encoder, letting multiple pipelines share one pass (and one submission).
@@ -375,10 +394,12 @@ export function INTERNAL_restoreRenderPipeline(
     catchall: undefined,
     logResources: undefined,
     usedVertexLayouts: soul.usedVertexLayouts ?? [],
-    fragmentOut: soul.fragmentOut,
+    connectedTargets: soul.connectedTargets,
+    usedImmediate: soul.usedImmediate,
   });
   const pipeline: TgpuRenderPipeline = new TgpuRenderPipelineImpl(core, {
     bindGroupLayoutMap: new Map(soul.bindGroups),
+    immediatesMap: new Map(soul.immediates),
     vertexLayoutMap: new Map(soul.vertexBuffers),
     indexBuffer: soul.indexBuffer,
     stencilReference: soul.stencilReference,
@@ -410,6 +431,7 @@ type TgpuRenderPipelinePriors = {
   readonly pass?: TgpuRenderCommands | undefined;
   /** An encoder the pipeline records its own passes into, but does not submit */
   readonly encoder?: TgpuCommandEncoder | undefined;
+  readonly immediatesMap?: Map<TgpuImmediateVar, ImmediateSnapshot> | undefined;
 } & TimestampWritesPriors;
 
 type Memo = {
@@ -418,11 +440,13 @@ type Memo = {
   catchall: [number, TgpuBindGroup] | undefined;
   logResources: LogResources | undefined;
   usedVertexLayouts: TgpuVertexLayout[];
-  fragmentOut: BaseData | undefined;
+  connectedTargets: (ConnectedTarget | null)[] | undefined;
+  usedImmediate: TgpuImmediateVar | undefined;
 };
 
 class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
   public readonly [$internal]: RenderPipelineInternals;
+  #unbound: this | undefined;
   public readonly [$soul]: TgpuRenderPipelineSoul;
   public readonly resourceType = 'render-pipeline';
   [$getNameForward]: RenderPipelineCore;
@@ -445,12 +469,14 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
           soul.raw = memo.pipeline;
           soul.usedBindGroupLayouts = memo.usedBindGroupLayouts;
           soul.usedVertexLayouts = memo.usedVertexLayouts;
-          soul.fragmentOut = memo.fragmentOut;
+          soul.connectedTargets = memo.connectedTargets;
           soul.bindGroups = collectBindGroupPairs(
             memo.usedBindGroupLayouts,
             memo.catchall,
             priors.bindGroupLayoutMap,
           );
+          soul.usedImmediate = memo.usedImmediate;
+          soul.immediates = [...(priors.immediatesMap ?? [])];
           soul.vertexBuffers = collectVertexBufferPairs(
             memo.usedVertexLayouts,
             priors.vertexLayoutMap,
@@ -490,12 +516,15 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
     vertexLayout: TgpuVertexLayout<TData>,
     buffer: TgpuBuffer<TData> & VertexFlag,
   ): this;
-  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: TgpuBindGroup): this;
-  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: GPUBindGroup): this;
+  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: TgpuBindGroup | GPUBindGroup): this;
   with(bindGroup: TgpuBindGroup): this;
   with<TData extends WgslArray | Disarray>(
     vertexLayout: TgpuVertexLayout<TData>,
     buffer: GPUBuffer,
+  ): this;
+  with<T extends AnyWgslData>(
+    immediate: TgpuImmediateVar<T>,
+    value: InferInput<T> | ArrayBuffer | ArrayBufferView,
   ): this;
   with(pass: TgpuRenderCommands): this;
   with(encoder: TgpuCommandEncoder): this;
@@ -507,17 +536,20 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
       | TgpuVertexLayout
       | TgpuBindGroupLayout
       | TgpuBindGroup
+      | TgpuImmediateVar
       | TgpuRenderCommands
       | TgpuCommandEncoder
       | GPUCommandEncoder
       | GPURenderPassEncoder
       | GPURenderBundleEncoder,
-    resource?: (TgpuBuffer<BaseData> & VertexFlag) | TgpuBindGroup | GPUBindGroup | GPUBuffer,
+    resource?: unknown,
   ): this {
     const internals = this[$internal];
 
     if (isTgpuRenderCommands(first)) {
-      return this.#withPriors({ pass: first, encoder: undefined });
+      const bound = this.#withPriors({ pass: first, encoder: undefined });
+      bound.#unbound = this.#unbound ?? this;
+      return bound;
     }
 
     if (isTgpuCommandEncoder(first)) {
@@ -560,6 +592,15 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
       });
     }
 
+    if (isImmediateVar(first)) {
+      return this.#withPriors({
+        immediatesMap: new Map(internals.priors.immediatesMap).set(
+          first,
+          createImmediateSnapshot(first, resource),
+        ),
+      });
+    }
+
     throw new Error('Unsupported value passed into .with()');
   }
 
@@ -587,8 +628,8 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
 
   withTimestampWrites(options: {
     querySet: TgpuQuerySet<'timestamp'> | GPUQuerySet;
-    beginningOfPassWriteIndex?: number;
-    endOfPassWriteIndex?: number;
+    beginningOfPassWriteIndex?: number | undefined;
+    endOfPassWriteIndex?: number | undefined;
   }): this {
     const internals = this[$internal];
 
@@ -621,8 +662,8 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
   withIndexBuffer(
     buffer: (TgpuBuffer<BaseData> & IndexFlag) | GPUBuffer,
     indexFormatOrOffset?: GPUIndexFormat | number,
-    offsetElementsOrSizeBytes?: number,
-    sizeElementsOrUndefined?: number,
+    offsetBytesOrSizeElements?: number,
+    sizeBytesOrUndefined?: number,
   ): this & HasIndexBuffer {
     if (isGPUBuffer(buffer)) {
       if (typeof indexFormatOrOffset !== 'string') {
@@ -633,8 +674,8 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
         indexBuffer: {
           buffer,
           indexFormat: indexFormatOrOffset,
-          offsetBytes: offsetElementsOrSizeBytes,
-          sizeBytes: sizeElementsOrUndefined,
+          offsetBytes: offsetBytesOrSizeElements,
+          sizeBytes: sizeBytesOrUndefined,
         },
       }) as unknown as this & HasIndexBuffer;
     }
@@ -655,8 +696,8 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
             ? (indexFormatOrOffset as number) * sizeOf(elementType)
             : undefined,
         sizeBytes:
-          sizeElementsOrUndefined !== undefined
-            ? sizeElementsOrUndefined * sizeOf(elementType)
+          offsetBytesOrSizeElements !== undefined
+            ? offsetBytesOrSizeElements * sizeOf(elementType)
             : undefined,
       },
     }) as unknown as this & HasIndexBuffer;
@@ -676,13 +717,11 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
 
   #ownPassDescriptor(): TgpuRenderPassDescriptor {
     const { core, priors } = this[$internal];
-    const { fragmentOut } = core.unwrap();
+    const { connectedTargets } = core.unwrap();
 
     return {
       label: getName(core) ?? '<unnamed>',
-      colorAttachments: fragmentOut
-        ? connectAttachmentToShader(fragmentOut, priors.colorAttachment ?? {})
-        : [],
+      colorAttachments: connectAttachmentToShader(connectedTargets, priors.colorAttachment ?? {}),
       depthStencilAttachment: priors.depthStencilAttachment,
       timestampWrites: priors.timestampWrites,
     };
@@ -695,7 +734,7 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
     const { core, priors, root } = this[$internal];
 
     if (priors.pass) {
-      emitRenderDraw(root, priors.pass[$internal], this, usesIndexBuffer, emit);
+      emitRenderDraw(root, priors.pass[$internal], this.#unbound ?? this, usesIndexBuffer, emit);
       return;
     }
 
@@ -865,7 +904,7 @@ class RenderPipelineCore implements SelfResolvable {
     if (this.#initAsyncPromise === undefined) {
       // the pipeline did not start resolution & compilation
       const device = this.options.root.device;
-      const { resolutionResult, descriptor, connectedAttribs, fragmentOut } =
+      const { resolutionResult, descriptor, connectedTargets, connectedAttribs } =
         this.resolveAndCreateShaderModule();
       const { usedBindGroupLayouts, catchall, logResources } = resolutionResult;
 
@@ -878,7 +917,8 @@ class RenderPipelineCore implements SelfResolvable {
             catchall,
             logResources,
             usedVertexLayouts: connectedAttribs.usedVertexLayouts,
-            fragmentOut,
+            connectedTargets,
+            usedImmediate: resolutionResult.usedImmediate,
           };
           this.#performanceTracker.measureCompile(device);
         })
@@ -899,7 +939,7 @@ class RenderPipelineCore implements SelfResolvable {
     }
 
     const device = this.options.root.device;
-    const { resolutionResult, descriptor, connectedAttribs, fragmentOut } =
+    const { resolutionResult, descriptor, connectedTargets, connectedAttribs } =
       this.resolveAndCreateShaderModule();
     const { usedBindGroupLayouts, catchall, logResources } = resolutionResult;
 
@@ -909,7 +949,8 @@ class RenderPipelineCore implements SelfResolvable {
       catchall,
       logResources,
       usedVertexLayouts: connectedAttribs.usedVertexLayouts,
-      fragmentOut,
+      connectedTargets,
+      usedImmediate: resolutionResult.usedImmediate,
     };
 
     this.#performanceTracker.measureCompile(device);
@@ -942,7 +983,7 @@ class RenderPipelineCore implements SelfResolvable {
       }),
     );
 
-    const { code, usedBindGroupLayouts, catchall } = resolutionResult;
+    const { code, usedBindGroupLayouts, catchall, usedImmediate } = resolutionResult;
 
     if (catchall !== undefined) {
       usedBindGroupLayouts[catchall[0]]?.$name(
@@ -951,6 +992,8 @@ class RenderPipelineCore implements SelfResolvable {
     }
 
     warnIfOverflow(usedBindGroupLayouts, device.limits);
+
+    const immediateSize = usedImmediate ? validateImmediateUsage(usedImmediate, root) : 0;
 
     const module = device.createShaderModule({
       label: `${getName(this) ?? '<unnamed>'} - Shader`,
@@ -975,6 +1018,7 @@ class RenderPipelineCore implements SelfResolvable {
       layout: device.createPipelineLayout({
         label: `${getName(this) ?? '<unnamed>'} - Pipeline Layout`,
         bindGroupLayouts: usedBindGroupLayouts.map((l) => root.unwrap(l)),
+        immediateSize,
       }),
       vertex: {
         module,
@@ -990,7 +1034,7 @@ class RenderPipelineCore implements SelfResolvable {
     if (tgpuDescriptor.fragment) {
       descriptor.fragment = {
         module,
-        targets: connectedTargets,
+        targets: connectedTargets.map((target) => (target ? target.target : null)),
       };
     }
 
@@ -1016,13 +1060,15 @@ class RenderPipelineCore implements SelfResolvable {
       descriptor.multisample = tgpuDescriptor.multisample;
     }
 
-    return { resolutionResult, descriptor, connectedAttribs, fragmentOut };
+    return { resolutionResult, descriptor, connectedTargets, connectedAttribs };
   }
 }
 
 /**
- * Assumes vertexOut and fragmentIn are matching when it comes to the keys, that is fragmentIn's keyset is a subset of vertexOut's
- * Logs a warning, when they don't match in terms of custom locations
+ * Throws, when vertexOut and fragmentIn don't match in terms of custom locations.
+ *
+ * @privateRemarks
+ * Note that vertexOut is undefined in shellless functions.
  */
 export function matchUpVaryingLocations(
   vertexOut: TgpuVertexFn.Out | undefined = {},
@@ -1055,19 +1101,18 @@ export function matchUpVaryingLocations(
     if (locations[key] === undefined) {
       saveLocation(key, customLocation);
     } else if (locations[key] !== customLocation) {
-      logger.warn(
-        'locations-mismatched',
+      throw new Error(
         `Mismatched location between vertexFn (${vertexFnName}) output (${
           locations[key]
-        }) and fragmentFn (${fragmentFnName}) input (${customLocation}) for the key "${key}", using the location set on vertex output.`,
+        }) and fragmentFn (${fragmentFnName}) input (${customLocation}) for the key "${key}".`,
       );
     }
   }
 
   // automatically assign remaining locations to the rest
   let nextLocation = 0;
-  for (const key of Object.keys(vertexOut ?? {})) {
-    if (isBuiltin(vertexOut[key]) || locations[key] !== undefined) {
+  for (const [key, value] of [...Object.entries(vertexOut), ...Object.entries(fragmentIn)]) {
+    if (isBuiltin(value) || locations[key] !== undefined) {
       continue;
     }
 

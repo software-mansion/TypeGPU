@@ -1,5 +1,6 @@
 ---
 title: Bind Groups
+description: A guide on how to define typed bind group layouts and create bind groups for TypeGPU resources.
 ---
 
 :::note[Recommended reading]
@@ -11,8 +12,9 @@ We assume that you are familiar with the following concepts:
 A bind group is a collection of resources that are bound to a shader. These resources can be buffers, textures, or samplers.
 It's a way to define what resources are available to a shader and how they are accessed.
 
-```ts
+```ts twoslash
 import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
 
 // Defining the layout of resources we want the shader to
 // have access to.
@@ -21,8 +23,10 @@ const fooLayout = tgpu.bindGroupLayout({
   bar: { texture: d.texture2d(d.f32) },
 });
 
-const fooBuffer = ...;
-const barTexture = ...;
+const fooBuffer = root.createBuffer(d.vec3f).$usage('uniform');
+const barTexture = root
+  .createTexture({ size: [256, 256], format: 'rgba8unorm' })
+  .$usage('sampled');
 
 // Create a bind group that can fulfill the required layout.
 const fooBindGroup = root.createBindGroup(fooLayout, {
@@ -80,8 +84,9 @@ To interpret a buffer as a uniform, create a property with the value matching:
 ```
 
 #### Simple example
-```js
-// main.js
+```ts twoslash title="main.ts"
+import { tgpu, d } from 'typegpu';
+// ---cut---
 const fooLayout = tgpu.bindGroupLayout({
   luckyNumber: { uniform: d.f32 },
   // ...
@@ -107,7 +112,9 @@ To get readonly/mutable access to a buffer, create a property with the value mat
 ```
 
 #### Simple example
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+// ---cut---
 const fooLayout = tgpu.bindGroupLayout({
   counter: { storage: d.f32, access: 'mutable' },
   // ...
@@ -127,7 +134,9 @@ arbitrarily sized data by passing a function.
 Runtime-sized arrays are only usable with **storage** buffers.
 :::
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+// ---cut---
 // main.ts
 const Filter = (n: number) =>
   d.struct({
@@ -293,3 +302,27 @@ If you accidentally pass the wrong type of resource, the TypeScript compiler wil
     - `GPUSampler` - raw WebGPU samplers created *without* a `compare` function.
 - **External Texture** bindings:
   - `GPUExternalTexture` - imported with `device.importExternalTexture(...)`.
+
+### Typing bind groups
+
+Given a `TgpuBindGroupLayout`, you can extract the type of resources needed to create a bind group, as well as the type of the resulting bind group.
+
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+import type { ExtractBindGroupInputFromLayout, TgpuBindGroup } from 'typegpu';
+
+const root = await tgpu.init();
+// ---cut---
+const layout = tgpu.bindGroupLayout({
+  camera: { uniform: d.mat4x4f },
+  lights: { storage: d.arrayOf(d.vec4f, 16) },
+});
+
+type Entries = (typeof layout)['entries'];
+type Resources = ExtractBindGroupInputFromLayout<Entries>;
+type BindGroup = TgpuBindGroup<Entries>;
+
+function createSceneBindGroup(resources: Resources): BindGroup {
+  return root.createBindGroup(layout, resources);
+}
+```

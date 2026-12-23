@@ -1,6 +1,6 @@
 import { randf } from '@typegpu/noise';
-import { tgpu, d, std, type RenderFlag, type TgpuTexture } from 'typegpu';
-import { Camera, setupOrbitCamera } from '../../common/setup-orbit-camera.ts';
+import { tgpu, common, d, std, type RenderFlag, type TgpuTexture } from 'typegpu';
+import { setupOrbitCamera } from '../../common/setup-orbit-camera.ts';
 import { defineControls } from '../../common/defineControls.ts';
 import {
   distributionGGX,
@@ -181,6 +181,7 @@ async function loadCustomMaterial() {
 
 await setMaterial(DEFAULT_MATERIAL);
 
+const Camera = d.struct({ position: d.vec4f, viewProjection: d.mat4x4f });
 const cameraUniform = root.createUniform(Camera);
 let sunAngle = INITIAL_SUN_ANGLE;
 let sunHeight = INITIAL_SUN_HEIGHT;
@@ -195,7 +196,7 @@ const pomParams = root.createUniform(PomParams, {
 const { cleanupCamera } = setupOrbitCamera(
   canvas,
   { initPos: d.vec4f(0, 1.5, 2.5, 1), minZoom: 1, maxZoom: 10 },
-  (updates) => cameraUniform.patch(updates),
+  (state) => cameraUniform.write(state),
 );
 
 function sampleHeightDepth(uv: d.v2f, ddx: d.v2f, ddy: d.v2f) {
@@ -219,7 +220,7 @@ const vertexFn = tgpu.vertexFn({
   const N = planeConstants.normal.$;
   const T = planeConstants.tangent.$;
   const B = std.cross(T, N);
-  const clipPos = camera.projection * camera.view * d.vec4f(position, 1);
+  const clipPos = camera.viewProjection * d.vec4f(position, 1);
   return { pos: clipPos, uv, worldPos: d.vec3f(position), T, B, N };
 });
 
@@ -404,8 +405,7 @@ function createDepthTexture() {
 }
 createDepthTexture();
 
-let frameId: number;
-function frame() {
+function render() {
   pipeline
     .withColorAttachment({ view: context, clearValue: [0, 0, 0, 1] })
     .withDepthStencilAttachment({
@@ -415,9 +415,23 @@ function frame() {
       depthStoreOp: 'store',
     })
     .drawIndexed(planeMesh.indexCount);
+}
+
+let frameId: number;
+function frame() {
+  render();
   frameId = requestAnimationFrame(frame);
 }
 frameId = requestAnimationFrame(frame);
+
+const autoResizer = common.attachAutoResizer({
+  root,
+  canvas,
+  onResize() {
+    createDepthTexture();
+    render();
+  },
+});
 
 // #region Example controls and cleanup
 
@@ -483,13 +497,10 @@ export const controls = defineControls({
   },
 });
 
-const resizeObserver = new ResizeObserver(createDepthTexture);
-resizeObserver.observe(canvas);
-
 export function onCleanup() {
   cancelAnimationFrame(frameId);
   cleanupCamera();
-  resizeObserver.unobserve(canvas);
+  autoResizer.detach();
   depthTexture.destroy();
   root.destroy();
 }

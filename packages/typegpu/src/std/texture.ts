@@ -7,6 +7,7 @@ import {
   type WgslTexture,
 } from '../data/texture.ts';
 import { dualImpl, MissingCpuImplError } from '../core/function/dualImpl.ts';
+import { WgslTypeError } from '../errors.ts';
 import { f32, i32, u32 } from '../data/numeric.ts';
 import { vec2u, vec3u, vec4f, vec4i, vec4u } from '../data/vector.ts';
 import {
@@ -462,7 +463,15 @@ export const textureStore = dualImpl({
   name: 'textureStore',
   normalImpl: textureStoreCpu,
   codegenImpl: (_ctx, args) => stitch`textureStore(${args})`,
-  signature: (...args) => ({ argTypes: args, returnType: Void }),
+  signature: (...args) => {
+    const texture = args[0] as WgslStorageTexture;
+    if (texture.access === 'read-only') {
+      throw new WgslTypeError(
+        `\`textureStore\` requires a storage texture with 'write-only' or 'read-write' access, got 'read-only'.`,
+      );
+    }
+    return { argTypes: args, returnType: Void };
+  },
   sideEffects: true,
 });
 
@@ -474,12 +483,26 @@ function textureDimensionsCpu<
     | texture2dArray
     | textureCube
     | textureCubeArray
+    | textureMultisampled2d
+    | textureDepth2d
+    | textureDepth2dArray
+    | textureDepthCube
+    | textureDepthCubeArray
+    | textureDepthMultisampled2d
     | textureStorage2d
     | textureStorage2dArray
     | textureExternal,
 >(texture: T): v2u;
 function textureDimensionsCpu<
-  T extends texture2d | texture2dArray | textureCube | textureCubeArray,
+  T extends
+    | texture2d
+    | texture2dArray
+    | textureCube
+    | textureCubeArray
+    | textureDepth2d
+    | textureDepth2dArray
+    | textureDepthCube
+    | textureDepthCubeArray,
 >(texture: T, level: number): v2u;
 function textureDimensionsCpu<T extends texture3d | textureStorage3d>(texture: T): v3u;
 function textureDimensionsCpu<T extends texture3d>(texture: T, level: number): v3u;
@@ -515,6 +538,69 @@ export const textureDimensions = dualImpl({
       returnType: vec2u,
     };
   },
+  sideEffects: false,
+});
+
+type ArrayTexture =
+  | texture2dArray
+  | textureCubeArray
+  | textureDepth2dArray
+  | textureDepthCubeArray
+  | textureStorage2dArray;
+
+function textureNumLayersCpu<T extends ArrayTexture>(_texture: T): number {
+  throw new MissingCpuImplError(
+    '`textureNumLayers` relies on GPU resources and cannot be executed outside of a draw call',
+  );
+}
+
+export const textureNumLayers = dualImpl({
+  name: 'textureNumLayers',
+  normalImpl: textureNumLayersCpu,
+  codegenImpl: (_ctx, [texture]) => stitch`textureNumLayers(${texture})`,
+  signature: (texture) => ({ argTypes: [texture], returnType: u32 }),
+  sideEffects: false,
+});
+
+type MipmappedTexture =
+  | texture1d
+  | texture2d
+  | texture2dArray
+  | texture3d
+  | textureCube
+  | textureCubeArray
+  | textureDepth2d
+  | textureDepth2dArray
+  | textureDepthCube
+  | textureDepthCubeArray;
+
+function textureNumLevelsCpu<T extends MipmappedTexture>(_texture: T): number {
+  throw new MissingCpuImplError(
+    '`textureNumLevels` relies on GPU resources and cannot be executed outside of a draw call',
+  );
+}
+
+export const textureNumLevels = dualImpl({
+  name: 'textureNumLevels',
+  normalImpl: textureNumLevelsCpu,
+  codegenImpl: (_ctx, [texture]) => stitch`textureNumLevels(${texture})`,
+  signature: (texture) => ({ argTypes: [texture], returnType: u32 }),
+  sideEffects: false,
+});
+
+function textureNumSamplesCpu<T extends textureMultisampled2d | textureDepthMultisampled2d>(
+  _texture: T,
+): number {
+  throw new MissingCpuImplError(
+    '`textureNumSamples` relies on GPU resources and cannot be executed outside of a draw call',
+  );
+}
+
+export const textureNumSamples = dualImpl({
+  name: 'textureNumSamples',
+  normalImpl: textureNumSamplesCpu,
+  codegenImpl: (_ctx, [texture]) => stitch`textureNumSamples(${texture})`,
+  signature: (texture) => ({ argTypes: [texture], returnType: u32 }),
   sideEffects: false,
 });
 
@@ -633,6 +719,64 @@ export const textureGather = dualImpl({
     return {
       argTypes: argTypes as BaseData[],
       returnType: sampleTypeToVecType[(texture as WgslTexture).sampleType.type],
+    };
+  },
+  sideEffects: false,
+});
+
+function textureGatherCompareCpu<T extends textureDepth2d>(
+  texture: T,
+  sampler: comparisonSampler,
+  coords: v2f,
+  depthRef: number,
+  offset?: v2i,
+): v4f;
+function textureGatherCompareCpu<T extends textureDepth2dArray>(
+  texture: T,
+  sampler: comparisonSampler,
+  coords: v2f,
+  arrayIndex: number,
+  depthRef: number,
+  offset?: v2i,
+): v4f;
+function textureGatherCompareCpu<T extends textureDepthCube>(
+  texture: T,
+  sampler: comparisonSampler,
+  coords: v3f,
+  depthRef: number,
+): v4f;
+function textureGatherCompareCpu<T extends textureDepthCubeArray>(
+  texture: T,
+  sampler: comparisonSampler,
+  coords: v3f,
+  arrayIndex: number,
+  depthRef: number,
+): v4f;
+function textureGatherCompareCpu(
+  _texture: WgslTexture,
+  _sampler: comparisonSampler,
+  _coords: v2f | v3f,
+  _depthRefOrArrayIndex: number,
+  _depthRefOrOffset?: number | v2i,
+  _maybeOffset?: v2i,
+): v4f {
+  throw new MissingCpuImplError(
+    '`textureGatherCompare` relies on GPU resources and cannot be executed outside of a draw call',
+  );
+}
+
+export const textureGatherCompare = dualImpl({
+  name: 'textureGatherCompare',
+  normalImpl: textureGatherCompareCpu,
+  codegenImpl: (_ctx, args) => stitch`textureGatherCompare(${args})`,
+  signature: (...args) => {
+    const texture = args[0];
+    const isArrayTexture =
+      texture.type === 'texture_depth_2d_array' || texture.type === 'texture_depth_cube_array';
+    const [tex, sampler, coords, _arrayIndex, ...rest] = args;
+    return {
+      argTypes: isArrayTexture ? [tex, sampler, coords, [u32, i32], ...rest] : (args as BaseData[]),
+      returnType: vec4f,
     };
   },
   sideEffects: false,

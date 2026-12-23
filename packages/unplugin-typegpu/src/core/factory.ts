@@ -1,22 +1,31 @@
-import defu from 'defu';
 import MagicString from 'magic-string';
 import { getBabelParserOptions, getLang } from 'ast-kit';
 import type { UnpluginBuildContext, UnpluginContext, UnpluginFactory } from 'unplugin';
 import _traverse, { type NodePath } from '@babel/traverse';
-import type { Externals, TranspilationResult } from 'tinyest-for-wgsl';
+import type { Externals } from 'tinyest-for-wgsl';
 import * as parser from '@babel/parser';
 import * as t from '@babel/types';
+import { METADATA_FORMAT_VERSION } from './version.ts';
+import type { SourceMap } from 'rollup';
 import {
-  defaultOptions,
-  earlyPruneRegex,
+  getEarlyPruneRegex,
   initPluginState,
+  resolveOptions,
   functionVisitor,
   getBlockScope,
-  METADATA_FORMAT_VERSION,
-  checkOpts,
+  originalMappingFor,
+  fallbackSourceTracker,
+  pureComments,
 } from './common.ts';
-
-import type { Options, UnpluginPluginState, MetadatableFunction, NodeLocation } from './common.ts';
+import type {
+  Options,
+  UnpluginPluginState,
+  MetadatableFunction,
+  NodeLocation,
+  PluginTranspilationResult,
+  SourceTracker,
+} from './common.ts';
+import type { FunctionAst, FunctionExternals } from './embeddedMetadata.ts';
 
 // I love CommonJS 💔
 let traverse = _traverse;
@@ -42,13 +51,20 @@ function assignMetadata(
   this: UnpluginPluginState,
   path: NodePath<MetadatableFunction>,
   name: string | undefined,
-  ast: TranspilationResult,
+  ast: PluginTranspilationResult,
 ): void {
+  const filename = this.opts.unstable_sourceMaps && this.sourceTracker?.filename(path.node);
+
   const metadata = `{
     v: ${METADATA_FORMAT_VERSION},
     name: ${name ? `"${name}"` : 'undefined'},
     ast: ${embedJSON({ params: ast.params, body: ast.body })},
-    externals: ${externalsToString(ast.externalNames)}
+    externals: ${externalsToString(ast.externalNames)}${
+      filename
+        ? `,
+    filename: ${embedJSON(filename)}`
+        : ''
+    }
   }`;
 
   const visibility = t.isFunctionDeclaration(path.node)
@@ -62,7 +78,7 @@ function assignMetadata(
   let insertPos = path.node.start ?? 0;
 
   if (t.isFunctionDeclaration(path.node) && path.node.id) {
-    code = `const ${path.node.id.name} = ${code};\n\n`;
+    code = `let ${path.node.id.name} = ${code};\n\n`;
   }
 
   if (visibility) {
@@ -76,7 +92,7 @@ function assignMetadata(
       nodeToOverride = path.parent;
 
       if (t.isFunctionDeclaration(path.node) && path.node.id) {
-        code = `${code}export default ${path.node.id.name};`;
+        code = `${code}export { ${path.node.id.name} as default };`;
       } else {
         code = `export default ${code};`;
       }
@@ -97,15 +113,37 @@ function assignMetadata(
   }
 }
 
+function replaceWithObfuscated(
+  this: UnpluginPluginState,
+  astPath: NodePath<t.ObjectExpression>,
+  obfuscatedAst: FunctionAst,
+  embeddedExternals: FunctionExternals,
+  externalKeyToObfuscatedMap: Map<string, string>,
+): void {
+  this.overwrite(astPath.node, embedJSON(obfuscatedAst));
+
+  for (const [key, propertyPath] of embeddedExternals) {
+    this.overwrite(propertyPath.node.key, `"${externalKeyToObfuscatedMap.get(key)}"`);
+  }
+}
+
 function wrapInAutoName(
   this: UnpluginPluginState,
   path: NodePath<t.Expression>,
   name: string,
 ): void {
+  const pure = pureComments(path.node);
+  for (const comment of pure) {
+    let end = comment.end ?? 0;
+    while (/\s/.test(this.magicString.original[end] ?? '')) {
+      end++;
+    }
+    this.magicString.remove(comment.start ?? 0, end);
+  }
   this.magicString
     .appendLeft(
       path.node.start ?? 0,
-      '(/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(',
+      `(/*#__PURE__*/(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(${pure.length > 0 ? '/*#__PURE__*/' : ''}`,
     )
     .prependRight(path.node.end ?? 0, `, "${name}"))`);
 }
@@ -142,8 +180,43 @@ const NodeUtils = {
   },
 };
 
+interface CombinedSourcemapContext {
+  getCombinedSourcemap(): SourceMap;
+}
+
+function supportsCombinedSourcemap(
+  ctx: UnpluginBuildContext & UnpluginContext,
+): ctx is UnpluginBuildContext & UnpluginContext & CombinedSourcemapContext {
+  return typeof (ctx as Partial<CombinedSourcemapContext>).getCombinedSourcemap === 'function';
+}
+
+const warnAboutSourceMapsOnce = (() => {
+  let warned = false;
+  return (ctx: UnpluginContext) => {
+    if (!warned) {
+      ctx.warn(`\
+The current bundler does not provide combined source maps (getCombinedSourcemap).
+If another plugin modifies the code, source maps may point to modified locations.`);
+      warned = true;
+    }
+  };
+})();
+
+function tryGetSourceTracker(
+  ctx: UnpluginBuildContext & UnpluginContext,
+  fallbackFilename: string,
+): SourceTracker {
+  if (!supportsCombinedSourcemap(ctx)) {
+    warnAboutSourceMapsOnce(ctx);
+    return fallbackSourceTracker(fallbackFilename);
+  }
+
+  const combinedMap = ctx.getCombinedSourcemap();
+  return originalMappingFor(combinedMap);
+}
+
 export const unpluginFactory = ((rawOptions, _meta) => {
-  const options = checkOpts(defu(rawOptions, defaultOptions));
+  const options = resolveOptions(rawOptions);
 
   return {
     name: 'unplugin-typegpu' as const,
@@ -152,7 +225,7 @@ export const unpluginFactory = ((rawOptions, _meta) => {
       filter: options.earlyPruning
         ? {
             id: options,
-            code: earlyPruneRegex,
+            code: getEarlyPruneRegex(options.unstable_obfuscate),
           }
         : {
             id: options,
@@ -168,8 +241,8 @@ export const unpluginFactory = ((rawOptions, _meta) => {
             }),
           );
         } catch (cause) {
-          console.warn(
-            `[unplugin-typegpu] Failed to parse ${id}. Cause: ${
+          this.warn(
+            `Failed to parse ${id}. Cause: ${
               typeof cause === 'object' && cause && 'message' in cause ? cause.message : cause
             }`,
           );
@@ -183,11 +256,13 @@ export const unpluginFactory = ((rawOptions, _meta) => {
           magicString,
           opts: options,
           ...NodeUtils,
+          sourceTracker: options.unstable_sourceMaps ? tryGetSourceTracker(this, id) : undefined,
         } as UnpluginPluginState;
 
         initPluginState(state, {
           warn: (message) => this.warn(message),
           assignMetadata,
+          replaceWithObfuscated,
           wrapInAutoName,
           replaceWithAssignmentOverload,
           replaceWithBinaryOverload,

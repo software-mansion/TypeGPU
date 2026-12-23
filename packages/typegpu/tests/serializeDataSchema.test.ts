@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { d } from 'typegpu';
-import { deepEqual } from 'typegpu/data';
 import { deserializeDataSchema, serializeDataSchema } from 'typegpu/~internal';
 
 const schemas = [
@@ -15,6 +14,7 @@ const schemas = [
   ),
   d.disarrayOf(d.unstruct({ id: d.u32, packed: d.uint16x2 }), 3),
   d.atomic(d.u32),
+  d.buffer(64),
   d.align(16, d.size(32, d.struct({ value: d.vec2f }))),
   d.location(2, d.vec4f),
   d.interpolate('linear, sample', d.vec2f),
@@ -93,6 +93,10 @@ describe('data schema serialization', () => {
             "type": "d",
           },
           "type": "atomic",
+        },
+        {
+          "byteSize": 64,
+          "type": "buffer",
         },
         {
           "attribs": [
@@ -271,7 +275,10 @@ describe('data schema serialization', () => {
   it('round-trips transferable schemas', () => {
     for (const [index, schema] of schemas.entries()) {
       const restored = deserializeDataSchema(serializeDataSchema(schema));
-      expect(deepEqual(restored, schema), `schema #${index} (${schema.type})`).toBe(true);
+      expect(
+        d.schemasEqualStructurally(restored, schema),
+        `schema #${index} (${schema.type})`,
+      ).toBe(true);
     }
   });
 

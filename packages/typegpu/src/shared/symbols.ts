@@ -22,6 +22,12 @@ export const $providing = Symbol(`typegpu:${version}:$providing`);
  */
 export const $ownSnippet = Symbol(`typegpu:${version}:$ownSnippet`);
 
+/**
+ * Objects can provide the value that they represent at comptime (e.g. when passed
+ * into comptime functions), or signal that they are not known at comptime.
+ */
+export const $comptimeValueOf = Symbol(`typegpu:${version}:$comptimeValueOf`);
+
 export const $resolve = Symbol(`typegpu:${version}:$resolve`);
 
 /**
@@ -33,6 +39,11 @@ export const $cast = Symbol(`typegpu:${version}:$cast`);
  * Can be called on the GPU
  */
 export const $gpuCallable = Symbol(`typegpu:${version}:$gpuCallable`);
+/**
+ * Optional strict signature metadata for GPU-callable values, used for argument
+ * type hints and validation.
+ */
+export const $gpuCallableStrictSignature = Symbol(`typegpu:${version}:$gpuCallableStrictSignature`);
 
 //
 // Type tokens
@@ -47,11 +58,6 @@ export const $repr = Symbol(`typegpu:${version}:$repr`);
  * If present, it shadows the value of `$repr` for GPU-side inference.
  */
 export const $gpuRepr = Symbol(`typegpu:${version}:$gpuRepr`);
-/**
- * Type token for the inferred partial representation of a resource.
- * If present, it shadows the value of `$repr` for use in partial IO.
- */
-export const $reprPartial = Symbol(`typegpu:${version}:$reprPartial`);
 /**
  * Type token for the inferred patch representation of a resource.
  * Used by the `buffer.patch` API with `Record<number, T>` sparse arrays.

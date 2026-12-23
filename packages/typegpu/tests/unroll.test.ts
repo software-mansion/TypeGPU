@@ -371,11 +371,11 @@ describe('tgpu.unroll', () => {
         let v = vec3f(7);
         var res = 0;
         // unrolled iteration #0
-        res = i32((f32(res) + v[0u]));
+        res = i32((f32(res) + v.x));
         // unrolled iteration #1
-        res = i32((f32(res) + v[1u]));
+        res = i32((f32(res) + v.y));
         // unrolled iteration #2
-        res = i32((f32(res) + v[2u]));
+        res = i32((f32(res) + v.z));
         // ---
         return res;
       }"
@@ -407,6 +407,61 @@ describe('tgpu.unroll', () => {
         // ---
         return result;
       }"
+    `);
+  });
+
+  it('unrolls external comptime iterable of vectors', () => {
+    const offsets = [d.vec2i(-1, 0), d.vec2i(1, 0)];
+
+    const f = (p: d.v2i) => {
+      'use gpu';
+      let result = d.i32();
+      for (const offset of tgpu.unroll(offsets)) {
+        result += (p + offset).x;
+      }
+
+      return result;
+    };
+
+    const main = () => {
+      'use gpu';
+      return f(d.vec2i());
+    };
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn f(p: vec2i) -> i32 {
+        var result = 0i;
+        // unrolled iteration #0
+        result += (p + vec2i(-1, 0)).x;
+        // unrolled iteration #1
+        result += (p + vec2i(1, 0)).x;
+        // ---
+        return result;
+      }
+
+      fn main() -> i32 {
+        return f(vec2i());
+      }"
+    `);
+  });
+
+  it('throws when a later element is constructed in place', () => {
+    const offset = d.vec2i(1);
+
+    const f = () => {
+      'use gpu';
+      let r = d.i32(1);
+      for (const o of tgpu.unroll([offset, d.vec2i(r)])) {
+        r += o.x;
+      }
+      return r;
+    };
+
+    expect(() => tgpu.resolve([f])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:f
+      - fn*:f(): Cannot unroll 'tgpu.unroll([offset, d.vec2i(r)])'. The elements of iterable are constructed in place but are not value types.]
     `);
   });
 
@@ -926,5 +981,77 @@ describe('tgpu.unroll', () => {
         // ---
       }"
     `);
+  });
+
+  it('throws when iterable has possible side effects', () => {
+    const privateVar = tgpu.privateVar(d.u32);
+
+    const next = () => {
+      'use gpu';
+      const current = privateVar.$;
+      privateVar.$ += 1;
+      return current;
+    };
+
+    const f = () => {
+      'use gpu';
+      const source = [d.vec3f(6), d.vec3f(7), d.vec3f(8)] as const;
+      for (const _x of tgpu.unroll(source[next()]!)) {
+      }
+    };
+
+    expect(() => tgpu.resolve([f])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:f
+      - fn*:f(): \`for ... of ...\` loops do not support iterables with possible side effects. Store the iterable in a variable first.]
+    `);
+  });
+
+  it("indexes an entry function's input with unrolled keys", () => {
+    const keys = ['a', 'b'] as const;
+
+    const main = tgpu.fragmentFn({
+      in: { a: d.vec4f, b: d.vec4f },
+      out: d.vec4f,
+    })((input) => {
+      'use gpu';
+      let sum = d.vec4f();
+      for (const key of tgpu.unroll(keys)) {
+        sum += input[key];
+      }
+      return sum;
+    });
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "struct main_Input {
+        @location(0) a: vec4f,
+        @location(1) b: vec4f,
+      }
+
+      @fragment fn main(_arg_0: main_Input) -> @location(0) vec4f {
+        var sum = vec4f();
+        // unrolled iteration #0
+        sum += _arg_0.a;
+        // unrolled iteration #1
+        sum += _arg_0.b;
+        // ---
+        return sum;
+      }"
+    `);
+  });
+
+  it('does not introduce possibleSideEffects', () => {
+    const arr = tgpu.accessor(d.arrayOf(d.f32, 3), [1, 2, 3]);
+
+    const f = () => {
+      'use gpu';
+      for (const value of tgpu.unroll(arr.$)) {
+        const _known = std.isKnownAtComptime(value);
+      }
+    };
+
+    const code = tgpu.resolve([f]);
+    expect(code).toMatchNTimes(/true/g, 3);
   });
 });

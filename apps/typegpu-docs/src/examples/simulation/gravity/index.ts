@@ -1,4 +1,4 @@
-import { tgpu, d, type StorageFlag, type TgpuBindGroup, type TgpuBuffer } from 'typegpu';
+import { tgpu, common, d, type StorageFlag, type TgpuBindGroup, type TgpuBuffer } from 'typegpu';
 import { computeCollisionsShader, computeGravityShader } from './compute.ts';
 import {
   collisionBehaviors,
@@ -11,6 +11,7 @@ import { loadModel, loadSkyBox, loadSphereTextures, skyBoxVertices } from './hel
 import { examplePresets } from './presets.ts';
 import { mainFragment, mainVertex, skyBoxFragment, skyBoxVertex } from './render.ts';
 import {
+  Camera,
   cameraAccess,
   CelestialBody,
   computeLayout,
@@ -24,7 +25,7 @@ import {
   Time,
   timeAccess,
 } from './schemas.ts';
-import { Camera, setupOrbitCamera } from '../../common/setup-orbit-camera.ts';
+import { setupOrbitCamera } from '../../common/setup-orbit-camera.ts';
 import { defineControls } from '../../common/defineControls.ts';
 
 const root = await tgpu.init();
@@ -46,7 +47,7 @@ const { cleanupCamera, targetCamera } = setupOrbitCamera(
     minZoom: 10,
     maxZoom: 800,
   },
-  (updates) => camera.patch(updates),
+  (state) => camera.write(state),
 );
 
 const skyBoxVertexBuffer = root
@@ -113,13 +114,14 @@ const renderPipeline = root
     },
   });
 
-let depthTexture = root.device.createTexture({
-  size: [canvas.width, canvas.height, 1],
-  format: 'depth24plus',
-  usage: GPUTextureUsage.RENDER_ATTACHMENT,
-});
+let depthTexture = root
+  .createTexture({
+    size: [canvas.width, canvas.height, 1],
+    format: 'depth24plus',
+  })
+  .$usage('render');
 
-function render() {
+function simulate() {
   computeCollisionsPipeline
     .with(dynamicResourcesBox.data.computeCollisionsBindGroup)
     .dispatchWorkgroups(celestialBodiesCount);
@@ -127,7 +129,9 @@ function render() {
   computeGravityPipeline
     .with(dynamicResourcesBox.data.computeGravityBindGroup)
     .dispatchWorkgroups(celestialBodiesCount);
+}
 
+function render() {
   skyBoxPipeline
     .withColorAttachment({
       view: context,
@@ -143,7 +147,7 @@ function render() {
       clearValue: [0, 1, 0, 1], // background color
     })
     .withDepthStencilAttachment({
-      view: depthTexture.createView(),
+      view: depthTexture,
       depthClearValue: 1,
       depthLoadOp: 'clear',
       depthStoreOp: 'store',
@@ -164,6 +168,7 @@ function frame(timestamp: DOMHighResTimeStamp) {
     passed: Math.min((timestamp - lastTimestamp) / 1000, 0.1),
   });
   lastTimestamp = timestamp;
+  simulate();
   render();
   requestAnimationFrame(frame);
 }
@@ -250,15 +255,20 @@ export const controls = defineControls({
   },
 });
 
-const resizeObserver = new ResizeObserver(() => {
-  depthTexture.destroy();
-  depthTexture = root.device.createTexture({
-    size: [canvas.width, canvas.height, 1],
-    format: 'depth24plus',
-    usage: GPUTextureUsage.RENDER_ATTACHMENT,
-  });
+const autoResizer = common.attachAutoResizer({
+  root,
+  canvas,
+  onResize() {
+    depthTexture.destroy();
+    depthTexture = root
+      .createTexture({
+        size: [canvas.width, canvas.height, 1],
+        format: 'depth24plus',
+      })
+      .$usage('render');
+    render();
+  },
 });
-resizeObserver.observe(canvas);
 
 function hideHelp() {
   const helpElem = document.getElementById('help');
@@ -273,7 +283,7 @@ for (const eventName of ['click', 'keydown', 'wheel', 'touchstart']) {
 export function onCleanup() {
   destroyed = true;
   cleanupCamera();
-  resizeObserver.unobserve(canvas);
+  autoResizer.detach();
   root.destroy();
 }
 

@@ -1,6 +1,7 @@
 import { isQuerySet, type TgpuQuerySet } from '../querySet/querySet.ts';
 import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
 import { $internal } from '../../shared/symbols.ts';
+import { DEV } from '../../shared/env.ts';
 import { logger } from '../../tgpuLogger.ts';
 import type { TgpuCommandEncoder } from '../commandEncoder/commandEncoder.ts';
 
@@ -14,8 +15,8 @@ export interface Timeable {
 
   withTimestampWrites(options: {
     querySet: TgpuQuerySet<'timestamp'> | GPUQuerySet;
-    beginningOfPassWriteIndex?: number;
-    endOfPassWriteIndex?: number;
+    beginningOfPassWriteIndex?: number | undefined;
+    endOfPassWriteIndex?: number | undefined;
   }): this;
 }
 
@@ -55,8 +56,8 @@ export function createWithTimestampWrites<T extends TimestampWritesPriors>(
   currentPriors: T,
   options: {
     querySet: TgpuQuerySet<'timestamp'> | GPUQuerySet;
-    beginningOfPassWriteIndex?: number;
-    endOfPassWriteIndex?: number;
+    beginningOfPassWriteIndex?: number | undefined;
+    endOfPassWriteIndex?: number | undefined;
   },
   root: ExperimentalTgpuRoot,
 ): T {
@@ -101,7 +102,14 @@ async function readTimestamps(
     return;
   }
 
-  const result = await querySet.read();
+  let result: bigint[];
+  try {
+    result = await querySet.read();
+  } catch {
+    // The read was cancelled or failed (e.g. the device was destroyed or lost mid-read).
+    // Genuine validation errors are already reported through the device's error handling.
+    return;
+  }
 
   for (const { priors, callback } of registrations) {
     const start = result[priors.timestampWrites?.beginningOfPassWriteIndex ?? 0];
@@ -111,7 +119,14 @@ async function readTimestamps(
       throw new Error('QuerySet did not return valid timestamps.');
     }
 
-    await callback(start, end);
+    try {
+      await callback(start, end);
+    } catch (err) {
+      console.error(
+        'An error was thrown from a performance callback (withPerformanceCallback). Errors thrown here cannot be caught by the caller, so handle them within the callback itself.',
+        err,
+      );
+    }
   }
 }
 
@@ -172,12 +187,14 @@ export function queueTimestampResolve(
   }
 
   if (registrations.some((reg) => reg.priors === priors)) {
-    logger.warnOnce(
-      'suspicious',
-      querySet,
-      'repeated-timed-execution',
-      'Repeated executions of a timed pipeline within one command encoder write to the same query set indices, so the performance callback reports only the last execution.',
-    );
+    if (DEV) {
+      logger.warnOnce(
+        'suspicious',
+        querySet,
+        'repeated-timed-execution',
+        'Repeated executions of a timed pipeline within one command encoder write to the same query set indices, so the performance callback reports only the last execution.',
+      );
+    }
   } else {
     registrations.push({ priors, callback });
   }

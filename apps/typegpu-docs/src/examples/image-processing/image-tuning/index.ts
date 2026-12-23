@@ -25,7 +25,6 @@ const Adjustments = d.struct({
 });
 
 const root = await tgpu.init();
-const device = root.device;
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const context = root.configureContext({ canvas, alphaMode: 'premultiplied' });
 const presentationFormat = navigator.gpu.getPreferredCanvasFormat();
@@ -244,15 +243,7 @@ async function updateLUT(file: string) {
     })
     .$usage('sampled');
 
-  device.queue.writeTexture(
-    { texture: root.unwrap(currentLUTTexture) },
-    parsed.data.buffer,
-    {
-      bytesPerRow: parsed.size * 4 * 2,
-      rowsPerImage: parsed.size,
-    },
-    [parsed.size, parsed.size, parsed.size],
-  );
+  currentLUTTexture.write(parsed.data);
 }
 
 // #endregion
@@ -344,10 +335,21 @@ export const controls = defineControls({
   },
 });
 
+const autoResizer = common.attachAutoResizer({
+  root,
+  canvas,
+  onResize() {
+    // Keeping the aspect ratio 1:1
+    const size = Math.min(canvas.width, canvas.height);
+    canvas.width = size;
+    canvas.height = size;
+    render();
+  },
+});
+
 export function onCleanup() {
+  autoResizer.detach();
   root.destroy();
 }
 
 // #endregion
-
-render();

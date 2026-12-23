@@ -49,7 +49,16 @@ export const noUnsupportedSyntax = createRule({
         if (!directives.getEnclosingTypegpuFunction()) {
           return;
         }
-        report(node, 'assignment pattern (default parameter)');
+        // Default values for plain identifier parameters are supported;
+        // defaults inside destructuring patterns are not.
+        const isDefaultedIdentifierParam =
+          (node.parent.type === 'ArrowFunctionExpression' ||
+            node.parent.type === 'FunctionExpression' ||
+            node.parent.type === 'FunctionDeclaration') &&
+          node.left.type === 'Identifier';
+        if (!isDefaultedIdentifierParam) {
+          report(node, 'assignment pattern (destructuring default)');
+        }
       },
 
       AwaitExpression(node) {
@@ -124,15 +133,6 @@ export const noUnsupportedSyntax = createRule({
         }
       },
 
-      LogicalExpression(node) {
-        if (!directives.getEnclosingTypegpuFunction()) {
-          return;
-        }
-        if (node.operator === '??') {
-          report(node, 'nullish coalescing');
-        }
-      },
-
       NewExpression(node) {
         if (!directives.getEnclosingTypegpuFunction()) {
           return;
@@ -154,18 +154,11 @@ export const noUnsupportedSyntax = createRule({
         report(node, 'spread element');
       },
 
-      SwitchStatement(node) {
+      TaggedTemplateExpression(node) {
         if (!directives.getEnclosingTypegpuFunction()) {
           return;
         }
-        report(node, 'switch statement');
-      },
-
-      TemplateLiteral(node) {
-        if (!directives.getEnclosingTypegpuFunction()) {
-          return;
-        }
-        report(node, 'template literal');
+        report(node, 'tagged template literal');
       },
 
       ThrowStatement(node) {

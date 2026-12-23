@@ -1,10 +1,14 @@
 import type { TgpuBuffer } from './core/buffer/buffer.ts';
 import type { TgpuSlot } from './core/slot/slotTypes.ts';
 import type { TgpuVertexLayout } from './core/vertexLayout/vertexLayout.ts';
+import { UnknownData } from './data/dataTypes.ts';
 import type { BaseData } from './data/wgslTypes.ts';
 import { getName, hasTinyestMetadata } from './shared/meta.ts';
-import { DEV, TEST } from './shared/env.ts';
+import { DEV, ERROR_SOURCE_PREFERENCE } from './shared/env.ts';
 import type { TgpuBindGroupLayout } from './tgpuBindGroupLayout.ts';
+import type * as tinyest from 'tinyest';
+import { stringifyNode } from './shared/tseynit.ts';
+import type { ErrorSource } from './types.ts';
 
 const prefix = 'Invariant failed';
 
@@ -21,7 +25,7 @@ export function invariant(
   }
 
   // In production we strip the message but still throw
-  if (!DEV && !TEST) {
+  if (!DEV) {
     throw new Error(prefix);
   }
 
@@ -37,6 +41,28 @@ export function invariant(
   throw new Error(value);
 }
 
+function sourceToMessage(source: ErrorSource | undefined): string {
+  if (!source) {
+    return '';
+  }
+
+  const filename = source.file.split(/[/\\]/).at(-1) as string;
+  const location = `${source.location[0]}:${source.location[1]}`;
+
+  switch (ERROR_SOURCE_PREFERENCE) {
+    case 'none':
+      return '';
+    case 'filename':
+      return `at ${filename}`;
+    case 'filepath':
+      return `at ${source.file}`;
+    case 'filename-and-location':
+      return `at ${filename}:${location}`;
+    case 'filepath-and-location':
+      return `at ${source.file}:${location}`;
+  }
+}
+
 /**
  * An error that happens during resolution of WGSL code.
  * Contains a trace of all ancestor resolvables in
@@ -47,8 +73,9 @@ export function invariant(
 export class ResolutionError extends Error {
   readonly cause: unknown;
   readonly trace: unknown[];
+  readonly source: ErrorSource | undefined;
 
-  constructor(cause: unknown, trace: unknown[]) {
+  constructor(cause: unknown, trace: unknown[], source?: ErrorSource) {
     let entries = trace.map(
       (ancestor) => `- ${hasTinyestMetadata(ancestor) ? `fn*:${getName(ancestor)}` : ancestor}`,
     );
@@ -58,14 +85,16 @@ export class ResolutionError extends Error {
       entries = [...entries.slice(0, 11), '...', ...entries.slice(-10)];
     }
 
-    super(
-      `Resolution of the following tree failed:\n${entries.join('\n')}: ${
-        cause && typeof cause === 'object' && 'message' in cause ? cause.message : cause
-      }`,
-    );
+    const lastSource = sourceToMessage(source);
+    const sourceString = `${entries.join('\n')}${lastSource ? ` (${lastSource}):\n` : ': '}`;
+    const causeString =
+      cause && typeof cause === 'object' && 'message' in cause ? cause.message : cause;
+
+    super(`Resolution of the following tree failed:\n${sourceString}${causeString}`);
 
     this.cause = cause;
     this.trace = trace;
+    this.source = source;
 
     // Set the prototype explicitly.
     Object.setPrototypeOf(this, ResolutionError.prototype);
@@ -74,7 +103,7 @@ export class ResolutionError extends Error {
   appendToTrace(ancestor: unknown): ResolutionError {
     const newTrace = [ancestor, ...this.trace];
 
-    return new ResolutionError(this.cause, newTrace);
+    return new ResolutionError(this.cause, newTrace, this.source);
   }
 }
 
@@ -173,6 +202,19 @@ export class MissingVertexBuffersError extends Error {
   }
 }
 
+export class MissingImmediatesError extends Error {
+  constructor(name: string | undefined) {
+    super(
+      `Missing value for immediate variable '${
+        name ?? '<unnamed>'
+      }'. Please provide it using pipeline.with(immediate, value), pass.setImmediates(immediate, value), or give the variable a default value`,
+    );
+
+    // Set the prototype explicitly.
+    Object.setPrototypeOf(this, MissingImmediatesError.prototype);
+  }
+}
+
 export class IllegalVarAccessError extends Error {
   constructor(msg: string) {
     super(msg);
@@ -200,13 +242,47 @@ export class WgslTypeError extends Error {
   }
 }
 
-export class SignatureNotSupportedError extends Error {
-  constructor(actual: BaseData[], candidates: BaseData[]) {
+export class WgslForbiddenStatementError extends Error {
+  constructor(node: tinyest.AnyNode) {
     super(
-      `Unsupported data types: ${actual
-        .map((a) => a.type)
-        .join(', ')}. Supported types are: ${candidates.map((r) => r.type).join(', ')}.`,
+      `Expression statements like '${stringifyNode(node)};' are forbidden in WGSL. Remove the statement, or use the result in code (for example, assign it to a variable).`,
     );
+
+    // Set the prototype explicitly.
+    Object.setPrototypeOf(this, WgslForbiddenStatementError.prototype);
+  }
+}
+
+export function typeName(type: BaseData | UnknownData): string {
+  return type === UnknownData ? 'unknown' : type.type;
+}
+
+function typeList(types: (BaseData | UnknownData)[]): string {
+  return types.map(typeName).join(', ');
+}
+
+export class SignatureNotSupportedError extends Error {
+  /**
+   * @param actual The argument types that were passed in.
+   * @param candidates The types that the function accepts.
+   * @param unsupported Which of the `actual` types aren't supported on their own.
+   *   When given, the message points out the culprits, or explains that the
+   *   arguments can't be used together if all of them are supported on their own.
+   */
+  constructor(
+    actual: (BaseData | UnknownData)[],
+    candidates: BaseData[],
+    unsupported?: (BaseData | UnknownData)[],
+  ) {
+    let message: string;
+    if (unsupported && unsupported.length === 0 && actual.length > 1) {
+      message = `Data types ${typeList(actual)} cannot be used together, because they have no common type. Use arguments of the same type.`;
+    } else {
+      const culprits = unsupported && unsupported.length > 0 ? unsupported : actual;
+      message = `Unsupported data types: ${typeList(culprits)}.`;
+    }
+
+    super(`${message} Supported types are: ${typeList(candidates)}.`);
 
     // Set the prototype explicitly.
     Object.setPrototypeOf(this, SignatureNotSupportedError.prototype);

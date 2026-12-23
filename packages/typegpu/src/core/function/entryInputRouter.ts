@@ -1,15 +1,22 @@
 import { type Snippet } from '../../data/snippet.ts';
-import { $internal, $repr } from '../../shared/symbols.ts';
 import { type BaseData, isWgslStruct } from '../../data/wgslTypes.ts';
-import type { FunctionArgumentAccess } from '../../types.ts';
+import { WgslTypeError } from '../../errors.ts';
+import { $comptimeValueOf, $internal, $repr, $resolve } from '../../shared/symbols.ts';
+import {
+  type FunctionArgumentAccess,
+  runtimeOnly,
+  type SelfResolvable,
+  type WithComptimeValue,
+} from '../../types.ts';
 
 /**
  * Routes `(input) => { input.x }` style property access to the correct WGSL
  * expression: positional args get a direct snippet, struct fields get
  * `structArgName.fieldName`.
  */
-export class EntryInputRouter implements BaseData {
+export class EntryInputRouter implements BaseData, SelfResolvable, WithComptimeValue {
   readonly [$internal]: Record<string, unknown> = {};
+  readonly [$comptimeValueOf] = runtimeOnly;
   readonly type = 'entry-input-router' as const;
   // Type-token only, not present at runtime:
   declare readonly [$repr]: never;
@@ -28,6 +35,12 @@ export class EntryInputRouter implements BaseData {
 
   toString(): string {
     return 'entry-input-router';
+  }
+
+  [$resolve](): never {
+    throw new WgslTypeError(
+      'The entry function input cannot be used as a single WGSL value. Access its fields or destructure the input parameter instead.',
+    );
   }
 
   accessProp(propName: string): Snippet | { target: Snippet; prop: string } | undefined {

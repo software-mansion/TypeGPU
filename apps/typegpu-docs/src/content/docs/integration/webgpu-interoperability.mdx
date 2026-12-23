@@ -1,5 +1,6 @@
 ---
 title: WebGPU Interoperability
+description: How to adopt TypeGPU incrementally in a WebGPU codebase and unwrap TypeGPU resources to raw WebGPU objects.
 ---
 
 TypeGPU is built in a way that allows you to pick and choose the primitives you need, incrementally adopt them into your project and have a working app at each step
@@ -27,16 +28,22 @@ const root = tgpu.initFromDevice({ device });
 Since TypeGPU is a very thin abstraction over WebGPU, there is a 1-to-1 mapping between most typed resources
 and the raw WebGPU resources used underneath.
 
-```ts
-const layout = tgpu.bindGroupLayout(...);
-//    ^? TgpuBindGroupLayout<...>
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+// ---cut---
+const layout = tgpu.bindGroupLayout({ value: { uniform: d.f32 } });
+//    ^?
 
 const rawLayout = root.unwrap(layout); // => GPUBindGroupLayout
 ```
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+// ---cut---
 const numbersBuffer = root.createBuffer(d.f32).$usage('uniform');
-//    ^? TgpuBuffer<d.F32> & UniformFlag
+//    ^?
 
 const rawNumbersBuffer = root.unwrap(numbersBuffer); // => GPUBuffer
 
@@ -46,7 +53,6 @@ const rawNumbersBuffer = root.unwrap(numbersBuffer); // => GPUBuffer
 
 ```ts
 const bindGroup = root.createBindGroup(layout, { ... });
-//    ^? TgpuBindGroup<...>
 
 const rawBindGroup = root.unwrap(bindGroup); // => GPUBindGroup
 ```
@@ -67,10 +73,14 @@ Many TypeGPU APIs accept either typed resources, or their untyped equivalent.
 Instead of passing an initial value to `root.createBuffer`, we can pass it a raw WebGPU buffer and interact with it through
 TypeGPU's APIs.
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+const device = root.device;
+// ---cut---
 const rawBuffer = device.createBuffer({
   size: (Float32Array.BYTES_PER_ELEMENT * 4) * 2, // (xyz + padding) * 2
-  usage: GPUBufferUsage.COPT_DST | GPUBufferUsage.UNIFORM,
+  usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.UNIFORM,
 });
 
 const Schema = d.arrayOf(d.vec3f, 2);
@@ -83,24 +93,50 @@ typedBuffer.write([d.vec3f(1, 2, 3), d.vec3f(4, 5, 6)]);
 const values = await typedBuffer.read(); // => d.v3f[]
 ```
 
+#### Textures
+
+Similarly, `root.createTexture` accepts a raw WebGPU texture after its props. The props describe the texture and are not checked against it.
+
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+const device = root.device;
+// ---cut---
+const rawTexture = device.createTexture({
+  size: [256, 256],
+  format: 'rgba16float',
+  usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
+});
+
+const typedTexture = root
+  .createTexture({ size: [256, 256], format: 'rgba16float' }, rawTexture)
+  .$usage('sampled', 'render');
+
+// Views, bind groups and render passes now use `rawTexture` underneath.
+const view = typedTexture.createView(d.texture2d(d.f32));
+```
+
 #### Bind Group Layouts
 
 When creating typed bind groups from a layout, entries can be populated with equivalent raw WebGPU resources.
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+// ---cut---
 const layout = tgpu.bindGroupLayout({
   a: { uniform: d.f32 },
   b: { uniform: d.u32 },
 });
 
 const aBuffer = root.createBuffer(d.f32, 0.5).$usage('uniform');
-//    ^? TgpuBuffer<d.F32> & UniformFlag
+//    ^?
 
 const bBuffer = root.device.createBuffer({
+//    ^?
   size: Uint32Array.BYTES_PER_ELEMENT,
   usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.UNIFORM,
 });
-// ^? GPUBuffer
 
 const bindGroup = root.createBindGroup(layout, {
   a: aBuffer, // Validates if the buffers holds the right data and usage on the type level.

@@ -1,9 +1,8 @@
-// oxlint-disable typescript/no-unnecessary-type-assertion
 import { describe, expect } from 'vitest';
 import { d, tgpu } from 'typegpu';
 import { glOptions } from '@typegpu/gl';
 import { it } from './utils/extendedTest.ts';
-import { initWithGL } from '../src/initWithGL.ts';
+import { initWithGL } from '@typegpu/gl';
 
 const Boid = d.struct({
   pos: d.vec3f,
@@ -99,7 +98,7 @@ describe('implicit pointers in GLSL', () => {
         boids[idx].pos.y += 1.0;
       }
 
-      void main() {
+      void main_1() {
         bar(1);
       }"
     `);
@@ -140,7 +139,7 @@ describe('implicit pointers in GLSL', () => {
         clusters[idx].boids[1].pos.x = 1.0;
       }
 
-      void main() {
+      void main_1() {
         bar(1);
       }"
     `);
@@ -174,7 +173,7 @@ describe('implicit pointers in GLSL', () => {
         boids[idx].pos.x = 1.0;
       }
 
-      void main() {
+      void main_1() {
         bar(1);
       }"
     `);
@@ -234,7 +233,7 @@ describe('implicit pointers in GLSL', () => {
         boids[idx][idx_1].pos.x = 1.0;
       }
 
-      void main() {
+      void main_1() {
         bar(1);
       }"
     `);
@@ -289,7 +288,7 @@ describe('implicit pointers in GLSL', () => {
         boids[idx].pos.x = 1.0;
       }
 
-      void main() {
+      void main_1() {
         bar(1);
       }"
     `);
@@ -328,7 +327,7 @@ describe('implicit pointers in GLSL', () => {
 
       Boid boids[16];
 
-      void main() {
+      void main_1() {
         int idx = (pick() + 1);
         boids[idx].pos.x = 1.0;
       }"
@@ -368,7 +367,7 @@ describe('implicit pointers in GLSL', () => {
         grid[idx][idx_1].pos.x = 1.0;
       }
 
-      void main() {
+      void main_1() {
         bar(1, 2);
       }"
     `);

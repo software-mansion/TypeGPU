@@ -8,7 +8,14 @@ import type { StorageFlag } from '../extension.ts';
 import type { BaseData } from '../data/wgslTypes.ts';
 import type { ExperimentalTgpuRoot } from '../core/root/rootTypes.ts';
 import { TgpuBufferBindingImpl, type TgpuBufferBindingSoul } from '../core/buffer/bufferBinding.ts';
+import { INTERNAL_restoreBufferRegion } from '../core/buffer/bufferRegion.ts';
+import type { TgpuBufferRegionSoul } from '../core/buffer/bufferRegionTypes.ts';
 import { constant, type TgpuConstSoul } from '../core/constant/tgpuConstant.ts';
+import {
+  type ImmediateData,
+  immediateVar,
+  type TgpuImmediateVarSoul,
+} from '../core/immediate/immediateVar.ts';
 import {
   INTERNAL_restoreComputePipeline,
   type TgpuComputePipelineSoul,
@@ -28,7 +35,13 @@ import type {
   TgpuMutableAccessor,
   TgpuSlotSoul,
 } from '../core/slot/slotTypes.ts';
-import { INTERNAL_createTexture, type TgpuTextureSoul } from '../core/texture/texture.ts';
+import {
+  INTERNAL_createTexture,
+  INTERNAL_overrideTextureFlags,
+  INTERNAL_restoreTextureView,
+  type TgpuTextureSoul,
+  type TgpuTextureViewSoul,
+} from '../core/texture/texture.ts';
 import type { AllowedUsages } from '../core/texture/usageExtension.ts';
 import { vertexLayout, type TgpuVertexLayoutSoul } from '../core/vertexLayout/vertexLayout.ts';
 import { arrayOf } from '../data/array.ts';
@@ -50,14 +63,17 @@ import type { RestoreContext } from './types.ts';
 /** Every soul that can cross a device boundary, discriminated by `type` */
 export type TgpuResourceSoul =
   | TgpuBufferSoul
+  | TgpuBufferRegionSoul
   | TgpuBufferBindingSoul
   | TgpuTextureSoul
+  | TgpuTextureViewSoul
   | TgpuSamplerSoul
   | TgpuQuerySetSoul
   | TgpuBindGroupLayoutSoul
   | TgpuBindGroupSoul
   | TgpuVertexLayoutSoul
   | TgpuConstSoul
+  | TgpuImmediateVarSoul
   | TgpuSlotSoul
   | TgpuAccessorSoul
   | TgpuComputePipelineSoul
@@ -84,6 +100,7 @@ export const soulRestorers = {
     INTERNAL_applyBufferUsages(buffer, soul.usages);
     return buffer;
   },
+  'buffer-region': INTERNAL_restoreBufferRegion,
   uniform: restoreBufferBinding,
   mutable: restoreBufferBinding,
   readonly: restoreBufferBinding,
@@ -94,12 +111,13 @@ export const soulRestorers = {
       soul.raw,
     );
     if (soul.flagsOverridden) {
-      texture.$overrideFlags(soul.flags);
+      INTERNAL_overrideTextureFlags(texture, soul.flags);
     } else if (soul.usages.length > 0) {
       texture.$usage(...(soul.usages as AllowedUsages<TextureProps>[]));
     }
     return texture;
   },
+  'texture-view': INTERNAL_restoreTextureView,
   sampler: (soul: TgpuSamplerSoul, ctx) =>
     ctx.getRoot(soul.device).createSampler(soul.props as WgslSamplerProps),
   'sampler-comparison': (soul: TgpuSamplerSoul, ctx) =>
@@ -121,6 +139,8 @@ export const soulRestorers = {
     throw new Error('TypeGPU vertex layout payload could not be reconstructed.');
   },
   const: (soul: TgpuConstSoul) => constant(soul.dataType as AnyData, soul.value),
+  'immediate-var': (soul: TgpuImmediateVarSoul<ImmediateData>) =>
+    immediateVar(soul.dataType, soul.defaultValue),
   slot: (soul: TgpuSlotSoul) => slot(soul.defaultValue),
   accessor: (soul: TgpuAccessorSoul) => accessor(soul.schema as AnyData, soul.defaultValue),
   'mutable-accessor': (soul: TgpuAccessorSoul) =>

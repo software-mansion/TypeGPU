@@ -72,6 +72,37 @@ describe('TgpuQuerySet', () => {
     expect(data).toEqual([123n, 456n]);
   });
 
+  it('records the resolve into a given command encoder', async ({
+    root,
+    device,
+    commandEncoder,
+  }) => {
+    const querySet = root.createQuerySet('timestamp', 2);
+
+    const encoder = root.createCommandEncoder();
+    querySet.resolve(encoder);
+
+    expect(device.mock.createCommandEncoder).toHaveBeenCalledTimes(1);
+    expect(commandEncoder.resolveQuerySet).toHaveBeenCalledWith(
+      querySet.querySet,
+      0,
+      2,
+      expect.any(Object),
+      0,
+    );
+    expect(device.queue.submit).not.toHaveBeenCalled();
+
+    encoder.submit();
+    expect(device.queue.submit).toHaveBeenCalledTimes(1);
+
+    const testData = new BigUint64Array([123n, 456n]);
+    const readPromise = querySet.read();
+    const readBuffer = device.mock.createBuffer.mock.results.at(-1)?.value as GPUBuffer;
+    readBuffer.getMappedRange = vi.fn(() => testData.buffer);
+
+    expect(await readPromise).toEqual([123n, 456n]);
+  });
+
   it('should throw when reading before resolving', async ({ root }) => {
     const querySet = root.createQuerySet('timestamp', 2);
 
@@ -126,16 +157,7 @@ describe('TgpuQuerySet', () => {
     expect(externalQuerySet.destroy).not.toHaveBeenCalled();
   });
 
-  it('should destroy internal query set when destroyed', ({ root }) => {
-    const querySet = root.createQuerySet('timestamp', 2);
-    const rawQuerySet = querySet.querySet;
-    querySet.destroy();
-
-    expect(rawQuerySet.destroy).toHaveBeenCalled();
-    expect(querySet.destroyed).toBe(true);
-  });
-
-  it('should handle multiple destroy calls gracefully', ({ root }) => {
+  it('should destroy the internal query set, once, even when destroyed repeatedly', ({ root }) => {
     const querySet = root.createQuerySet('timestamp', 1);
     const rawQuerySet = querySet.querySet;
 

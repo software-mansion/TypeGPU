@@ -1,16 +1,14 @@
 import { comptime } from '../core/function/comptime.ts';
 import { shaderStageSlot } from '../core/slot/internalSlots.ts';
-import { getExecMode, getResolutionCtx } from '../execMode.ts';
+import { getResolutionCtx } from '../execMode.ts';
 import { $gpuCallable } from '../shared/symbols.ts';
 import { coerceToSnippet } from '../tgsl/generationHelpers.ts';
 import type { DualFn, ShaderStage } from '../types.ts';
 
 const impl = (() => false) as DualFn<() => boolean>;
 impl.toString = () => 'isBeingTranspiled';
-impl[$gpuCallable] = {
-  call(_ctx, _args) {
-    return coerceToSnippet(true);
-  },
+impl[$gpuCallable] = (_ctx, _args) => {
+  return coerceToSnippet(true);
 };
 
 /**
@@ -29,7 +27,7 @@ impl[$gpuCallable] = {
  * }
  *
  * @note
- * Inside `comptime`, `lazy` or `simulate`, it always returns `false`.
+ * Inside `comptime` or `lazy`, it always returns `false`.
  */
 export const isBeingTranspiled = impl;
 
@@ -50,17 +48,11 @@ export const isBeingTranspiled = impl;
  * }
  *
  * @note
- * Inside `simulate`, it always returns `undefined`.
- *
  * Inside `comptime`, it returns the shader language that is ultimately
  * being generated (usually `wgsl`) if called during the resolution process; otherwise, `undefined`.
  */
 export const getTargetShaderLanguage = comptime((() => {
-  const ctx = getResolutionCtx();
-  if (!ctx) {
-    return undefined;
-  }
-  return getExecMode().type !== 'simulate' ? ctx.gen.languageKey : undefined;
+  return getResolutionCtx()?.gen.languageKey;
 }) as () => string | undefined);
 
 /**

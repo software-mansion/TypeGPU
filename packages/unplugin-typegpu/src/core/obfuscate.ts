@@ -1,5 +1,7 @@
 import type { TranspilationResult } from 'tinyest-for-wgsl';
 import * as tinyest from 'tinyest';
+import type { FunctionAst } from './embeddedMetadata.ts';
+
 const { NodeTypeCatalog: NODE } = tinyest;
 
 /**
@@ -60,12 +62,21 @@ class Context {
   }
 }
 
-export function obfuscate(fn: TranspilationResult): TranspilationResult {
+type ObfuscationResult = {
+  ast: FunctionAst;
+  externalKeyMap: Map<string, string>;
+};
+
+export function obfuscateAst(fn: FunctionAst, externalKeys: Iterable<string>): ObfuscationResult {
   const ctx = new Context();
 
   const params = fn.params.map((param) => {
     if (param.type === 'i') {
-      return { ...param, name: ctx.obfuscator.obfuscate(param.name) };
+      return {
+        ...param,
+        name: ctx.obfuscator.obfuscate(param.name),
+        ...(param.default !== undefined && { default: obf(ctx, param.default) }),
+      };
     }
     // We cannot obfuscate destructured names, because WGSL generation relies on these names (e.g. `$instanceIndex`).
     return {
@@ -76,10 +87,21 @@ export function obfuscate(fn: TranspilationResult): TranspilationResult {
 
   const body = obf(ctx, fn.body);
 
-  const externalNames = new Map();
-  fn.externalNames.forEach((value, key) => externalNames.set(ctx.obfuscator.obfuscate(key), value));
+  const externalKeyMap = new Map(
+    Array.from(externalKeys, (key) => [key, ctx.obfuscator.obfuscate(key)] as const),
+  );
 
-  return { params, body, externalNames };
+  return { ast: { params, body }, externalKeyMap };
+}
+
+export function obfuscate(fn: TranspilationResult): TranspilationResult {
+  const { ast, externalKeyMap } = obfuscateAst(fn, fn.externalNames.keys());
+
+  const externalNames = new Map(
+    Array.from(fn.externalNames, ([key, value]) => [externalKeyMap.get(key) as string, value]),
+  );
+
+  return { ...fn, ...ast, externalNames };
 }
 
 // Nodes like 'continue' and 'break' are still listed
@@ -146,6 +168,13 @@ const visitors = {
   forOf(ctx: Context, node: tinyest.ForOf) {
     return [NODE.forOf, obf(ctx, node[1]), obf(ctx, node[2]), obf(ctx, node[3])];
   },
+  switch(ctx: Context, node: tinyest.Switch) {
+    return [
+      NODE.switch,
+      obf(ctx, node[1]),
+      node[2].map((c) => [obf(ctx, c[0]), c[1].map((s) => obf(ctx, s))]),
+    ];
+  },
   arrayExpr(ctx: Context, node: tinyest.ArrayExpression) {
     return [NODE.arrayExpr, node[1].map((node) => obf(ctx, node))];
   },
@@ -180,8 +209,23 @@ const visitors = {
   conditionalExpr(ctx: Context, node: tinyest.ConditionalExpression) {
     return [NODE.conditionalExpr, obf(ctx, node[1]), obf(ctx, node[2]), obf(ctx, node[3])];
   },
+  templateLiteral(ctx: Context, node: tinyest.TemplateLiteral) {
+    return [NODE.templateLiteral, node[1], node[2].map((expression) => obf(ctx, expression))];
+  },
   nullLiteral(_: Context, node: tinyest.Null) {
     return node;
+  },
+  booleanLiteral(_: Context, node: tinyest.Bool) {
+    if (typeof node === 'boolean') {
+      return node;
+    }
+    return [NODE.booleanLiteral, node[1]];
+  },
+  identifier(ctx: Context, node: tinyest.Identifier) {
+    if (typeof node === 'string') {
+      return obf(ctx, node);
+    }
+    return [NODE.identifier, obf(ctx, node[1])];
   },
 } as const satisfies {
   [N in keyof typeof NODE]: (
