@@ -425,7 +425,7 @@ describe('[filepath-and-location] source mapped errors', () => {
       "Resolution of the following tree failed:
       - <root>
       - fn*:fn
-      - fn*:fn() (at <root-path>/typegpu/tests/sourceMaps.test.ts:433:18):
+      - fn*:fn() (at <root-path>/typegpu/tests/sourceMaps.test.ts:419:18):
       Unary operator ! requires boolean operand. Got 'm' of type vec3<bool>. For component-wise negation, use 'std.not'."
     `);
   });
