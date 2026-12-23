@@ -8,7 +8,7 @@ import { DEV, ERROR_SOURCE_PREFERENCE } from './shared/env.ts';
 import type { TgpuBindGroupLayout } from './tgpuBindGroupLayout.ts';
 import type * as tinyest from 'tinyest';
 import { stringifyNode } from './shared/tseynit.ts';
-import type { CombinedSourceMap, Source } from './types.ts';
+import type { CombinedSourceMap, ErrorSource } from './types.ts';
 import { $internal } from './shared/symbols.ts';
 import type { FnCore } from './core/function/fnCore.ts';
 
@@ -43,12 +43,12 @@ export function invariant(
   throw new Error(value);
 }
 
-function getFnSource(item: unknown, sourceMap?: CombinedSourceMap): Source | undefined {
+function getFnSource(item: unknown, sourceMap?: CombinedSourceMap): ErrorSource | undefined {
   const core = (item as { [$internal]?: { fnCore?: FnCore } } | undefined)?.[$internal]?.fnCore;
   return core !== undefined ? sourceMap?.get(core) : undefined;
 }
 
-function stringifySource(source: Source): string | undefined {
+function stringifySource(source: ErrorSource): string | undefined {
   const filename = source.file.split(/[/\\]/).at(-1) as string;
   // Plugin uses zero-indexed columns,
   // while editors usually interpret columns as one-indexed.
@@ -132,7 +132,7 @@ export class ResolutionError extends Error {
   /**
    * Exact error source, undefined if exact source is unknown.
    */
-  get source(): Source | undefined {
+  get source(): ErrorSource | undefined {
     return this.node ? this.sourceMap?.get(this.node) : undefined;
   }
 

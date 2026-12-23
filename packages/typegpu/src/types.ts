@@ -245,8 +245,8 @@ export type ExecState = NormalState | CodegenState;
 
 type MapKey = SourceMap extends Map<infer K, unknown> ? K : never;
 type MapValue = SourceMap extends Map<unknown, infer V> ? V : never;
-export type Source = { file: string; location: MapValue };
-export type CombinedSourceMap = Map<MapKey | FnCore, Source>;
+export type ErrorSource = { file: string; location: MapValue };
+export type CombinedSourceMap = Map<MapKey | FnCore, ErrorSource>;
 
 /**
  * Passed into each resolvable item. All items in a tree share a resolution ctx,
