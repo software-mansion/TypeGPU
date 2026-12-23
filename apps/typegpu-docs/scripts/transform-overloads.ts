@@ -35,7 +35,11 @@ async function removeStaleOutputs(dir: string) {
 
   await Promise.all(
     entries
-      .filter((entry) => entry.isFile() && /\.tsnotover\.tsx?$/.test(entry.name))
+      .filter(
+        (entry) =>
+          entry.isFile() &&
+          (entry.name.endsWith('.tsnotover.ts') || entry.name.endsWith('.tsnotover.tsx')),
+      )
       .map((entry) => rm(join(entry.parentPath, entry.name))),
   );
 }
