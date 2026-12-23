@@ -172,7 +172,7 @@ const gravityTowardsCenter = tgpu.fn([vec2f], vec2f)((pos) => {
 const stepPhysicsCustomized = stepPhysics
   .with(gravitySlot, gravityTowardsCenter);
 
-const main = tgpu.computeFn()(() => {
+const main = tgpu.computeFn({ workgroupSize: [1] })(() => {
   stepPhysicsCustomized(); // <- Will use altered gravity.
 });
 ```

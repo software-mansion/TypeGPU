@@ -47,7 +47,10 @@ Snippets are the basis for TypeGPU shader code generation. They are immutable ob
 - *origin*: An enumerable of where `value` came from (if it's a reference to an existing value, or ephemeral)
 [(more here)](#origins)
 
-```ts
+```ts twoslash
+import { d } from 'typegpu';
+import { snip } from 'typegpu/~internal';
+// ---cut---
 // A simple snippet of a piece of WGSL code
 const foo = snip(
   /* value */ 'vec3f(1, 2, 3)',
@@ -87,7 +90,13 @@ Data type inference is the basis for generating signatures for functions just fr
 Origins are enumerable values that describe where a value came from (or didn't come from). Used mainly for:
 - Determining if we're using a value that refers to something else (to create an implicit pointer). This mimics the behavior we
   expect in JS, and doesn't perform unwanted copies on data. Example:
-  ```ts
+  ```ts twoslash
+  import { tgpu, d } from 'typegpu';
+  const Boid = d.struct({ pos: d.vec3f, vel: d.vec3f });
+  const layout = tgpu.bindGroupLayout({
+    boids: { storage: d.arrayOf(Boid), access: 'mutable' },
+  });
+  // ---cut---
   const foo = () => {
     'use gpu';
     // The type of both expressions is `Boid`, yet one is a
@@ -114,7 +123,9 @@ Origins are enumerable values that describe where a value came from (or didn't c
 - Detecting illegal uses of our APIs. One example is mutating a value that was passed in as an argument. Since we want the developer to have control over
   passing something as value or as reference (pointer), we have to limit the dev's ability to mutate values that were passed in as arguments if they didn't
   use refs (pointer instances). Otherwise, the generated WGSL won't act as we expect.
-  ```ts
+  ```ts twoslash
+  import { d } from 'typegpu';
+  // ---cut---
   const advance = (pos: d.v3f) => {
     'use gpu';
     // `pos` has the origin 'argument'. Property accesses on arguments

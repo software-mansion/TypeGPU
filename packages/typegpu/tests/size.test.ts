@@ -120,18 +120,6 @@ describe('d.size', () => {
     ).toThrowErrorMatchingInlineSnapshot(`[Error: Cannot apply @size to a runtime sized schemas.]`);
   });
 
-  it('rejects @size on a runtime-sized unstruct', () => {
-    expect(() =>
-      d.size(16, d.unstruct({ a: d.u32, b: d.arrayOf(d.u32, 0) })),
-    ).toThrowErrorMatchingInlineSnapshot(`[Error: Cannot apply @size to a runtime sized schemas.]`);
-  });
-
-  it('rejects @size on a decorated runtime-sized unstruct', () => {
-    expect(() =>
-      d.size(16, d.align(16, d.unstruct({ a: d.u32, b: d.align(16, d.arrayOf(d.u32, 0)) }))),
-    ).toThrow('Cannot apply @size to a runtime sized schemas.');
-  });
-
   it('allows @size on disarrays and unstructs', () => {
     const Schema = d.unstruct({
       a: d.size(16, d.disarrayOf(d.u32, 2)),

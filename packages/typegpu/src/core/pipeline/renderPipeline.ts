@@ -185,15 +185,10 @@ export interface TgpuRenderPipeline<in Targets = never>
     vertexLayout: TgpuVertexLayout<TData>,
     buffer: (TgpuBuffer<TData> & VertexFlag) | GPUBuffer,
   ): this;
-  /**
-   * @deprecated This overload is outdated.
-   * Call `pipeline.with(bindGroup)` instead.
-   */
   with<Entries extends Record<string, TgpuLayoutEntry | null>>(
     bindGroupLayout: TgpuBindGroupLayout<Entries>,
-    bindGroup: TgpuBindGroup<Entries>,
+    bindGroup: TgpuBindGroup<Entries> | GPUBindGroup,
   ): this;
-  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: GPUBindGroup): this;
   with(bindGroup: TgpuBindGroup): this;
   /**
    * Provides a value for the given immediate variable, applied on draw like
@@ -521,8 +516,7 @@ class TgpuRenderPipelineImpl implements TgpuRenderPipeline {
     vertexLayout: TgpuVertexLayout<TData>,
     buffer: TgpuBuffer<TData> & VertexFlag,
   ): this;
-  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: TgpuBindGroup): this;
-  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: GPUBindGroup): this;
+  with(bindGroupLayout: TgpuBindGroupLayout, bindGroup: TgpuBindGroup | GPUBindGroup): this;
   with(bindGroup: TgpuBindGroup): this;
   with<TData extends WgslArray | Disarray>(
     vertexLayout: TgpuVertexLayout<TData>,

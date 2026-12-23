@@ -4,7 +4,7 @@ import type { v3f } from 'typegpu/data';
 import { stringifyLocator } from '../parameter-set.ts';
 import { createSuite } from '../suites.ts';
 
-export const partialWriteSuite = createSuite(
+export const patchSuite = createSuite(
   ({ params, tgpuModule, d }) => {
     const { tgpu } = tgpuModule;
     const amountOfBoids = 10000;
@@ -39,7 +39,7 @@ export const partialWriteSuite = createSuite(
     return ctx;
   },
   {
-    'non-partial WebGPU reference': (getCtx) => async () => {
+    'full write - WebGPU reference': (getCtx) => async () => {
       const { amountOfBoids, d, root, buffer } = getCtx();
 
       const Boid = d.struct({
@@ -64,7 +64,7 @@ export const partialWriteSuite = createSuite(
       await root.device.queue.onSubmittedWorkDone();
     },
 
-    'non-partial TGPU reference': (getCtx) => async () => {
+    'full write - TypeGPU reference': (getCtx) => async () => {
       const { amountOfBoids, d, root, buffer } = getCtx();
 
       buffer.write(
@@ -76,7 +76,7 @@ export const partialWriteSuite = createSuite(
       await root.device.queue.onSubmittedWorkDone();
     },
 
-    'one struct write': (getCtx) => async () => {
+    'one struct': (getCtx) => async () => {
       const { amountOfBoids, d, root, buffer } = getCtx();
 
       const randomBoid = Math.floor(Math.random() * amountOfBoids);

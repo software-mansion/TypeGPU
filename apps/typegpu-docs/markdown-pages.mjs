@@ -116,16 +116,31 @@ const processor = unified()
   .use(remarkGfm)
   .use(remarkStringify, { bullet: '-', fences: true });
 
-function htmlToMarkdown(html, siteName) {
+const isContent = (node) => hasClass(node, 'sl-markdown-content');
+
+// Most of a page is the sidebar, so parse only <head> and <main> when possible
+function parsePage(html) {
+  const headEnd = html.indexOf('</head>');
+  const mainStart = headEnd === -1 ? -1 : html.indexOf('<main', headEnd);
+  const mainEnd = html.lastIndexOf('</main>');
+  if (headEnd !== -1 && mainStart !== -1 && mainEnd > mainStart) {
+    const main = processor.parse(html.slice(mainStart, mainEnd + '</main>'.length));
+    const content = find(main, isContent);
+    if (content) return { content, head: processor.parse(html.slice(0, headEnd)) };
+  }
   const tree = processor.parse(html);
-  const content = find(tree, (n) => hasClass(n, 'sl-markdown-content'));
+  return { content: find(tree, isContent), head: tree };
+}
+
+function htmlToMarkdown(html, siteName) {
+  const { content, head } = parsePage(html);
   if (!content) return undefined;
 
-  const title = textOf(find(tree, (n) => n.tagName === 'title') ?? { type: 'text', value: '' })
+  const title = textOf(find(head, (n) => n.tagName === 'title') ?? { type: 'text', value: '' })
     .replace(new RegExp(`\\s*\\|\\s*${siteName}$`), '')
     .trim();
   const description = find(
-    tree,
+    head,
     (n) => n.tagName === 'meta' && n.properties?.name === 'description',
   )?.properties.content;
 

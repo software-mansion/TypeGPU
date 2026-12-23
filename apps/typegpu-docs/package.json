@@ -7,6 +7,7 @@
     "transform-overloads": "find ./src/examples -type f \\( -name '*.tsnotover.ts' -o -name '*.tsnotover.tsx' \\) -delete && node scripts/transform-overloads.ts",
     "dev": "rm -rf ./src/content/docs/api && astro dev",
     "build": "pnpm run transform-overloads && astro check && astro build",
+    "build:no-check": "pnpm run transform-overloads && astro build",
     "test:types": "astro check",
     "preview": "astro preview",
     "astro": "astro"

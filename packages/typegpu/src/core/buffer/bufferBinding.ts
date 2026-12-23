@@ -28,6 +28,7 @@ interface TgpuBufferBindingBase<TData extends BaseData> extends TgpuNamable {
 
   // Accessible on the CPU
   write(data: InferInput<TData>, options?: BufferWriteOptions): void;
+  write(data: ArrayBuffer | ArrayBufferView, options?: BufferWriteOptions): void;
   patch(data: InferPatch<TData>): void;
   read(): Promise<Infer<TData>>;
   // ---
@@ -101,10 +102,6 @@ export function isReadonlyBinding<TData extends BaseData>(
 ): value is TgpuReadonly<TData> {
   return isBufferBinding(value) && value.resourceType === 'readonly';
 }
-
-// TODO(#2666) - remove this
-/** @deprecated Use 'isBufferBinding' instead. */
-export const isBufferShorthand = isBufferBinding;
 
 // --------------
 // Implementation
@@ -211,8 +208,13 @@ export class TgpuBufferBindingImpl<
     return this;
   }
 
-  write(data: InferInput<TData>, options?: BufferWriteOptions): void {
-    this.buffer.write(data, options);
+  write(data: InferInput<TData>, options?: BufferWriteOptions): void;
+  write(data: ArrayBuffer | ArrayBufferView, options?: BufferWriteOptions): void;
+  write(
+    data: InferInput<TData> | ArrayBuffer | ArrayBufferView,
+    options?: BufferWriteOptions,
+  ): void {
+    this.buffer.write(data as InferInput<TData>, options);
   }
 
   patch(data: InferPatch<TData>): void {

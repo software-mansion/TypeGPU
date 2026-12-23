@@ -32,6 +32,8 @@ import {
 import type { Default, TypedArray, UnionToIntersection } from '../../shared/utilityTypes.ts';
 import type { LayoutMembership } from '../../tgpuBindGroupLayout.ts';
 import { type ResolutionCtx, runtimeOnly, type SelfResolvable } from '../../types.ts';
+import type { TgpuCommandEncoder } from '../commandEncoder/commandEncoder.ts';
+import { isTgpuCommandEncoder } from '../pipeline/typeGuards.ts';
 import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
 import { valueProxyHandler } from '../valueProxyUtils.ts';
 import type { TextureProps } from './textureProps.ts';
@@ -167,6 +169,22 @@ export type PropsForSchema<T extends WgslTexture | WgslStorageTexture> = T exten
       } & OptionalDimension<T['dimension']>
     : never;
 
+function aspectFormat(
+  format: GPUTextureFormat,
+  aspect: GPUTextureAspect | undefined,
+): GPUTextureFormat {
+  if (aspect === 'stencil-only' && format.includes('stencil8')) {
+    return 'stencil8';
+  }
+  if (aspect === 'depth-only' && format === 'depth24plus-stencil8') {
+    return 'depth24plus';
+  }
+  if (aspect === 'depth-only' && format === 'depth32float-stencil8') {
+    return 'depth32float';
+  }
+  return format;
+}
+
 function getDescriptorForProps<T extends TextureProps>(props: T): WgslTextureProps {
   return {
     dimension: (props.dimension ?? '2d') as Default<T['dimension'], '2d'>,
@@ -229,7 +247,12 @@ export interface TgpuTexture<TProps extends TextureProps = any> extends TgpuNama
   clear(mipLevel?: number | 'all'): void;
   /** Clears the texture to `color`. Requires the `'render'` usage flag */
   clear(color: readonly [number, number, number, number], mipLevel?: number | 'all'): void;
-  generateMipmaps(baseMipLevel?: number, mipLevels?: number): void;
+  /**
+   * Generates mip levels from `baseMipLevel` by successive downsampling. Requires the `'render'` and `'sampled'` usage flags
+   *
+   * @param encoder If provided, the blits are recorded into it instead of being submitted immediately
+   */
+  generateMipmaps(baseMipLevel?: number, mipLevels?: number, encoder?: TgpuCommandEncoder): void;
   /** Writes image sources to the texture, one per array layer. Requires the `'render'` usage flag */
   write(
     source: GPUCopyExternalImageSource | GPUCopyExternalImageSource[],
@@ -243,10 +266,22 @@ export interface TgpuTexture<TProps extends TextureProps = any> extends TgpuNama
   /** Decodes an image blob and writes it to the texture. Requires the `'render'` usage flag */
   writeAsync(source: Blob, options?: TextureBlobWriteOptions): Promise<void>;
   // TODO: support copies from GPUBuffers and TgpuBuffers
-  /** Copies the contents of a texture with a matching size and format */
-  copyFrom<T extends CopyCompatibleTexture<TProps>>(source: T): void;
-  /** Copies a region between textures of the same format */
-  copyFrom<T extends FormatCompatibleTexture<TProps>>(source: T, options: TextureCopyOptions): void;
+  /**
+   * Copies the contents of a texture with a matching size and format
+   *
+   * @param encoder If provided, the copy is recorded into it instead of being submitted immediately
+   */
+  copyFrom<T extends CopyCompatibleTexture<TProps>>(source: T, encoder?: TgpuCommandEncoder): void;
+  /**
+   * Copies a region between textures of the same format
+   *
+   * @param encoder If provided, the copy is recorded into it instead of being submitted immediately
+   */
+  copyFrom<T extends FormatCompatibleTexture<TProps>>(
+    source: T,
+    options: TextureCopyOptions,
+    encoder?: TgpuCommandEncoder,
+  ): void;
 
   destroy(): void;
 }
@@ -520,7 +555,7 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
     );
   }
 
-  generateMipmaps(baseMipLevel = 0, mipLevels?: number) {
+  generateMipmaps(baseMipLevel = 0, mipLevels?: number, encoder?: TgpuCommandEncoder) {
     if (!this.usableAsRender) {
       throw new Error(
         "generateMipmaps called without specifying 'render' usage. Add it via the $usage('render') method.",
@@ -554,6 +589,7 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
       this[$internal].materialize(),
       baseMipLevel,
       actualMipLevels,
+      encoder?.[$internal].rawEncoder,
     );
   }
 
@@ -674,7 +710,15 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
     );
   }
 
-  copyFrom(source: FormatCompatibleTexture<TProps>, options?: TextureCopyOptions) {
+  copyFrom(
+    source: FormatCompatibleTexture<TProps>,
+    optionsOrEncoder?: TextureCopyOptions | TgpuCommandEncoder,
+    maybeEncoder?: TgpuCommandEncoder,
+  ) {
+    const [options, encoder] = isTgpuCommandEncoder(optionsOrEncoder)
+      ? [undefined, optionsOrEncoder]
+      : [optionsOrEncoder, maybeEncoder];
+
     if (source.props.format !== this.props.format) {
       throw new Error(
         `Texture format mismatch. Source texture has format ${source.props.format}, target texture has format ${this.props.format}`,
@@ -700,8 +744,8 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
       this.#formatInfo,
     );
 
-    const commandEncoder = this[$soul].device.createCommandEncoder();
-    commandEncoder.copyTextureToTexture(
+    const rawEncoder = encoder?.[$internal].rawEncoder ?? this[$soul].device.createCommandEncoder();
+    rawEncoder.copyTextureToTexture(
       { texture: source[$internal].materialize(), mipLevel: sourceMipLevel, origin: sourceOrigin },
       {
         texture: this[$internal].materialize(),
@@ -714,7 +758,9 @@ class TgpuTextureImpl<TProps extends TextureProps> implements TgpuTexture<TProps
         options?.size?.[2] ?? extent[2] - sourceOrigin.z,
       ],
     );
-    this[$soul].device.queue.submit([commandEncoder.finish()]);
+    if (!encoder) {
+      this[$soul].device.queue.submit([rawEncoder.finish()]);
+    }
   }
 
   toString(): string {
@@ -748,25 +794,26 @@ class TgpuFixedTextureViewImpl<T extends WgslTexture | WgslStorageTexture>
   constructor(soul: TgpuTextureViewSoul<T>) {
     this[$soul] = { ...soul };
     const { texture, schema, descriptor } = soul;
+    const format =
+      descriptor?.format ??
+      (isWgslStorageTexture(schema)
+        ? schema.format
+        : aspectFormat(texture.props.format, descriptor?.aspect));
 
     this[$internal] = {
       unwrap: () => {
         const soul = this[$soul];
         if (!soul.raw) {
-          const schema = soul.schema;
-          const format = isWgslStorageTexture(schema) ? schema.format : soul.texture.props.format;
-
           soul.raw = soul.texture[$internal].materialize().createView({
             ...soul.descriptor,
             label: getName(this) ?? '<unnamed>',
-            format: soul.descriptor?.format ?? format,
-            dimension: schema.dimension,
+            format,
+            dimension: soul.schema.dimension,
           });
         }
         return soul.raw;
       },
-      format:
-        descriptor?.format ?? (isWgslStorageTexture(schema) ? schema.format : texture.props.format),
+      format,
       aspect: descriptor?.aspect,
     };
   }
@@ -943,7 +990,7 @@ export class TgpuTextureRenderViewImpl implements TgpuTextureRenderView {
         }
         return soul.raw;
       },
-      format: descriptor?.format ?? texture.props.format,
+      format: descriptor?.format ?? aspectFormat(texture.props.format, descriptor?.aspect),
       aspect: descriptor?.aspect,
     };
   }

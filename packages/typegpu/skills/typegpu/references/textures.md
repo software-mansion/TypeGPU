@@ -95,7 +95,7 @@ texture.clear(mipLevel);        // zeros, one mip level
 texture.clear([0, 0.5, 0, 1]);  // fill with a color ('render' usage), optional mip level after it
 ```
 
-Texture `write`, `copyFrom`, `clear` and `generateMipmaps` go to the queue immediately, ahead of any encoder still being recorded; none takes a command encoder. **Cleanup:** `texture.destroy()` (a texture wrapping an existing `GPUTexture` leaves it alive).
+Texture `write` and `clear` go to the queue immediately, ahead of any encoder still being recorded. `copyFrom(src, encoder)` and `generateMipmaps(base, levels, encoder)` record into a command encoder when given one, and submit on their own otherwise. **Cleanup:** `texture.destroy()` (a texture wrapping an existing `GPUTexture` leaves it alive).
 
 ---
 
@@ -123,7 +123,7 @@ texture.createView(d.texture2d(d.f32), {
   mipLevelCount?:   number,
   baseArrayLayer?:  number,
   arrayLayerCount?: number,
-  format?:          GPUTextureFormat,   // the texture format or one of its viewFormats
+  format?:          GPUTextureFormat,   // the texture format or one of its viewFormats (depth-only / stencil-only views default to the aspect's format)
   aspect?:          GPUTextureAspect,
   sampleType?:      'float' | 'unfilterable-float',
 })

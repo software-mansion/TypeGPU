@@ -51,6 +51,7 @@ export function constant<TElement extends AnyWgslData>(
   value: InferGPU<WgslArray<TElement>>,
 ): TgpuConst<WgslArray<TElement>>;
 
+/*#__NO_SIDE_EFFECTS__*/
 export function constant(
   dataType: AnyData | ((elementCount: number) => WgslArray),
   value: InferGPU<AnyData>,

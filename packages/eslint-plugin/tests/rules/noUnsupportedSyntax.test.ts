@@ -11,9 +11,11 @@ describe('noUnsupportedSyntax', () => {
       "const cls = new (class { #priv = 1; fn = () => { 'use gpu'; const a = this.#priv; } } )()",
       "const fn = () => { 'use gpu'; switch (x) { case 1: break; } }",
       "const fn = () => { 'use gpu'; const obj = { [key]: 1 }; }",
+      "const fn = () => { 'use gpu'; const x = a ?? b; }",
       "const fn = (arg = 1) => { 'use gpu'; }",
       "function fn(arg = 1) { 'use gpu'; }",
       "const fn = function(arg = 1) { 'use gpu'; }",
+      "const fn = () => { 'use gpu'; const x = `hello`; }",
     ],
     invalid: [
       {
@@ -188,15 +190,6 @@ describe('noUnsupportedSyntax', () => {
         ],
       },
       {
-        code: "const fn = () => { 'use gpu'; const x = a ?? b; }",
-        errors: [
-          {
-            messageId: 'unexpected',
-            data: { snippet: 'a ?? b', syntax: 'nullish coalescing' },
-          },
-        ],
-      },
-      {
         code: "const fn = () => { 'use gpu'; const x = new Foo(); }",
         errors: [
           {
@@ -221,20 +214,11 @@ describe('noUnsupportedSyntax', () => {
         ],
       },
       {
-        code: "const func = function() { 'use gpu'; const x = `hello`; }",
-        errors: [
-          {
-            messageId: 'unexpected',
-            data: { snippet: '`hello`', syntax: 'template literal' },
-          },
-        ],
-      },
-      {
         code: "const fn = () => { 'use gpu'; const x = tag`hello`; }",
         errors: [
           {
             messageId: 'unexpected',
-            data: { snippet: '`hello`', syntax: 'template literal' },
+            data: { snippet: 'tag`hello`', syntax: 'tagged template literal' },
           },
         ],
       },

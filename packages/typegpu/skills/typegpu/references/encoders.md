@@ -29,7 +29,7 @@ pass.end();
 encoder.submit();
 ```
 
-`pipeline.with(encoder)` opens and ends a pass of its own for each draw or dispatch; use it for a pass that runs one pipeline (render pipelines still take `.withColorAttachment(...)`). Open a pass with `beginRenderPass` / `beginComputePass` when several pipelines or draws share it. In a shared pass the pass descriptor owns attachments and timestamp writes: `withColorAttachment`, `withDepthStencilAttachment` and `withTimestampWrites` on the pipeline are ignored there, with a warning. Buffer `clear(encoder)` and `copyFrom(src, encoder)` record into the encoder too (`references/buffers.md`).
+`pipeline.with(encoder)` opens and ends a pass of its own for each draw or dispatch; use it for a pass that runs one pipeline (render pipelines still take `.withColorAttachment(...)`). Open a pass with `beginRenderPass` / `beginComputePass` when several pipelines or draws share it. In a shared pass the pass descriptor owns attachments and timestamp writes: `withColorAttachment`, `withDepthStencilAttachment` and `withTimestampWrites` on the pipeline are ignored there, with a warning. Buffer `clear(encoder)` and `copyFrom(src, encoder)` record into the encoder too (`references/buffers.md`), as do texture `copyFrom(src, encoder)` and `generateMipmaps(base, levels, encoder)` (`references/textures.md`) and `querySet.resolve(encoder)` (`references/timing.md`).
 
 Descriptor conveniences over raw `GPURenderPassDescriptor`:
 
@@ -141,7 +141,7 @@ Pipelines accept raw WebGPU encoders via `.with(...)`, and `root` can wrap them 
 
 Same logging caveat as `finish()`: TypeGPU can't process shader logs or perf callbacks for submissions it doesn't own, and warns in development when they are dropped.
 
-Escape hatch in the other direction: `root.unwrap(encoder)` / `root.unwrap(pass)` return the raw `GPUCommandEncoder` / pass encoder (e.g. for texture copies). Commands recorded raw are invisible to TypeGPU, so after unwrapping a pass, every later typed draw in that pass re-applies its full state.
+Escape hatch in the other direction: `root.unwrap(encoder)` / `root.unwrap(pass)` return the raw `GPUCommandEncoder` / pass encoder (e.g. for buffer-to-texture copies). Commands recorded raw are invisible to TypeGPU, so after unwrapping a pass, every later typed draw in that pass re-applies its full state.
 
 ## Reusable operations in a caller's frame
 

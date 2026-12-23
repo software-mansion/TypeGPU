@@ -4,7 +4,7 @@ import { atomWithUrl } from './atom-with-url.ts';
 import type { TypeGPUDataModule, TypeGPUModule } from './modules.ts';
 import type { BenchParameterSet } from './parameter-set.ts';
 import { compiledWriteSuite } from './test-suites/compiled-write.ts';
-import { partialWriteSuite } from './test-suites/partial-write.ts';
+import { patchSuite } from './test-suites/patch.ts';
 import { vectorCreationSuite } from './test-suites/vector-creation.ts';
 import { castSuite } from './test-suites/cast.ts';
 
@@ -43,7 +43,7 @@ export function createSuite<T extends { bench: Bench }>(
 }
 
 export const unfilteredSuites: Record<string, Suite> = {
-  'Partial write': partialWriteSuite,
+  Patch: patchSuite,
   'Compiled write': compiledWriteSuite,
   'Vector creation': vectorCreationSuite,
   Cast: castSuite,

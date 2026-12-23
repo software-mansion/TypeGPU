@@ -109,6 +109,10 @@ const sidebar = stripFalsy([
         badge: { text: 'new' },
       },
       {
+        label: 'Data Schemas',
+        slug: 'apis/data-schemas',
+      },
+      {
         label: 'Buffers',
         slug: 'apis/buffers',
       },
@@ -125,10 +129,6 @@ const sidebar = stripFalsy([
       {
         label: 'Variables',
         slug: 'apis/variables',
-      },
-      {
-        label: 'Data Schemas',
-        slug: 'apis/data-schemas',
       },
       {
         label: 'Bind Groups',
@@ -161,10 +161,6 @@ const sidebar = stripFalsy([
   {
     label: 'Advanced',
     items: stripFalsy([
-      {
-        label: 'Enabling Features',
-        slug: 'advanced/enabling-features',
-      },
       {
         label: 'Timing Your Pipelines',
         slug: 'advanced/timestamp-queries',
@@ -317,6 +313,9 @@ In 'use gpu' functions:
 export default defineConfig({
   site: 'https://docs.swmansion.com',
   base: 'TypeGPU',
+  redirects: {
+    '/advanced/enabling-features': '/TypeGPU/apis/roots/#requesting-features-and-limits',
+  },
   markdown: {
     remarkPlugins: [remarkMath],
     rehypePlugins: [rehypeMathJax],
@@ -327,18 +326,17 @@ export default defineConfig({
       dedupe: ['react', 'react-dom'],
     },
     define: {
-      // Required for '@rolldown/browser' to work.
-      'process.env.NODE_DEBUG_NATIVE': '""',
-    },
-    optimizeDeps: {
-      exclude: ['@rolldown/browser'],
+      // `@babel/types` (used by 'unplugin-typegpu/rolldown-browser') reads this at import time.
+      // Production builds replace it statically. In dev, Vite assigns `define` entries to globals,
+      // which creates the missing `globalThis.process.env`.
+      'process.env.BABEL_TYPES_8_BREAKING': 'false',
     },
     // Allowing query params, for invalidation
     plugins: [
       crossOriginIsolationHeaders(),
       wasm(),
       tailwindVite(),
-      typegpu({ include: [/\.m?[jt]sx?/] }),
+      typegpu({ include: [/\.m?[jt]sx?/], unstable_sourceMaps: DEV }),
       imagetools(),
       {
         ...comptime({ timeout: 60_000 }),

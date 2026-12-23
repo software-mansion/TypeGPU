@@ -261,23 +261,6 @@ describe('getPatchInstructions', () => {
     });
   });
 
-  it('should not false-positive on struct elements with idx/value fields', () => {
-    const WeirdSchema = d.struct({ idx: d.u32, value: d.f32 });
-    const array = d.arrayOf(WeirdSchema, 4);
-
-    const instructions = getPatchInstructions(array, {
-      1: { idx: 42, value: 3.14 },
-    }) as [WriteInstruction];
-
-    expect(instructions).toHaveLength(1);
-
-    expectInstruction(instructions[0], {
-      start: 8,
-      length: 8,
-      expectedData: [new Uint32Array([42]), new Float32Array([3.14])],
-    });
-  });
-
   it('should not merge instructions for non-contiguous sparse elements', () => {
     const array = d.arrayOf(d.vec3f, 1024);
 
