@@ -31,7 +31,7 @@ import type {
   $validVertexSchema,
 } from '../shared/symbols.ts';
 import { $internal, isMarkedInternal } from '../shared/symbols.ts';
-import type { Prettify, SwapNever } from '../shared/utilityTypes.ts';
+import type { Float16ArrayIfAvailable, Prettify, SwapNever } from '../shared/utilityTypes.ts';
 import type { WgslExternalTexture, WgslStorageTexture, WgslTexture } from './texture.ts';
 import type { WgslComparisonSampler, WgslSampler } from './sampler.ts';
 import type { WgslBuffer } from './buffer.ts';
@@ -59,7 +59,7 @@ export interface NumberArrayView {
 export type TypedArrayFor<T> = T extends F32 | Vec2f | Vec3f | Vec4f | Mat2x2f | Mat3x3f | Mat4x4f
   ? Float32Array
   : T extends F16 | Vec2h | Vec3h | Vec4h
-    ? Float16Array
+    ? Float16ArrayIfAvailable
     : T extends I32 | Vec2i | Vec3i | Vec4i | Atomic<I32>
       ? Int32Array
       : T extends U32 | Vec2u | Vec3u | Vec4u | Atomic<U32> | Atomic<Vec2u>
@@ -71,7 +71,7 @@ export type TypedArrayFor<T> = T extends F32 | Vec2f | Vec3f | Vec4f | Mat2x2f |
             : T extends BaseData
               ? // An unspecified element schema must accept every supported typed array.
                 string extends T['type']
-                ? Float32Array | Float16Array | Int32Array | Uint32Array | Uint16Array
+                ? Float32Array | Float16ArrayIfAvailable | Int32Array | Uint32Array | Uint16Array
                 : never
               : never;
 
@@ -747,7 +747,7 @@ export interface Vec2h
 
   // Type-tokens, not available at runtime
   readonly [$repr]: v2h;
-  readonly [$inRepr]: v2h | readonly [number, number] | Float16Array;
+  readonly [$inRepr]: v2h | readonly [number, number] | Float16ArrayIfAvailable;
   readonly [$validStorageSchema]: true;
   readonly [$validUniformSchema]: true;
   readonly [$validVertexSchema]: true;
@@ -872,7 +872,7 @@ export interface Vec3h
 
   // Type-tokens, not available at runtime
   readonly [$repr]: v3h;
-  readonly [$inRepr]: v3h | readonly [number, number, number] | Float16Array;
+  readonly [$inRepr]: v3h | readonly [number, number, number] | Float16ArrayIfAvailable;
   readonly [$validStorageSchema]: true;
   readonly [$validUniformSchema]: true;
   readonly [$validVertexSchema]: true;
@@ -1013,7 +1013,7 @@ export interface Vec4h
 
   // Type-tokens, not available at runtime
   readonly [$repr]: v4h;
-  readonly [$inRepr]: v4h | readonly [number, number, number, number] | Float16Array;
+  readonly [$inRepr]: v4h | readonly [number, number, number, number] | Float16ArrayIfAvailable;
   readonly [$validStorageSchema]: true;
   readonly [$validUniformSchema]: true;
   readonly [$validVertexSchema]: true;
