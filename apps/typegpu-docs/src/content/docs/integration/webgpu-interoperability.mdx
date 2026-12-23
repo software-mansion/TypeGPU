@@ -51,8 +51,14 @@ const rawNumbersBuffer = root.unwrap(numbersBuffer); // => GPUBuffer
 // they are essentially the same resource.
 ```
 
-```ts
-const bindGroup = root.createBindGroup(layout, { ... });
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+const layout = tgpu.bindGroupLayout({ value: { uniform: d.f32 } });
+const numbersBuffer = root.createBuffer(d.f32).$usage('uniform');
+// ---cut---
+const bindGroup = root.createBindGroup(layout, { value: numbersBuffer });
+//    ^?
 
 const rawBindGroup = root.unwrap(bindGroup); // => GPUBindGroup
 ```

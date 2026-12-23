@@ -290,7 +290,10 @@ const oscSine = (t: number) => {
 ### If statements
 
 TSL:
-```ts
+```ts twoslash
+import { If, Return, instanceIndex, uint } from 'three/tsl';
+const vertexCount = 3;
+// ---cut---
 If(instanceIndex.greaterThanEqual(uint(vertexCount)), () => {
   Return();
 });

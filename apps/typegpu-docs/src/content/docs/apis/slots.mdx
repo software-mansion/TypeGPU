@@ -35,7 +35,10 @@ const configSlot = tgpu.slot<Config>();
 
 You can access a slot's value using `.$`:
 
-```typescript
+```ts twoslash
+import { tgpu } from 'typegpu';
+const mySlot = tgpu.slot<number>(42);
+// ---cut---
 const value = mySlot.$;
 ```
 
@@ -160,12 +163,22 @@ export const stepPhysics = tgpu.fn([])(() => {
 });
 ```
 
-```ts
+```ts twoslash
+// @allowImportingTsExtensions
+// @noEmit
+// @filename: physics.ts
+import { tgpu, d } from 'typegpu';
+const defaultGravity = tgpu.fn([d.vec2f], d.vec2f)((pos) => d.vec2f(0, -9.8));
+export const gravitySlot = tgpu.slot(defaultGravity);
+export const stepPhysics = tgpu.fn([])(() => {});
+// @filename: main.ts
+// ---cut---
 // main.ts
-
+import { tgpu, d } from 'typegpu';
+import { mul, normalize } from 'typegpu/std';
 import { stepPhysics, gravitySlot } from './physics.ts';
 
-const gravityTowardsCenter = tgpu.fn([vec2f], vec2f)((pos) => {
+const gravityTowardsCenter = tgpu.fn([d.vec2f], d.vec2f)((pos) => {
   return mul(normalize(pos), -1);
 });
 
@@ -202,7 +215,11 @@ const createShortResult = createResult.with(componentCount, 2);
 A lazy computation can read slots, accessors, and other lazy values.
 Use `.with(slotOrAccessor, value)` on the lazy object when it should carry a binding into its computation and into resources returned from it.
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const componentCount = tgpu.slot(4);
+const ResultArray = tgpu.lazy(() => d.arrayOf(d.f32, componentCount.$));
+// ---cut---
 const configuredResult = ResultArray.with(componentCount, 8);
 ```
 

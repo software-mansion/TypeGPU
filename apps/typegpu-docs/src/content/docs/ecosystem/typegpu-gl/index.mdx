@@ -134,7 +134,17 @@ const pipeline = root.createRenderPipeline({
 
 Then write the time before each draw:
 
-```ts
+```ts twoslash
+import { d } from 'typegpu';
+import { initWithGLFallback } from '@typegpu/gl';
+const root = await initWithGLFallback();
+const context = root.configureContext({ canvas: document.querySelector('canvas')! });
+const pipeline = root.createRenderPipeline({
+  vertex: () => ({ $position: d.vec4f() }),
+  fragment: () => d.vec4f(),
+});
+const time = root.createUniform(d.f32);
+// ---cut---
 function draw(timestamp: number) {
   time.write(timestamp * 0.001);
   pipeline.withColorAttachment({ view: context }).draw(3);
@@ -208,7 +218,20 @@ Supported formats are `r8unorm`, `rg8unorm`, `rgba8unorm`, `rgba8unorm-srgb`, `r
 
 Buffers are created with `root.createBuffer`, like with WebGPU, and used through vertex layouts and index buffers:
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+import { initWithGLFallback } from '@typegpu/gl';
+const root = await initWithGLFallback();
+const context = root.configureContext({ canvas: document.querySelector('canvas')! });
+const meshVertices = Array.from({ length: 24 }, () => ({ position: d.vec3f(), normal: d.vec3f() }));
+const instanceOffsets = Array.from({ length: 100 }, () => d.vec4f());
+const meshIndices = Array.from({ length: 36 }, () => 0);
+const meshVertex = tgpu.vertexFn({
+  in: { position: d.vec3f, normal: d.vec3f, offset: d.vec4f },
+  out: { position: d.builtin.position },
+})``;
+const meshFragment = tgpu.fragmentFn({ out: d.vec4f })``;
+// ---cut---
 const Vertex = d.struct({ position: d.vec3f, normal: d.vec3f });
 const vertexLayout = tgpu.vertexLayout(d.arrayOf(Vertex));
 const instanceLayout = tgpu.vertexLayout(d.arrayOf(d.vec4f), 'instance');
@@ -427,7 +450,9 @@ Calling `initWithGL()` without an argument creates the offscreen canvas and cont
 
 A context of an `HTMLCanvasElement` works too. The root then renders into that canvas, which the browser presents like any other WebGL canvas, skipping the transfer from an offscreen canvas. In exchange, it's the only canvas the root can render into (the same goes for rendering into the root's own `OffscreenCanvas`):
 
-```ts
+```ts twoslash
+import { initWithGL } from '@typegpu/gl';
+// ---cut---
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const gl = canvas.getContext('webgl2', { depth: false, stencil: false, antialias: false });
 
@@ -460,7 +485,11 @@ Returns whether a root was created by the WebGL 2 backend. This is primarily use
 
 ### glOptions
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+import { glOptions } from '@typegpu/gl';
+const resolvable = tgpu.fn([d.f32], d.f32)((x) => x * 2);
+// ---cut---
 const glsl = tgpu.resolve([resolvable], glOptions());
 ```
 
