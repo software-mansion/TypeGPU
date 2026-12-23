@@ -17,7 +17,7 @@ std.mix(a, b, t)              // linear interpolation
 std.smoothstep(edge0, edge1, x)
 std.step(edge, x)
 std.select(falseVal, trueVal, cond)
-std.isCloseTo(a, b, precision?) // |a - b| <= precision (0.01 default), scalar or vector
+std.isCloseTo(a, b, precision?) // |a - b| <= precision (0.01 default), scalar or vector, no f16
 std.fma(a, b, c)  std.modf(x)  std.frexp(x)  std.ldexp(x, e)  std.quantizeToF16(x)
 std.copy(x)                   // schema-agnostic deep copy (works when exact schema is generic)
 std.bitcast(d.u32, d.f32)(x)  // reinterpret bits; any scalar/vector pair of equal size

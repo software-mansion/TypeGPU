@@ -37,9 +37,9 @@ describe('div', () => {
   });
 
   it('computes quotient of vecNh and vecNh', () => {
-    expect(isCloseTo(div(d.vec2h(1, 2), d.vec2h(4)), d.vec2h(0.25, 0.5))).toBe(true);
-    expect(isCloseTo(div(d.vec3h(1, 2, 3), d.vec3h(3)), d.vec3h(0.333, 0.666, 1))).toBe(true);
-    expect(isCloseTo(div(d.vec4h(1.5, 2, 3, 4), d.vec4h(2)), d.vec4h(0.75, 1, 1.5, 2))).toBe(true);
+    expect(div(d.vec2h(1, 2), d.vec2h(4))).toStrictEqual(d.vec2h(0.25, 0.5));
+    expect(div(d.vec3h(1, 2, 3), d.vec3h(3))).toStrictEqual(d.vec3h(1 / 3, 2 / 3, 1));
+    expect(div(d.vec4h(1.5, 2, 3, 4), d.vec4h(2))).toStrictEqual(d.vec4h(0.75, 1, 1.5, 2));
   });
 
   it('computes quotient of vecNu and vecNu', () => {
