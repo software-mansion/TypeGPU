@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect } from 'vitest';
+import { it } from 'typegpu-testing-utility';
 import { d, tgpu } from 'typegpu';
 import { extractSnippetFromFn } from './utils/parseResolved.ts';
 

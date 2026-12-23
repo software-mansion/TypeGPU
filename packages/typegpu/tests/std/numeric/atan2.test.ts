@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect } from 'vitest';
+import { it } from 'typegpu-testing-utility';
 import { tgpu, d, std } from 'typegpu';
 import { vec2f, vec3f, vec4f } from 'typegpu/data';
 import { atan2, isCloseTo } from 'typegpu/std';
