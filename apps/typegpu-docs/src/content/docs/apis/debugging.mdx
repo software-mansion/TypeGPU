@@ -13,8 +13,6 @@ and TypeGPU tries to catch and report them early by throwing resolution errors.
 [unplugin-typegpu](/TypeGPU/tooling/unplugin-typegpu/) provides an `unstable_sourceMaps` setting,
 which when set to `true`, records additional info in each function that will allow errors to be mapped directly to their origin.
 
-```diff lang=ts
-// vitest.config.mts, or other config file
 export default defineConfig({
 -  plugins: [typegpu({})],
 +  plugins: [typegpu({ unstable_sourceMaps: true })],
