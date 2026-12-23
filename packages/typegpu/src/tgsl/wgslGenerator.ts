@@ -603,7 +603,7 @@ export class WgslGenerator implements ShaderGenerator {
         throw new ResolutionError(
           err,
           [{ toString: () => `fn:${getName(callee)}` }],
-          getSourceNode(calleeSnippet),
+          calleeSnippet && getSourceNode(calleeSnippet),
           this.ctx.sourceMap,
         );
       }
