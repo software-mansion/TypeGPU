@@ -1045,6 +1045,43 @@ describe('root.createRenderPipeline', () => {
     }
   });
 
+  it('matches a scalar vertex attribute passed through to a shelled fragment', ({ root }) => {
+    const Vertex = d.struct({ position: d.vec3f, roughness: d.f32 });
+    const vertexLayout = tgpu.vertexLayout(d.arrayOf(Vertex));
+    const fragment = tgpu.fragmentFn({ in: { roughness: d.f32 }, out: d.vec4f })(({
+      roughness,
+    }) => {
+      'use gpu';
+      return d.vec4f(roughness, 0, 0, 1);
+    });
+
+    const pipeline = root.createRenderPipeline({
+      attribs: vertexLayout.attrib,
+      vertex: ({ position, roughness }) => {
+        'use gpu';
+        return { $position: d.vec4f(position, 1), roughness };
+      },
+      fragment,
+      targets: { format: 'rgba8unorm' },
+    });
+
+    expectTypeOf(pipeline).toEqualTypeOf<TgpuRenderPipeline<d.Vec4f>>();
+    expect(tgpu.resolve([pipeline]).match(/@location\(0\) roughness: f32/g)).toHaveLength(2);
+  });
+
+  it('requires a matching scalar output for a shelled fragment input', ({ root }) => {
+    const fragment = tgpu.fragmentFn({ in: { roughness: d.f32 }, out: d.vec4f })`{
+      return vec4f(in.roughness);
+    }`;
+    const missingScalar = () => ({ $position: d.vec4f() });
+    const vectorInsteadOfScalar = () => ({ $position: d.vec4f(), roughness: d.vec2f() });
+
+    // @ts-expect-error: The vertex must return roughness.
+    root.createRenderPipeline({ vertex: missingScalar, fragment });
+    // @ts-expect-error: The vertex must return a scalar roughness.
+    root.createRenderPipeline({ vertex: vectorInsteadOfScalar, fragment });
+  });
+
   it('generates a struct that matches the access pattern for shell-less fragments (only builtins)', ({
     root,
   }) => {
