@@ -124,7 +124,7 @@ const OP_MAP = {
   '>>>': '>>',
   '>>>=': '>>=',
 } as Record<string, string>;
-const UNSUPPORTED_OPS = ['in', 'instanceof', '|>', '??', '**=', '??=', '&&=', '||='];
+const UNSUPPORTED_OPS = ['in', 'instanceof', '|>', '**=', '??=', '&&=', '||='];
 
 type Operator =
   | tinyest.BinaryOperator
