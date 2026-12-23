@@ -50,7 +50,15 @@ Where `@group(...)` would contain the group index given when creating the pipeli
 
 Now, during command encoding, we can assign this bind group to a shader.
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+const fooLayout = tgpu.bindGroupLayout({ foo: { uniform: d.vec3f } });
+const fooBindGroup = root.createBindGroup(fooLayout, {
+  foo: root.createBuffer(d.vec3f).$usage('uniform'),
+});
+const pass = root.device.createCommandEncoder().beginComputePass();
+// ---cut---
 // Assuming group index is 0...
 pass.setBindGroup(0, root.unwrap(fooBindGroup));
 ```

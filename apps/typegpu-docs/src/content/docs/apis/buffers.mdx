@@ -528,7 +528,15 @@ backupParticleBuffer.copyFrom(particleBuffer);
 
 Call `.clear()` to zero the entire buffer:
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+const Particle = d.struct({
+  position: d.vec2f,
+  health: d.u32,
+});
+const particleBuffer = root.createBuffer(Particle);
+// ---cut---
 particleBuffer.clear();
 ```
 
