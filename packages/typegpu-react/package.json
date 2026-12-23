@@ -41,8 +41,8 @@
     "types": "./dist/browser/index.d.ts"
   },
   "scripts": {
-    "build": "bun build.mjs",
-    "test:types": "pnpm tsc --p ./tsconfig.json --noEmit",
+    "build": "bun build.ts",
+    "test:types": "pnpm tsc --p ./tsconfig.build.json --noEmit && pnpm tsc --p ./tsconfig.json --noEmit",
     "prepublishOnly": "tgpu-dev-cli prepack"
   },
   "devDependencies": {

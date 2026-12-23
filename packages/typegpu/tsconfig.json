@@ -3,8 +3,11 @@
   "compilerOptions": {
     "declaration": false,
     "noEmit": true,
-    "emitDeclarationOnly": false
+    "emitDeclarationOnly": false,
+    "checkJs": true,
+    "resolveJsonModule": true,
+    "types": ["@webgpu/types", "node", "bun"]
   },
-  "include": ["src/**/*", "tests/**/*", "build.mjs"],
+  "include": ["src/**/*", "tests/**/*", "*.mjs", "*.ts", "*.mts"],
   "exclude": ["node_modules", "dist"]
 }

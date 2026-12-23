@@ -3,6 +3,7 @@
   "compilerOptions": {
     "declaration": false,
     "noEmit": true,
-    "emitDeclarationOnly": false
+    "emitDeclarationOnly": false,
+    "types": ["@webgpu/types", "node"]
   }
 }

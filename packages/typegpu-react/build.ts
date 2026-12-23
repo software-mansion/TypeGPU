@@ -11,7 +11,7 @@ consola.start('Building with tsc...');
 await $`tsc --p tsconfig.build.json`;
 
 consola.start('Inlining package version...');
-const { version } = await Bun.file('package.json').json();
+const { version }: { version: string } = await Bun.file('package.json').json();
 // Targets imports of the form: import { version } from '../../package.json' with { type: 'json' };
 const versionImport =
   /import\s*\{\s*version\s*\}\s*from\s*['"]\S*package\.json['"](\s*with\s*\{[^}]*\})?;?\n?/g;

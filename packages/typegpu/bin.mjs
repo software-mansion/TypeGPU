@@ -18,11 +18,15 @@ async function noMatchingCli() {
     const { stdout } = await execFileAsync(npm, args, { shell: windows, timeout: 3_000 });
     return ['', '[]'].includes(stdout.trim());
   } catch (err) {
-    return /E404|ETARGET/.test(err.stderr ?? '');
+    return /E404|ETARGET/.test(/** @type {{ stderr?: string }} */ (err).stderr ?? '');
   }
 }
 
-/** Resolves with the child's exit code, re-raising a fatal signal on this process */
+/**
+ * @param {string} command
+ * @param {string[]} args
+ * @returns {Promise<number>}
+ */
 function run(command, args) {
   return new Promise((resolve, reject) => {
     spawn(command, args, { stdio: 'inherit', shell: windows })

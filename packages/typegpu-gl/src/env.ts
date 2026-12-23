@@ -1,4 +1,4 @@
-/// <reference types="node" />
+declare const process: { env: { NODE_ENV?: string | undefined } };
 
 /**
  * Whether we're in a development build. Bundlers replace `process.env.NODE_ENV` with a literal,
