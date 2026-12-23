@@ -8,7 +8,9 @@ import { DEV, ERROR_SOURCE_PREFERENCE } from './shared/env.ts';
 import type { TgpuBindGroupLayout } from './tgpuBindGroupLayout.ts';
 import type * as tinyest from 'tinyest';
 import { stringifyNode } from './shared/tseynit.ts';
-import type { ErrorSource } from './types.ts';
+import type { CombinedSourceMap, ErrorSource } from './types.ts';
+import { $internal } from './shared/symbols.ts';
+import type { FnCore } from './core/function/fnCore.ts';
 
 const prefix = 'Invariant failed';
 
@@ -41,26 +43,58 @@ export function invariant(
   throw new Error(value);
 }
 
-function sourceToMessage(source: ErrorSource | undefined): string {
-  if (!source) {
-    return '';
-  }
+function getFnSource(item: unknown, sourceMap?: CombinedSourceMap): ErrorSource | undefined {
+  const core = (item as { [$internal]?: { fnCore?: FnCore } } | undefined)?.[$internal]?.fnCore;
+  return core !== undefined ? sourceMap?.get(core) : undefined;
+}
 
+function stringifySource(source: ErrorSource): string | undefined {
   const filename = source.file.split(/[/\\]/).at(-1) as string;
   const location = `${source.location[0]}:${source.location[1]}`;
 
   switch (ERROR_SOURCE_PREFERENCE) {
     case 'none':
-      return '';
+      return undefined;
     case 'filename':
-      return `at ${filename}`;
+      return filename;
     case 'filepath':
-      return `at ${source.file}`;
+      return source.file;
     case 'filename-and-location':
-      return `at ${filename}:${location}`;
+      return `${filename}:${location}`;
     case 'filepath-and-location':
-      return `at ${source.file}:${location}`;
+      return `${source.file}:${location}`;
   }
+}
+
+function constructMessage(
+  cause: unknown,
+  trace: unknown[],
+  node?: tinyest.AnyNode,
+  sourceMap?: CombinedSourceMap,
+) {
+  const causeString =
+    cause && typeof cause === 'object' && 'message' in cause ? cause.message : cause;
+
+  // Showing only the root and leaf nodes.
+  const entries = trace.length > 20 ? [...trace.slice(0, 11), '...', ...trace.slice(-10)] : trace;
+  const traceString = entries
+    .map((ancestor, idx) => {
+      const base = `- ${hasTinyestMetadata(ancestor) ? `fn*:${getName(ancestor)}` : ancestor}`;
+      const last = idx === entries.length - 1;
+
+      const exactSource = last && node !== undefined ? sourceMap?.get(node) : undefined;
+      const source = exactSource ?? getFnSource(ancestor, sourceMap);
+      const sourceString = source && stringifySource(source);
+      if (sourceString) {
+        const label = exactSource ? 'at' : 'defined at';
+        return `${base} (${label} ${sourceString})${last ? ':\n' : ''}`;
+      }
+
+      return `${base}${last ? ': ' : ''}`;
+    })
+    .join('\n');
+
+  return `Resolution of the following tree failed:\n${traceString}${causeString}`;
 }
 
 /**
@@ -73,37 +107,37 @@ function sourceToMessage(source: ErrorSource | undefined): string {
 export class ResolutionError extends Error {
   readonly cause: unknown;
   readonly trace: unknown[];
-  readonly source: ErrorSource | undefined;
+  #node: tinyest.AnyNode | undefined;
+  #sourceMap: CombinedSourceMap | undefined;
 
-  constructor(cause: unknown, trace: unknown[], source?: ErrorSource) {
-    let entries = trace.map(
-      (ancestor) => `- ${hasTinyestMetadata(ancestor) ? `fn*:${getName(ancestor)}` : ancestor}`,
-    );
-
-    // Showing only the root and leaf nodes.
-    if (entries.length > 20) {
-      entries = [...entries.slice(0, 11), '...', ...entries.slice(-10)];
-    }
-
-    const lastSource = sourceToMessage(source);
-    const sourceString = `${entries.join('\n')}${lastSource ? ` (${lastSource}):\n` : ': '}`;
-    const causeString =
-      cause && typeof cause === 'object' && 'message' in cause ? cause.message : cause;
-
-    super(`Resolution of the following tree failed:\n${sourceString}${causeString}`);
+  constructor(
+    cause: unknown,
+    trace: unknown[],
+    node?: tinyest.AnyNode,
+    sourceMap?: CombinedSourceMap,
+  ) {
+    super(constructMessage(cause, trace, node, sourceMap));
 
     this.cause = cause;
     this.trace = trace;
-    this.source = source;
+    this.#node = node;
+    this.#sourceMap = sourceMap;
 
     // Set the prototype explicitly.
     Object.setPrototypeOf(this, ResolutionError.prototype);
   }
 
+  /**
+   * Exact error source, undefined if exact source is unknown.
+   */
+  get source(): ErrorSource | undefined {
+    return this.#node ? this.#sourceMap?.get(this.#node) : undefined;
+  }
+
   appendToTrace(ancestor: unknown): ResolutionError {
     const newTrace = [ancestor, ...this.trace];
 
-    return new ResolutionError(this.cause, newTrace, this.source);
+    return new ResolutionError(this.cause, newTrace, this.#node, this.#sourceMap);
   }
 }
 

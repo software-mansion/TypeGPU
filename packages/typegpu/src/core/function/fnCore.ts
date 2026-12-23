@@ -230,6 +230,7 @@ export function createFnCore(
       const [body, sourceMap] = stripSourceMap(ast.body) as [Block, SourceMap];
       if (pluginData.filename !== undefined) {
         ctx.addSourceMap(sourceMap, pluginData.filename);
+        ctx.linkSource(this, body);
       }
 
       // If an entrypoint implementation has a second argument, it represents the output schema.
