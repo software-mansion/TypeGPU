@@ -241,10 +241,9 @@ const sidebar = stripFalsy([
         label: '@typegpu/radiance-cascades',
         slug: 'ecosystem/typegpu-radiance-cascades',
       },
-      DEV && {
+      {
         label: '@typegpu/color',
         slug: 'ecosystem/typegpu-color',
-        badge: { text: 'dev', variant: 'note' },
       },
       DEV && {
         label: 'Third-party',
