@@ -22,7 +22,7 @@ import {
 import { VectorOps } from '../data/vectorOps.ts';
 import {
   booleanKind,
-  floatKind,
+  f32Kind,
   generalizeBoolFn,
   generalizeFn,
   kindOf,
@@ -33,13 +33,14 @@ import {
 } from '../data/generalizeFn.ts';
 import {
   type AnyBooleanVecInstance,
-  type AnyFloatVecInstance,
+  type AnyFloat32VecInstance,
   type AnyNumericVecInstance,
   type AnyVec2Instance,
   type AnyVec3Instance,
   type AnyVecInstance,
   type AnyWgslData,
   type BaseData,
+  isHalfPrecisionSchema,
   isBool,
   isVecBool,
   isVecInstance,
@@ -322,6 +323,7 @@ export const any = dualImpl({
 /**
  * Checks whether the given elements differ by at most the `precision` value.
  * Checks all elements of `lhs` and `rhs` if arguments are vectors.
+ * Does not support `f16` and its vectors.
  * @example
  * isCloseTo(0, 0.1) // returns false
  * isCloseTo(vec3f(0, 0, 0), vec3f(0.002, -0.009, 0)) // returns true
@@ -330,17 +332,27 @@ export const any = dualImpl({
  */
 export const isCloseTo = dualImpl({
   name: 'isCloseTo',
-  signature: (...args) => ({
-    argTypes: args as AnyWgslData[],
-    returnType: bool,
-  }),
+  signature: (...args) => {
+    const unsupported = args.filter(isHalfPrecisionSchema);
+    if (unsupported.length > 0) {
+      throw new SignatureNotSupportedError(
+        args as BaseData[],
+        [f32, vec2f, vec3f, vec4f],
+        unsupported,
+      );
+    }
+    return {
+      argTypes: args as AnyWgslData[],
+      returnType: bool,
+    };
+  },
   // CPU implementation
-  normalImpl: <T extends AnyFloatVecInstance | number>(
+  normalImpl: <T extends AnyFloat32VecInstance | number>(
     lhs: T,
     rhs: T,
     precision = 0.01,
   ): boolean => {
-    assertKind([lhs, rhs], floatKind);
+    assertKind([lhs, rhs], f32Kind);
     assertEqualKinds(lhs, rhs);
     const componentResult = generalizeBoolFn(
       (lhs, rhs) => Math.abs(lhs - rhs) < precision,
