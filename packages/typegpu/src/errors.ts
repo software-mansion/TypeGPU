@@ -50,9 +50,7 @@ function getFnSource(item: unknown, sourceMap?: CombinedSourceMap): ErrorSource 
 
 function stringifySource(source: ErrorSource): string | undefined {
   const filename = source.file.split(/[/\\]/).at(-1) as string;
-  // Plugin uses zero-indexed columns,
-  // while editors usually interpret columns as one-indexed.
-  const location = `${source.location[0]}:${source.location[1] + 1}`;
+  const location = `${source.location[0]}:${source.location[1]}`;
 
   switch (ERROR_SOURCE_PREFERENCE) {
     case 'none':

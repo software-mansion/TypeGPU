@@ -245,6 +245,7 @@ export type ExecState = NormalState | CodegenState;
 
 type MapKey = SourceMap extends Map<infer K, unknown> ? K : never;
 type MapValue = SourceMap extends Map<unknown, infer V> ? V : never;
+/** columns in ErrorSource are 1-based */
 export type ErrorSource = { file: string; location: MapValue };
 export type CombinedSourceMap = Map<MapKey | FnCore, ErrorSource>;
 

@@ -63,6 +63,7 @@ import type {
   ShaderStage,
   Wgsl,
   CombinedSourceMap,
+  ErrorSource,
 } from './types.ts';
 import { CodegenState, isSelfResolvable, NormalState, type FunctionArgument } from './types.ts';
 import type { WgslEnableExtension } from './wgslExtensions.ts';
@@ -635,13 +636,18 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   addSourceMap(core: FnCore, body: Block, map: SourceMap, file: string) {
-    map.forEach((value, key) => this.sourceMap.set(key, { file, location: value }));
+    // Plugin uses zero-indexed columns,
+    // while editors usually interpret columns as one-indexed.
+    const combine = (location: [line: number, column: number]): ErrorSource => ({
+      file,
+      location: [location[0], location[1] + 1],
+    });
+
+    map.forEach((value, key) => this.sourceMap.set(key, combine(value)));
+
     const maybeSource = map.get(body);
     if (maybeSource) {
-      this.sourceMap.set(core, {
-        file: file,
-        location: maybeSource,
-      });
+      this.sourceMap.set(core, combine(maybeSource));
     }
   }
 
