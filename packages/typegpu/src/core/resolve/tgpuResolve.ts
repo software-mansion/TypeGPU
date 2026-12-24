@@ -16,6 +16,7 @@ import { isComparisonSampler, isSampler } from '../sampler/sampler.ts';
 import { isTexture, isTextureView, type TgpuTextureViewSoul } from '../texture/texture.ts';
 import { replaceExternalsInWgsl } from './externals.ts';
 import { type Namespace, namespace } from './namespace.ts';
+import type { ExternalDefinition } from './externalDefinitions.ts';
 
 export interface TgpuResolveOptions {
   /**
@@ -52,6 +53,26 @@ export interface TgpuResolveOptions {
    * If not provided, the default WGSL generator will be used.
    */
   unstable_shaderGenerator?: ShaderGenerator | undefined;
+  /**
+   * Resources whose definitions are provided by the environment the generated code gets
+   * embedded into, e.g. a host engine's own shader template. TypeGPU refers to them by
+   * name, but never emits their definitions.
+   *
+   * Their names are used as-is and claimed before anything else gets resolved, so other
+   * declarations that want the same name get renamed instead. The ones the generated code
+   * refers to are listed in `usedExternalDefinitions` of `tgpu.resolveWithContext`.
+   *
+   * Supported resources: shelled functions, structs, constants and private/workgroup variables.
+   *
+   * @example
+   * ```ts
+   * const sampleAtlas = tgpu.fn([d.vec2f], d.vec4f)`(uv) { ... }`.$name('sampleAtlas');
+   *
+   * // Emits calls to `sampleAtlas`, but not its definition
+   * tgpu.resolve([shade], { externalDefinitions: [sampleAtlas] });
+   * ```
+   */
+  externalDefinitions?: readonly ExternalDefinition[] | undefined;
 }
 
 export interface TgpuExtendedResolveOptions extends TgpuResolveOptions {
@@ -200,6 +221,7 @@ function resolveFromTemplate(options: TgpuExtendedResolveOptions): ResolutionRes
     unstable_minify,
     config,
     enableExtensions,
+    externalDefinitions,
   } = options;
 
   if (DEV && !template) {
@@ -230,6 +252,7 @@ function resolveFromTemplate(options: TgpuExtendedResolveOptions): ResolutionRes
     shaderGenerator,
     config,
     root: maybeRoot,
+    externalDefinitions,
   });
 }
 
@@ -243,6 +266,7 @@ function resolveFromArray(
     unstable_minify,
     config,
     enableExtensions,
+    externalDefinitions,
   } = options ?? {};
 
   const resolutionObj: SelfResolvable = {
@@ -272,6 +296,7 @@ function resolveFromArray(
     shaderGenerator,
     config,
     root: maybeRoot,
+    externalDefinitions,
   });
 }
 
