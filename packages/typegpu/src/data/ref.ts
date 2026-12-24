@@ -12,7 +12,7 @@ import {
 } from '../shared/symbols.ts';
 import type { ComptimeValue, DualFn, SelfResolvable, WithComptimeValue } from '../types.ts';
 import { UnknownData } from './dataTypes.ts';
-import { createPtrFromOrigin, explicitFrom, ptrFn } from './ptr.ts';
+import { explicitFrom, ptrFn, ptrTypeFor } from './ptr.ts';
 import {
   isAddressableOrigin,
   isStoredInMemory,
@@ -109,11 +109,11 @@ export const _ref = (() => {
      * const boid = ref(layout.$.boids[0]); // created from a reference
      * ```
      */
-    const ptrType =
-      createPtrFromOrigin(value.origin, value.dataType as StorableData) ??
-      // Values that are not addressable become addressable once stored in a
-      // function-scope variable (`const life = d.ref(42)`), so that's the type they get.
-      ptrFn(concretize(value.dataType as StorableData));
+    const ptrType = isAddressableOrigin(value.origin)
+      ? ptrTypeFor(value)
+      : // Values that are not addressable become addressable once stored in a
+        // function-scope variable (`const life = d.ref(42)`), so that's the type they get.
+        ptrFn(concretize(value.dataType as StorableData));
 
     return snip(
       new RefOperator(value, ptrType),
