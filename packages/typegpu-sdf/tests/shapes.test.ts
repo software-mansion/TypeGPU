@@ -209,7 +209,7 @@ describe('sdTriangle2d', () => {
       }
 
       fn edgeDistanceSq(toPoint: vec2f, edge: vec2f) -> f32 {
-        let h = saturate((dot(toPoint, edge) / max(dot2(edge), 1e-30f)));
+        let h = saturate((dot(toPoint, edge) / max(dot2(edge), 1.2e-38f)));
         return dot2((toPoint - (edge * h)));
       }
 
@@ -251,7 +251,7 @@ describe('sdRhombus2d', () => {
       }
 
       fn edgeDistanceSq(toPoint: vec2f, edge: vec2f) -> f32 {
-        let h = saturate((dot(toPoint, edge) / max(dot2(edge), 1e-30f)));
+        let h = saturate((dot(toPoint, edge) / max(dot2(edge), 1.2e-38f)));
         return dot2((toPoint - (edge * h)));
       }
 
@@ -316,7 +316,7 @@ describe('sdStar2d', () => {
       }
 
       fn edgeDistanceSq(toPoint: vec2f, edge: vec2f) -> f32 {
-        let h = saturate((dot(toPoint, edge) / max(dot2(edge), 1e-30f)));
+        let h = saturate((dot(toPoint, edge) / max(dot2(edge), 1.2e-38f)));
         return dot2((toPoint - (edge * h)));
       }
 
@@ -337,6 +337,21 @@ describe('sdStar2d', () => {
         return select(dist, -(dist), (cross_1(edge, toPoint) < 0f));
       }"
     `);
+  });
+});
+
+describe('tiny 2D shapes', () => {
+  it('measure the same distances as large ones', () => {
+    const scale = 1e-16;
+    const [a, b, c] = [d.vec2f(-0.8, -0.6), d.vec2f(1.1, -0.3), d.vec2f(0.1, 0.9)];
+    const size = d.vec2f(1, 0.6);
+    for (const p of [d.vec2f(0.5, 0.3), d.vec2f(0.2, 0.1), d.vec2f(-1, 0.7)]) {
+      const q = p.mul(scale);
+      const triangle = sdTriangle2d(q, a.mul(scale), b.mul(scale), c.mul(scale));
+      expect(triangle / scale).toBeCloseTo(sdTriangle2d(p, a, b, c));
+      expect(sdRhombus2d(q, size.mul(scale)) / scale).toBeCloseTo(sdRhombus2d(p, size));
+      expect(sdStar2d(q, scale, scale / 2, 5) / scale).toBeCloseTo(sdStar2d(p, 1, 0.5, 5));
+    }
   });
 });
 

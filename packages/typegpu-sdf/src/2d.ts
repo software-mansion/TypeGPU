@@ -264,8 +264,8 @@ export const sdgHexagon2d = tgpu.fn(
 /** Squared distance from a point to an edge, both relative to the start of the edge */
 const edgeDistanceSq = (toPoint: v2f, edge: v2f) => {
   'use gpu';
-  // 1e-30 avoids 0 / 0 when the edge has no length
-  const h = saturate(dot(toPoint, edge) / max(dot2(edge), 1e-30));
+  // 1.2e-38 (about the smallest normal f32) avoids 0 / 0 when the edge has no length
+  const h = saturate(dot(toPoint, edge) / max(dot2(edge), 1.2e-38));
   return dot2(toPoint - edge * h);
 };
 
