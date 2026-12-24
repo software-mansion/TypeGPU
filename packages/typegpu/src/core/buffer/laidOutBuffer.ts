@@ -7,6 +7,8 @@ import type { Infer, InferGPU } from '../../shared/repr.ts';
 import { $gpuValueOf, $internal, $repr, $resolve } from '../../shared/symbols.ts';
 import type { LayoutMembership } from '../../tgpuBindGroupLayout.ts';
 import type { BindableBufferUsage, SelfResolvable } from '../../types.ts';
+import { GpuOnlyAccessError } from '../../errors.ts';
+import { throwGpuOnlyAccess } from '../comptimeAccess.ts';
 
 /**
  * A class representing a buffer accessed via a BindGroupLayout.
@@ -62,8 +64,12 @@ export class TgpuLaidOutBufferImpl<
         },
         normalMode: {
           get() {
-            throw new Error(
-              'Direct access to buffer values is possible only as part of a compute dispatch or draw call. Try .read() or .write() instead',
+            throwGpuOnlyAccess(
+              this,
+              () =>
+                new GpuOnlyAccessError(
+                  'Direct access to buffer values is possible only as part of a compute dispatch or draw call. Try .read() or .write() instead',
+                ),
             );
           },
         },
