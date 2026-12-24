@@ -43,6 +43,13 @@ describe('sdBezier', () => {
     const a = d.vec2f(1, 1);
     expect(sdBezier(d.vec2f(4, 5), a, a, a)).toBeCloseTo(5);
   });
+
+  it('does not overflow when the curve is tiny compared to its distance', () => {
+    const a = d.vec2f(0, 0);
+    expect(sdBezier(d.vec2f(-1, 0), a, a, d.vec2f(1e-14, 0))).toBeCloseTo(1);
+    // JS does the math in f64, so only a larger ratio overflows here as well
+    expect(sdBezier(d.vec2f(-1e12, 0), a, a, d.vec2f(1e-15, 0)) / 1e12).toBeCloseTo(1);
+  });
 });
 
 describe('sdTorus', () => {
