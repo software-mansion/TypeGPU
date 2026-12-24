@@ -1,8 +1,49 @@
 import { describe, expect, it } from 'vitest';
 import { d, tgpu } from 'typegpu';
-import { sdCappedTorus, sdgHexagon2d, sdHexagon2d, sdTorus } from '../src/index.ts';
+import { sdBezier, sdCappedTorus, sdgHexagon2d, sdHexagon2d, sdTorus } from '../src/index.ts';
 
 const SQRT3 = Math.sqrt(3);
+
+/** Distance to a densely sampled quadratic Bezier curve */
+function sampledBezierDistance(p: d.v2f, a: d.v2f, b: d.v2f, c: d.v2f) {
+  const samples = 2000;
+  let result = Infinity;
+  for (let i = 0; i <= samples; i++) {
+    const t = i / samples;
+    const s = 1 - t;
+    const x = s * s * a.x + 2 * s * t * b.x + t * t * c.x;
+    const y = s * s * a.y + 2 * s * t * b.y + t * t * c.y;
+    result = Math.min(result, Math.hypot(x - p.x, y - p.y));
+  }
+  return result;
+}
+
+describe('sdBezier', () => {
+  const curves = {
+    curved: [d.vec2f(0.02, 0.35), d.vec2f(0.27, 0.64), d.vec2f(0.66, 0.87)],
+    'strongly curved': [d.vec2f(0, 0), d.vec2f(0.5, 0.8), d.vec2f(1, 0)],
+    straight: [d.vec2f(0.1, 0.2), d.vec2f(0.4, 0.45), d.vec2f(0.7, 0.7)],
+    'with A equal to B': [d.vec2f(0.1, 0.2), d.vec2f(0.1, 0.2), d.vec2f(0.7, 0.7)],
+    'with B equal to C': [d.vec2f(0.1, 0.2), d.vec2f(0.7, 0.7), d.vec2f(0.7, 0.7)],
+  } as Record<string, [d.v2f, d.v2f, d.v2f]>;
+  const points = [d.vec2f(0.7, 0.86), d.vec2f(0.5, 0.7), d.vec2f(0.1, 0.9), d.vec2f(-0.3, -0.2)];
+
+  describe.each(Object.keys(curves))('%s', (name) => {
+    const [a, b, c] = curves[name]!;
+
+    it.each([100, 1, 0.1, 0.01, 0.001])('is accurate at scale %d', (scale) => {
+      for (const p of points) {
+        const distance = sdBezier(p.mul(scale), a.mul(scale), b.mul(scale), c.mul(scale));
+        expect(distance / scale).toBeCloseTo(sampledBezierDistance(p, a, b, c), 3);
+      }
+    });
+  });
+
+  it('measures the distance to a point when all control points coincide', () => {
+    const a = d.vec2f(1, 1);
+    expect(sdBezier(d.vec2f(4, 5), a, a, a)).toBeCloseTo(5);
+  });
+});
 
 describe('sdTorus', () => {
   it('is zero on the surface, negative inside the tube and positive outside', () => {
