@@ -23,6 +23,10 @@ All take `point: vec2f` and return `f32`, except `sdgHexagon2d`.
 | `sdPie(point, sc, radius)` | `sc: vec2f, radius: f32` | Circular sector; `sc = vec2f(sin(halfAngle), cos(halfAngle))` - precompute on CPU |
 | `sdArc(point, sc, radius)` | `sc: vec2f, radius: f32` | Unsigned zero-width arc, midpoint at `(0, radius)`, `sc` as in `sdPie`; subtract a half-width for a stroke |
 | `sdHexagon2d(point, radius)` | `radius: f32` | Regular hexagon, flat edges at top and bottom; `radius` is the inradius (center to edge middle) |
+| `sdPentagon2d(point, radius)` | `radius: f32` | Regular pentagon, flat edge at the top; `radius` is the inradius (center to edge middle) |
+| `sdRhombus2d(point, size)` | `size: vec2f` | Rhombus; `size` is the half-length of each diagonal |
+| `sdTriangle2d(point, A, B, C)` | `A, B, C: vec2f` | Triangle with arbitrary vertices, either winding order |
+| `sdStar2d(point, outerRadius, innerRadius, tips)` | `outerRadius, innerRadius, tips: f32` | Regular star, tip at the top; radii reach the tips and the corners between them |
 | `sdgHexagon2d(point, radius)` | `radius: f32` | Same hexagon, returns `vec3f(distance, gradient.xy)`; gradient undefined exactly on the edge |
 
 `sdLine`/`sdBezier`/`sdBezierApprox`/`sdArc` return unsigned distance (a curve has no inside). Draw AA strokes by comparing against half the stroke width.

@@ -3,10 +3,12 @@ import { f32, type v2f, vec2f, vec3f } from 'typegpu/data';
 import {
   abs,
   acos,
+  atan2,
   clamp,
   cos,
   distance,
   dot,
+  floor,
   length,
   max,
   min,
@@ -257,4 +259,105 @@ export const sdgHexagon2d = tgpu.fn(
   // if the point was reflected across the slanted edge, reflect the gradient back
   const g = w < 0 ? vec2f(-k.y * p.x - k.x * p.y, -k.x * p.x + k.y * p.y) : vec2f(p);
   return vec3f(d, (s * g) / d);
+});
+
+/** Squared distance from a point to an edge, both relative to the start of the edge */
+const edgeDistanceSq = (toPoint: v2f, edge: v2f) => {
+  'use gpu';
+  // 1.2e-38 (about the smallest normal f32) avoids 0 / 0 when the edge has no length
+  const h = saturate(dot(toPoint, edge) / max(dot2(edge), 1.2e-38));
+  return dot2(toPoint - edge * h);
+};
+
+/**
+ * Signed distance function for a triangle. The vertices may use either winding order.
+ * @param point Point to evaluate
+ * @param A First vertex of the triangle
+ * @param B Second vertex of the triangle
+ * @param C Third vertex of the triangle
+ */
+export const sdTriangle2d = tgpu.fn(
+  [vec2f, vec2f, vec2f, vec2f],
+  f32,
+)((point, A, B, C) => {
+  'use gpu';
+  const ba = B - A;
+  const cb = C - B;
+  const ac = A - C;
+  const pa = point - A;
+  const pb = point - B;
+  const pc = point - C;
+
+  const dist = sqrt(
+    min(min(edgeDistanceSq(pa, ba), edgeDistanceSq(pb, cb)), edgeDistanceSq(pc, ac)),
+  );
+
+  // positive only inside the triangle
+  const winding = sign(cross(ba, cb));
+  const side = min(min(winding * cross(ba, pa), winding * cross(cb, pb)), winding * cross(ac, pc));
+
+  return side > 0 ? -dist : dist;
+});
+
+/**
+ * Signed distance function for a rhombus
+ * @param point Point to evaluate
+ * @param size Half-lengths of the diagonals along X and Y
+ */
+export const sdRhombus2d = tgpu.fn(
+  [vec2f, vec2f],
+  f32,
+)((point, size) => {
+  'use gpu';
+  const edge = vec2f(-size.x, size.y);
+  const toPoint = abs(point) - vec2f(size.x, 0);
+  const dist = sqrt(edgeDistanceSq(toPoint, edge));
+  return cross(toPoint, edge) < 0 ? -dist : dist;
+});
+
+/**
+ * Signed distance function for a regular pentagon with a flat edge at the top
+ * @param point Point to evaluate
+ * @param radius Distance from the center to the middle of each edge
+ */
+export const sdPentagon2d = tgpu.fn(
+  [vec2f, f32],
+  f32,
+)((point, radius) => {
+  'use gpu';
+  // (cos(pi / 5), sin(pi / 5), tan(pi / 5))
+  const k = vec3f(0.809016994, 0.587785252, 0.726542528);
+  const n = vec2f(-k.x, k.y);
+  let p = vec2f(abs(point.x), point.y);
+  p -= n * (2 * min(dot(n, p), 0));
+  p -= k.xy * (2 * min(dot(k.xy, p), 0));
+  p -= vec2f(clamp(p.x, -k.z * radius, k.z * radius), radius);
+  return length(p) * sign(p.y);
+});
+
+/**
+ * Signed distance function for a regular star with a tip at the top
+ * @param point Point to evaluate
+ * @param outerRadius Distance from the center to each tip
+ * @param innerRadius Distance from the center to each corner between two tips
+ * @param tips Number of tips (a whole number)
+ */
+export const sdStar2d = tgpu.fn(
+  [vec2f, f32, f32, f32],
+  f32,
+)((point, outerRadius, innerRadius, tips) => {
+  'use gpu';
+  // fold the point into the wedge between a tip and the corner next to it
+  const halfSector = Math.PI / tips;
+  // atan2(0, 0) can be NaN on some GPUs
+  const angle = dot2(point) > 0 ? atan2(point.x, point.y) : 0;
+  const nearestTip = floor(angle / (2 * halfSector) + 0.5);
+  const folded = abs(angle - nearestTip * 2 * halfSector);
+  const p = length(point) * vec2f(sin(folded), cos(folded));
+
+  const tip = vec2f(0, outerRadius);
+  const edge = innerRadius * vec2f(sin(halfSector), cos(halfSector)) - tip;
+  const toPoint = p - tip;
+  const dist = sqrt(edgeDistanceSq(toPoint, edge));
+  return cross(edge, toPoint) < 0 ? -dist : dist;
 });

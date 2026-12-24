@@ -7,8 +7,12 @@ export {
   sdgHexagon2d,
   sdHexagon2d,
   sdLine,
+  sdPentagon2d,
   sdPie,
+  sdRhombus2d,
   sdRoundedBox2d,
+  sdStar2d,
+  sdTriangle2d,
 } from './2d.ts';
 
 export {
