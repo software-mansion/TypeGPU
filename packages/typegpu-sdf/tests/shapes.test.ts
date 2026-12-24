@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { d, tgpu } from 'typegpu';
-import { sdCappedTorus, sdgHexagon2d, sdHexagon2d, sdTorus } from '../src/index.ts';
+import {
+  sdCappedTorus,
+  sdgHexagon2d,
+  sdHexagon2d,
+  sdPentagon2d,
+  sdRhombus2d,
+  sdStar2d,
+  sdTorus,
+  sdTriangle2d,
+} from '../src/index.ts';
 
 const SQRT3 = Math.sqrt(3);
 
@@ -140,5 +149,214 @@ describe('sdgHexagon2d', () => {
         return vec3f(d, ((s * g) / d));
       }"
     `);
+  });
+});
+
+/** Signed distance to a polygon, by checking every edge and counting ray crossings */
+function polygonDistance(p: d.v2f, vertices: d.v2f[]) {
+  let result = Infinity;
+  let inside = false;
+  vertices.forEach((a, i) => {
+    const b = vertices[(i + 1) % vertices.length]!;
+    const [ex, ey, px, py] = [b.x - a.x, b.y - a.y, p.x - a.x, p.y - a.y];
+    const t = Math.min(1, Math.max(0, (px * ex + py * ey) / (ex * ex + ey * ey)));
+    result = Math.min(result, Math.hypot(px - ex * t, py - ey * t));
+    if (a.y > p.y !== b.y > p.y && px < (ex * py) / ey) {
+      inside = !inside;
+    }
+  });
+  return inside ? -result : result;
+}
+
+/** Vertices on a circle, `angle` radians clockwise from the top */
+function onCircle(radius: number, angle: number) {
+  return d.vec2f(radius * Math.sin(angle), radius * Math.cos(angle));
+}
+
+const grid: d.v2f[] = [];
+for (let x = -1.93; x < 2; x += 0.17) {
+  for (let y = -1.89; y < 2; y += 0.19) {
+    grid.push(d.vec2f(x, y));
+  }
+}
+
+function expectToMatchPolygon(sdf: (p: d.v2f) => number, vertices: d.v2f[]) {
+  for (const p of grid) {
+    expect(sdf(p)).toBeCloseTo(polygonDistance(p, vertices), 4);
+  }
+}
+
+describe('sdTriangle2d', () => {
+  const a = d.vec2f(-0.8, -0.6);
+  const b = d.vec2f(1.1, -0.3);
+  const c = d.vec2f(0.1, 0.9);
+
+  it('matches the polygon in both winding orders', () => {
+    expectToMatchPolygon((p) => sdTriangle2d(p, a, b, c), [a, b, c]);
+    expectToMatchPolygon((p) => sdTriangle2d(p, c, b, a), [a, b, c]);
+  });
+
+  it('is zero on the vertices', () => {
+    expect(sdTriangle2d(a, a, b, c)).toBeCloseTo(0);
+    expect(sdTriangle2d(b, a, b, c)).toBeCloseTo(0);
+    expect(sdTriangle2d(c, a, b, c)).toBeCloseTo(0);
+  });
+
+  it('resolves to WGSL', () => {
+    expect(tgpu.resolve([sdTriangle2d])).toMatchInlineSnapshot(`
+      "fn dot2(v: vec2f) -> f32 {
+        return dot(v, v);
+      }
+
+      fn edgeDistanceSq(toPoint: vec2f, edge: vec2f) -> f32 {
+        let h = saturate((dot(toPoint, edge) / max(dot2(edge), 1e-30f)));
+        return dot2((toPoint - (edge * h)));
+      }
+
+      fn cross_1(a: vec2f, b: vec2f) -> f32 {
+        return ((a.x * b.y) - (a.y * b.x));
+      }
+
+      fn sdTriangle2d(point: vec2f, A: vec2f, B: vec2f, C: vec2f) -> f32 {
+        let ba = (B - A);
+        let cb = (C - B);
+        let ac = (A - C);
+        let pa = (point - A);
+        let pb = (point - B);
+        let pc = (point - C);
+        let dist = sqrt(min(min(edgeDistanceSq(pa, ba), edgeDistanceSq(pb, cb)), edgeDistanceSq(pc, ac)));
+        let winding = sign(cross_1(ba, cb));
+        let side = min(min((winding * cross_1(ba, pa)), (winding * cross_1(cb, pb))), (winding * cross_1(ac, pc)));
+        return select(dist, -(dist), (side > 0f));
+      }"
+    `);
+  });
+});
+
+describe('sdRhombus2d', () => {
+  it.each([
+    [1, 0.6],
+    [0.3, 1.4],
+  ])('matches the polygon with half-diagonals %d and %d', (x, y) => {
+    expectToMatchPolygon(
+      (p) => sdRhombus2d(p, d.vec2f(x, y)),
+      [d.vec2f(x, 0), d.vec2f(0, y), d.vec2f(-x, 0), d.vec2f(0, -y)],
+    );
+  });
+
+  it('resolves to WGSL', () => {
+    expect(tgpu.resolve([sdRhombus2d])).toMatchInlineSnapshot(`
+      "fn dot2(v: vec2f) -> f32 {
+        return dot(v, v);
+      }
+
+      fn edgeDistanceSq(toPoint: vec2f, edge: vec2f) -> f32 {
+        let h = saturate((dot(toPoint, edge) / max(dot2(edge), 1e-30f)));
+        return dot2((toPoint - (edge * h)));
+      }
+
+      fn cross_1(a: vec2f, b: vec2f) -> f32 {
+        return ((a.x * b.y) - (a.y * b.x));
+      }
+
+      fn sdRhombus2d(point: vec2f, size: vec2f) -> f32 {
+        let edge = vec2f(-(size.x), size.y);
+        let toPoint = (abs(point) - vec2f(size.x, 0f));
+        let dist = sqrt(edgeDistanceSq(toPoint, edge));
+        return select(dist, -(dist), (cross_1(toPoint, edge) < 0f));
+      }"
+    `);
+  });
+});
+
+describe('sdPentagon2d', () => {
+  it('matches the polygon', () => {
+    const circumradius = 0.8 / Math.cos(Math.PI / 5);
+    const vertices = [1, 3, 5, 7, 9].map((i) => onCircle(circumradius, (i * Math.PI) / 5));
+    expectToMatchPolygon((p) => sdPentagon2d(p, 0.8), vertices);
+  });
+
+  it('resolves to WGSL', () => {
+    expect(tgpu.resolve([sdPentagon2d])).toMatchInlineSnapshot(`
+      "fn sdPentagon2d(point: vec2f, radius: f32) -> f32 {
+        let k = vec3f(0.80901700258255, 0.5877852439880371, 0.7265425324440002);
+        let n = vec2f(-(k.x), k.y);
+        var p = vec2f(abs(point.x), point.y);
+        p -= (n * (2f * min(dot(n, p), 0f)));
+        p -= (k.xy * (2f * min(dot(k.xy, p), 0f)));
+        p -= vec2f(clamp(p.x, (-(k.z) * radius), (k.z * radius)), radius);
+        return (length(p) * sign(p.y));
+      }"
+    `);
+  });
+});
+
+describe('sdStar2d', () => {
+  it.each([
+    [5, 1.2, 0.5],
+    [3, 1, 0.2],
+    [8, 1.5, 1.1],
+    // a regular 12-sided polygon
+    [6, 1, 1],
+  ])('matches the polygon with %d tips and radii %d and %d', (tips, outer, inner) => {
+    const vertices = Array.from({ length: tips * 2 }, (_, i) =>
+      onCircle(i % 2 === 0 ? outer : inner, (i * Math.PI) / tips),
+    );
+    expectToMatchPolygon((p) => sdStar2d(p, outer, inner, tips), vertices);
+  });
+
+  it('is minus the distance to the closest edge at the center', () => {
+    expect(sdStar2d(d.vec2f(), 1, 1, 6)).toBeCloseTo(-Math.cos(Math.PI / 12));
+  });
+
+  it('resolves to WGSL', () => {
+    expect(tgpu.resolve([sdStar2d])).toMatchInlineSnapshot(`
+      "fn dot2(v: vec2f) -> f32 {
+        return dot(v, v);
+      }
+
+      fn edgeDistanceSq(toPoint: vec2f, edge: vec2f) -> f32 {
+        let h = saturate((dot(toPoint, edge) / max(dot2(edge), 1e-30f)));
+        return dot2((toPoint - (edge * h)));
+      }
+
+      fn cross_1(a: vec2f, b: vec2f) -> f32 {
+        return ((a.x * b.y) - (a.y * b.x));
+      }
+
+      fn sdStar2d(point: vec2f, outerRadius: f32, innerRadius: f32, tips: f32) -> f32 {
+        let halfSector = (3.141592653589793f / tips);
+        let angle = atan2(point.x, point.y);
+        let nearestTip = floor(((angle / (2f * halfSector)) + 0.5f));
+        let folded = abs((angle - ((nearestTip * 2f) * halfSector)));
+        let p = (length(point) * vec2f(sin(folded), cos(folded)));
+        let tip = vec2f(0f, outerRadius);
+        let edge = ((innerRadius * vec2f(sin(halfSector), cos(halfSector))) - tip);
+        let toPoint = (p - tip);
+        let dist = sqrt(edgeDistanceSq(toPoint, edge));
+        return select(dist, -(dist), (cross_1(edge, toPoint) < 0f));
+      }"
+    `);
+  });
+});
+
+describe('collapsed 2D shapes', () => {
+  const center = d.vec2f(0, 0);
+  const right = d.vec2f(1, 0);
+
+  it('measure the distance to a point', () => {
+    const p = d.vec2f(3, 4);
+    expect(sdTriangle2d(p, center, center, center)).toBeCloseTo(5);
+    expect(sdRhombus2d(p, center)).toBeCloseTo(5);
+    expect(sdPentagon2d(p, 0)).toBeCloseTo(5);
+    expect(sdStar2d(p, 0, 0, 5)).toBeCloseTo(5);
+  });
+
+  it('measure the distance to a line', () => {
+    const p = d.vec2f(3, 0);
+    expect(sdTriangle2d(p, center, center, right)).toBeCloseTo(2);
+    expect(sdTriangle2d(p, d.vec2f(-1, 0), center, right)).toBeCloseTo(2);
+    expect(sdRhombus2d(p, right)).toBeCloseTo(2);
+    expect(sdStar2d(d.vec2f(0, 3), 1, 0, 5)).toBeCloseTo(2);
   });
 });
