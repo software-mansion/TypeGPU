@@ -16,7 +16,7 @@ All take and return `vec3f`.
 |---|---|
 | `srgbToLinear(rgb)` | sRGB-encoded → linear |
 | `linearToSrgb(linear)` | linear → sRGB-encoded |
-| `rgbToHsv(rgb)` / `hsvToRgb(hsv)` | RGB ↔ HSV, all components in `[0, 1]` (hue `1` = 360°) |
+| `rgbToHsv(rgb)` / `hsvToRgb(hsv)` | RGB ↔ HSV, all components in `[0, 1]` (hue `1` = 360°); `hsvToRgb` wraps hues outside that range |
 | `rgbToOklab(rgb)` | sRGB-encoded → Oklab `(L, a, b)` |
 | `oklabToRgb(lab)` | Oklab → sRGB-encoded, gamut-clipped through `oklabGamutClipSlot` |
 | `linearRgbToOklab(linear)` / `oklabToLinearRgb(lab)` | linear ↔ Oklab, no clipping |
