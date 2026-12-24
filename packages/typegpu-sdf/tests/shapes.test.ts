@@ -326,7 +326,7 @@ describe('sdStar2d', () => {
 
       fn sdStar2d(point: vec2f, outerRadius: f32, innerRadius: f32, tips: f32) -> f32 {
         let halfSector = (3.141592653589793f / tips);
-        let angle = atan2(point.x, point.y);
+        let angle = select(0f, atan2(point.x, point.y), (dot2(point) > 0f));
         let nearestTip = floor(((angle / (2f * halfSector)) + 0.5f));
         let folded = abs((angle - ((nearestTip * 2f) * halfSector)));
         let p = (length(point) * vec2f(sin(folded), cos(folded)));

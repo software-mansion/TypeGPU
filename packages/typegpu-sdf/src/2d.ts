@@ -349,7 +349,8 @@ export const sdStar2d = tgpu.fn(
   'use gpu';
   // fold the point into the wedge between a tip and the corner next to it
   const halfSector = Math.PI / tips;
-  const angle = atan2(point.x, point.y);
+  // atan2(0, 0) can be NaN on some GPUs
+  const angle = dot2(point) > 0 ? atan2(point.x, point.y) : 0;
   const nearestTip = floor(angle / (2 * halfSector) + 0.5);
   const folded = abs(angle - nearestTip * 2 * halfSector);
   const p = length(point) * vec2f(sin(folded), cos(folded));
