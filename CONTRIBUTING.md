@@ -22,6 +22,9 @@ adhere to the following workflow:
    [Conventional Commit Specification](https://www.conventionalcommits.org/en/v1.0.0/)
    for commit messages.
 5. Make sure all the tests pass when running `pnpm test`.
+   If you're adding or changing runtime code in `typegpu`, keep it
+   tree-shakeable, as described in the
+   [tree-shaking guide](./packages/typegpu/docs/treeshaking.md).
 6. Submit the PR for review.
 
 After your pull request is submitted, we will review it at as soon as possible.
