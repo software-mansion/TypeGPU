@@ -10,7 +10,7 @@ export const tintByFireColor = (rgb: d.v3f) => {
   'use gpu';
   const hsv = rgbToHsv(rgb);
   const tint = shading.$.fireTint;
-  return hsvToRgb(d.vec3f(std.fract(hsv.x + tint.x + 1), hsv.y * tint.y, hsv.z));
+  return hsvToRgb(d.vec3f(hsv.x + tint.x, hsv.y * tint.y, hsv.z));
 };
 
 const sampleDisplay = (uv: d.v2f) => {

@@ -691,7 +691,7 @@ describe('fire-text example', () => {
       fn tintByFireColor(rgb: vec3f) -> vec3f {
         let hsv = rgbToHsv(rgb);
         let tint = (&shadingUniform.fireTint);
-        return hsvToRgb(vec3f(fract(((hsv.x + (*tint).x) + 1f)), (hsv.y * (*tint).y), hsv.z));
+        return hsvToRgb(vec3f((hsv.x + (*tint).x), (hsv.y * (*tint).y), hsv.z));
       }
 
       struct smokeFragment_Input {
@@ -853,7 +853,7 @@ describe('fire-text example', () => {
       fn tintByFireColor(rgb: vec3f) -> vec3f {
         let hsv = rgbToHsv(rgb);
         let tint = (&shadingUniform.fireTint);
-        return hsvToRgb(vec3f(fract(((hsv.x + (*tint).x) + 1f)), (hsv.y * (*tint).y), hsv.z));
+        return hsvToRgb(vec3f((hsv.x + (*tint).x), (hsv.y * (*tint).y), hsv.z));
       }
 
       struct particleFragment_Input {
