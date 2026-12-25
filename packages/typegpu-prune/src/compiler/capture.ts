@@ -29,7 +29,13 @@ import {
   type TextureViewArtifact,
   type VertexLayoutArtifact,
 } from '../artifact.ts';
-import { type CaptureSource, collectInits, metaOf } from '../runtimeFunction.ts';
+import {
+  type CaptureSource,
+  collectInits,
+  metaOf,
+  type RuntimeFunctionMeta,
+} from '../runtimeFunction.ts';
+import { RUNTIME_COUNTERPARTS, type StageAssumptions, StageError, Stager } from './stage.ts';
 import {
   createRecordingDevice,
   installRecordingNavigator,
@@ -195,17 +201,19 @@ class Capturer {
   readonly heap: SurfaceNode[] = [];
   readonly inits: number[] = [];
   readonly #mutable = new Set<object>();
+  readonly #assumed: StageAssumptions;
   /** Where each object was first described, for the second reference to move it to the heap */
   readonly #objects = new Map<object, SurfaceNode>();
   /** The first array seen over each piece of memory */
   readonly #memory = new Map<ArrayBufferLike, object>();
 
   readonly #ids = new Map<unknown, number>();
-  /** The first pipeline that was described of each GPU pipeline */
-  readonly #bases = new Map<unknown, number>();
+  /** The first entry of each GPU pipeline */
+  readonly #rawPipelines = new Map<unknown, number>();
 
-  constructor(root: TgpuRoot) {
+  constructor(root: TgpuRoot, changing: Set<object>) {
     this.root = root;
+    this.#assumed = { read: new Map(), written: new Set(changing) };
   }
 
   #memo<T>(key: unknown, table: T[], create: () => T): number {
@@ -381,6 +389,9 @@ class Capturer {
           `${path}: functions with properties, such as '${String(own[0])}', can't be kept for runtime. Return the property next to the function instead.`,
         );
       }
+      if (meta.staged) {
+        return this.#staged(fn, meta);
+      }
       return {
         location: meta.location,
         ir: meta.ir,
@@ -392,6 +403,54 @@ class Capturer {
         ),
       };
     });
+  }
+
+  /** The part of a function that's left for runtime */
+  #staged(fn: Function, meta: RuntimeFunctionMeta): FunctionArtifact {
+    let staged;
+    try {
+      staged = new Stager(this.root, this.#assumed).stage(fn);
+    } catch (error) {
+      throw error instanceof StageError ? new PrecompileError(error.message) : error;
+    }
+    const captures = Object.fromEntries(
+      Array.from(staged.captures, ([id, item]) => [
+        id,
+        'source' in item
+          ? this.#capture(item.source, `${meta.location}: '${item.name}'`, item.name)
+          : this.surface(item.value, `${meta.location}: something used at runtime`, true),
+      ]),
+    );
+    // Only what was captured above has an id
+    const { buffers, textures, guarded } = staged.resources;
+    const ids = (raws: unknown[]) =>
+      raws.flatMap((raw) => {
+        const id = this.#ids.get(raw);
+        return id === undefined ? [] : [id];
+      });
+    const template = {
+      buffers: [
+        ...ids(
+          [...buffers].map((buffer) =>
+            this.#unwrapBuffer(
+              (buffer as { resourceType: string }).resourceType === 'buffer'
+                ? buffer
+                : snapshotBuffer(buffer),
+            ),
+          ),
+        ),
+        ...ids([...guarded]).map(
+          (id) => (this.guardedPipelines[id] as GuardedPipelineArtifact).sizeBuffer,
+        ),
+      ],
+      textures: ids([...textures].map((texture) => this.root.unwrap(texture as never))),
+    };
+    return { location: meta.location, ir: staged.ir, captures, template };
+  }
+
+  /** Objects that staged functions took for constant, though something could change them at runtime */
+  wrongAssumptions(): object[] {
+    return [...this.#assumed.read.keys()].filter((object) => this.#objects.has(object));
   }
 
   #capture(source: CaptureSource, path: string, name: string): CaptureNode {
@@ -417,17 +476,25 @@ class Capturer {
       return { kind: 'cell', id };
     }
     const value = source.value();
-    if (source.import?.name === '*' && !/^typegpu(\/|$)/.test(source.import.source)) {
-      return { kind: 'import', ...source.import };
+    if (
+      source.import?.name === '*' &&
+      !source.import.gpu &&
+      !/^typegpu(\/|$)/.test(source.import.source)
+    ) {
+      return { kind: 'import', source: source.import.source, name: '*' };
+    }
+    if (source.import?.source === 'typegpu' && RUNTIME_COUNTERPARTS.has(source.import.name)) {
+      return { kind: 'import', source: '@typegpu/prune/runtime', name: source.import.name };
     }
     if (
       typeof value === 'function' &&
       source.import &&
       !/^typegpu(\/|$)/.test(source.import.source) &&
+      !source.import.gpu &&
       !metaOf(value) &&
       !d.isData(value)
     ) {
-      return { kind: 'import', ...source.import };
+      return { kind: 'import', source: source.import.source, name: source.import.name };
     }
     return this.surface(value, path, true);
   }
@@ -478,17 +545,6 @@ class Capturer {
     }));
   }
 
-  /** Pipelines derived with `.with()` have the same GPU pipeline, which should stay one at runtime */
-  #base(raw: unknown, pipeline: object): { base?: number } {
-    const id = this.#ids.get(pipeline) as number;
-    const base = this.#bases.get(raw);
-    if (base === undefined) {
-      this.#bases.set(raw, id);
-      return {};
-    }
-    return { base };
-  }
-
   #groups(
     usedLayouts: (Layout | undefined)[] | undefined,
     bound: [unknown, unknown][] | undefined,
@@ -503,6 +559,15 @@ class Capturer {
         ...(prior !== undefined && { bindGroup: this.bindGroup(prior) }),
       };
     });
+  }
+
+  #sharedWith(raw: unknown, table: unknown[]): { sharedWith?: number } {
+    const first = this.#rawPipelines.get(raw);
+    if (first !== undefined) {
+      return { sharedWith: first };
+    }
+    this.#rawPipelines.set(raw, table.length - 1);
+    return {};
   }
 
   #inputs(
@@ -565,13 +630,14 @@ class Capturer {
       if (!desc) {
         throw new PrecompileError('Internal: expected a recorded compute pipeline.');
       }
+      const shared = this.#sharedWith(soul.raw, this.computePipelines);
       const code = recordOf<GPUShaderModuleDescriptor>(desc.compute.module)?.desc.code ?? '';
       const groups = this.#groups(soul.usedBindGroupLayouts, soul.bindGroups);
       return {
         shader: this.shader(code),
         ...(desc.compute.entryPoint !== undefined && { entryPoint: desc.compute.entryPoint }),
         groups,
-        ...this.#base(soul.raw, pipeline),
+        ...shared,
         ...this.#inputs(pipeline as Pipeline, soul.usedImmediate, groups),
       };
     });
@@ -616,6 +682,7 @@ class Capturer {
       if (!desc) {
         throw new PrecompileError('Internal: expected a recorded render pipeline.');
       }
+      const shared = this.#sharedWith(soul.raw, this.renderPipelines);
       const code = recordOf<GPUShaderModuleDescriptor>(desc.vertex.module)?.desc.code ?? '';
       const { module: _vertexModule, ...vertex } = desc.vertex;
       // Targets without a format got the placeholder for the preferred canvas format
@@ -639,7 +706,6 @@ class Capturer {
       return {
         shader: this.shader(code),
         groups,
-        ...this.#base(soul.raw, pipeline),
         vertexSlots: (soul.usedVertexLayouts ?? []).map((layout) => this.vertexLayout(layout)),
         vertexBuffers: (soul.vertexBuffers ?? []).map(([layout, buffer]) => {
           const raw = recordOf(buffer)
@@ -659,6 +725,7 @@ class Capturer {
         }) as RenderPipelineArtifact['descriptor'],
         ...(preferredFormatTargets.length > 0 && { preferredFormatTargets }),
         ...(targetKeys.some((key) => key !== null) && { targetKeys }),
+        ...shared,
         ...this.#inputs(pipeline as Pipeline, soul.usedImmediate, groups),
       };
     });
@@ -728,7 +795,7 @@ class Capturer {
       throw new PrecompileError(
         `${path}: ${lost} can't be kept for runtime.${
           lost.startsWith('getters')
-            ? " They come from a module that doesn't import runtime(), so what they do isn't known."
+            ? " They come from a module that uses neither TypeGPU nor runtime(), so what they do isn't known."
             : ''
         }`,
       );
@@ -816,7 +883,7 @@ class Capturer {
       case 'uniform':
       case 'mutable':
       case 'readonly':
-        return { kind: 'buffer', id: this.buffer(snapshotBuffer(value)) };
+        return { kind: 'buffer', id: this.buffer(snapshotBuffer(value)), binding: true };
       case 'sampler':
         return { kind: 'sampler', id: this.rawSampler(this.root.unwrap(value as never)) };
       case 'bind-group-layout':
@@ -1048,10 +1115,22 @@ export async function capture(
 
     // Pipelines are created lazily, so TypeGPU picks the default format of their targets only now
     recordingNavigator.allowPreferredFormat();
-    const capturer = new Capturer(root);
-    const surface = capturer.surface(result, 'result');
-    for (const init of collected.inits) {
-      capturer.inits.push(capturer.function(init, 'runtime.init()'));
+    // Objects that can change at runtime are left for runtime by staged functions. Whether one can is
+    // known only once everything was captured, so it's done again when that turns out to be the case
+    const changing = new Set<object>();
+    let capturer: Capturer;
+    let surface: SurfaceNode;
+    for (;;) {
+      capturer = new Capturer(root, changing);
+      surface = capturer.surface(result, 'result');
+      for (const init of collected.inits) {
+        capturer.inits.push(capturer.function(init, 'runtime.init()'));
+      }
+      const wrong = capturer.wrongAssumptions();
+      if (wrong.length === 0) {
+        break;
+      }
+      wrong.forEach((object) => changing.add(object));
     }
     const artifact = capturer.artifact(surface);
     if (JSON.stringify(artifact).includes(PREFERRED_FORMAT)) {

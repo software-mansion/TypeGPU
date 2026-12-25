@@ -138,7 +138,7 @@ export const gpu = precompile(async () => {
 });`,
         filename,
       );
-    const results = await Promise.all([app('first', 300), app('second', 500), app('third', 100)]);
+    const results = await Promise.all([app('first', 100), app('second', 200), app('third', 50)]);
     for (const [idx, name] of ['first', 'second', 'third'].entries()) {
       expect(results[idx]?.code.match(/first|second|third/g)).toStrictEqual([name]);
     }

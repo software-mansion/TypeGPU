@@ -20,6 +20,8 @@ export type Reader = (input: DataView, offset: number, littleEndian?: boolean) =
 export interface Codec {
   readonly size: number;
   readonly align: number;
+  /** For arrays of `u16`, as index buffers are told apart by it */
+  readonly u16?: boolean | undefined;
   readonly write?: Writer | undefined;
   readonly read?: Reader | undefined;
   /** Of arrays, as on their schemas */
@@ -101,6 +103,8 @@ export interface GroupArtifact {
 }
 
 export interface PipelineInputs {
+  /** An earlier entry this one was derived from the same pipeline as, using `.with()`. They share a GPU pipeline */
+  readonly sharedWith?: number | undefined;
   readonly immediate?: { readonly name: string; readonly schema: number } | undefined;
   /** Present when capturing keeps logs */
   readonly logs?: LogsArtifact | undefined;
@@ -110,8 +114,6 @@ export interface ComputePipelineArtifact extends PipelineInputs {
   readonly shader: number;
   readonly entryPoint?: string | undefined;
   readonly groups: (GroupArtifact | null)[];
-  /** The pipeline this one is derived from with `.with()`, which it shares its GPU pipeline with */
-  readonly base?: number | undefined;
 }
 
 export interface GuardedPipelineArtifact {
@@ -124,8 +126,6 @@ export interface GuardedPipelineArtifact {
 export interface RenderPipelineArtifact extends PipelineInputs {
   readonly shader: number;
   readonly groups: (GroupArtifact | null)[];
-  /** As in compute pipelines */
-  readonly base?: number | undefined;
   /** Vertex layout of each vertex buffer slot */
   readonly vertexSlots: number[];
   /** Vertex buffers bound at build time, as [vertex layout, buffer] */
@@ -210,7 +210,8 @@ export type SurfaceNode =
   | { readonly kind: 'schema'; readonly id: number }
   /** A partially applied `d.arrayOf(T)` or `d.disarrayOf(T)`, as the runtime-sized array schema */
   | { readonly kind: 'arrayOf'; readonly id: number }
-  | { readonly kind: 'buffer'; readonly id: number }
+  /** `binding` is whether it's what `root.createUniform()` and the like return, instead of the buffer within */
+  | { readonly kind: 'buffer'; readonly id: number; readonly binding?: boolean }
   | { readonly kind: 'sampler'; readonly id: number }
   | { readonly kind: 'layout'; readonly id: number }
   | { readonly kind: 'bindGroup'; readonly id: number }
@@ -247,7 +248,12 @@ export interface FunctionArtifact {
   readonly location: string;
   readonly ir: Func;
   readonly captures: Record<string, CaptureNode>;
+  /** Buffers and textures each call has its own of, as well as whatever refers to them */
+  readonly template?: { readonly buffers: number[]; readonly textures: number[] } | undefined;
 }
+
+/** Entries of the tables that belong to a call of a function, by the name of their getter */
+export type TemplateEntries = Partial<Record<keyof AttachContext, number[]>>;
 
 export interface CellArtifact {
   readonly name: string;
@@ -314,11 +320,15 @@ export interface AttachContext {
   makeArray(count: number, element: (value?: never) => unknown): (value?: never) => unknown;
   vector(type: string, values: (number | boolean)[]): unknown;
   readonly root: unknown;
+  /** A context with its own `entries`, and the rest shared */
+  fork(entries: TemplateEntries): AttachContext;
   texture(id: number): unknown;
   textureView(id: number): unknown;
   /** The codec of `length` elements of a runtime-sized array codec, as `d.arrayOf(T)(length)` */
   arrayOf(id: number): (length: number) => Codec;
   buffer(id: number): unknown;
+  /** What `root.createUniform()` and the like return, around a buffer */
+  binding(id: number): unknown;
   sampler(id: number): unknown;
   layout(id: number): unknown;
   bindGroup(id: number): unknown;

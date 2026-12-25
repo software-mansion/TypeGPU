@@ -1,7 +1,7 @@
 /**
  * Runs `cases.ts` on full TypeGPU and precompiled, and tells how the two differ.
  *
- *   node packages/typegpu-prune/exploration/adversarial/run.ts [filter] [--shard 1/2] [--json file]
+ *   node packages/typegpu-prune/exploration/adversarial/run.ts [filter] [--staged] [--shard 1/2] [--json file]
  */
 
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -19,6 +19,10 @@ const filter = process.argv[2]?.startsWith('--') ? undefined : process.argv[2];
 const shardAt = process.argv.indexOf('--shard');
 const [shard = 1, shards = 1] =
   shardAt > 0 ? (process.argv[shardAt + 1] as string).split('/').map(Number) : [];
+/** Has functions marked with `runtime()` go through the staging of `runtime.staged()` instead */
+const staged = process.argv.includes('--staged');
+const markedAs = (code: string) =>
+  staged ? code.replace(/\bruntime\((?!\s*\w+\))/g, 'runtime.staged(') : code;
 const selected = cases.filter(
   ({ name }, idx) => (!filter || name.includes(filter)) && idx % shards === shard - 1,
 );
@@ -37,7 +41,7 @@ async function buildCase(item: Case, precompile: boolean, dir: string): Promise<
   const header = `// @ts-nocheck\nimport { d, std, tgpu } from 'typegpu';\n`;
   await writeFile(
     join(dir, 'lib.ts'),
-    `${header}import { runtime } from '@typegpu/prune';\n${item.lib}`,
+    `${header}import { runtime } from '@typegpu/prune';\n${markedAs(item.lib)}`,
   );
   await writeFile(
     join(dir, 'app.ts'),

@@ -12,7 +12,7 @@ import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createTypegpuTransform } from 'unplugin-typegpu';
 import typegpuPlugin from 'unplugin-typegpu/esbuild';
-import { markRuntimeFunctions, usesRuntime } from './markRuntime.ts';
+import { markRuntimeFunctions, mayHaveRuntimeFunctions, usesTypegpu } from './markRuntime.ts';
 import type { SerializeResult } from './serialize.ts';
 import type { Options as TypegpuOptions } from 'unplugin-typegpu';
 
@@ -81,17 +81,23 @@ export function runtimeFunctions({
   include,
 }: RuntimeFunctionsOptions = {}): Plugin {
   const transform = createTypegpuTransform(typegpuOptions);
+  const usage = new Map<string, Promise<boolean>>();
   return {
     name: 'typegpu-prune:runtime-functions',
     setup(ctx) {
       ctx.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (args) => {
         const code = await readFile(args.path, 'utf8');
         const always = include?.(args.path) ?? false;
-        if (!always && !usesRuntime(code)) {
+        if (!always && !mayHaveRuntimeFunctions(code)) {
           return undefined;
         }
         const marked = await markRuntimeFunctions(code, args.path, {
           always,
+          usesTypegpu(path) {
+            const known = usage.get(path) ?? readFile(path, 'utf8').then(usesTypegpu, () => false);
+            usage.set(path, known);
+            return known;
+          },
           async resolve(source) {
             if (/^typegpu(\/.*)?$/.test(source)) {
               return undefined;

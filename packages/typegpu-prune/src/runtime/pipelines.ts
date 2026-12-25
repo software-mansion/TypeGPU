@@ -448,8 +448,13 @@ export class PrunedRenderPipeline {
 
   withIndexBuffer(
     buffer: PrunedBuffer | GPUBuffer,
-    format: GPUIndexFormat = 'uint32',
+    format: GPUIndexFormat = 'dataType' in buffer && buffer.dataType.u16 ? 'uint16' : 'uint32',
   ): PrunedRenderPipeline {
+    if (typeof format !== 'string') {
+      throw new Error(
+        '[@typegpu/prune] Offsets of index buffers are not supported at runtime yet.',
+      );
+    }
     return this.#derive({ index: { buffer, format } });
   }
 

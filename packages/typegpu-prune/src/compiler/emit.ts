@@ -10,12 +10,14 @@ import type {
   ScalarKind,
   SchemaArtifact,
   SurfaceNode,
+  TemplateEntries,
 } from '../artifact.ts';
 import { NodeTypeCatalog as N } from 'tinyest';
 import { type Func, JsNodeTypeCatalog as J } from '../ir/nodes.ts';
 import {
   PrunedBindGroup,
   PrunedBuffer,
+  PrunedBufferBinding,
   PrunedLayout,
   PrunedRoot,
   PrunedTexture,
@@ -96,7 +98,9 @@ function codec(described: SchemaArtifact): string {
   } catch {
     // Same as above
   }
-  return `{ size: ${described.size}, align: ${described.align}, write: ${write}, read: ${read} }`;
+  const isU16 =
+    described.type === 'array' && described.element.type === 'd' && described.element.key === 'u16';
+  return `{ size: ${described.size}, align: ${described.align}, write: ${write}, read: ${read}${isU16 ? ', u16: true' : ''} }`;
 }
 
 function runtimePipeline({
@@ -149,9 +153,12 @@ function hash(text: string): string {
 }
 
 /** What pruned resources have, by the kind of what is captured. Schemas have nothing left to read */
-const MEMBERS: Partial<Record<CaptureNode['kind'], { prototype?: object; fields: string[] }>> = {
+const MEMBERS: Partial<
+  Record<CaptureNode['kind'] | 'binding', { prototype?: object; fields: string[] }>
+> = {
   root: { prototype: PrunedRoot.prototype, fields: ['device'] },
   buffer: { prototype: PrunedBuffer.prototype, fields: ['root', 'dataType'] },
+  binding: { prototype: PrunedBufferBinding.prototype, fields: ['buffer'] },
   layout: { prototype: PrunedLayout.prototype, fields: [] },
   vertexLayout: { prototype: PrunedVertexLayout.prototype, fields: ['stride', 'stepMode'] },
   bindGroup: { prototype: PrunedBindGroup.prototype, fields: ['layout'] },
@@ -190,7 +197,10 @@ function checkMembers({ ir, captures, location }: FunctionArtifact): void {
           ? [node[2], node[4]]
           : [];
     const name = capturedName(object);
-    const members = name !== undefined ? MEMBERS[captures[name]?.kind ?? 'value'] : undefined;
+    const captured = name !== undefined ? captures[name] : undefined;
+    const members =
+      captured &&
+      MEMBERS[captured.kind === 'buffer' && captured.binding ? 'binding' : captured.kind];
     if (
       members &&
       typeof member === 'string' &&
@@ -199,7 +209,7 @@ function checkMembers({ ir, captures, location }: FunctionArtifact): void {
     ) {
       throw new PrecompileError(
         `${location}: ${name}.${member} isn't available at runtime. ${
-          captures[name as string]?.kind === 'root' ? 'Call' : 'Read'
+          captured?.kind === 'root' ? 'Call' : 'Read'
         } it outside of the runtime function.`,
       );
     }
@@ -238,6 +248,47 @@ const props = (
     }),
   ].join(', ')} }`;
 
+/** The ids of matching items of a table */
+const where = <T>(table: readonly T[] | undefined, test: (item: T) => boolean) =>
+  (table ?? []).flatMap((item, id) => (test(item) ? [id] : []));
+
+/** Everything that refers to buffers and textures of a template, directly or not */
+function templateEntries(
+  artifact: Artifact,
+  { buffers, textures }: NonNullable<FunctionArtifact['template']>,
+): TemplateEntries {
+  const textureView = where(artifact.textureViews, ({ texture }) => textures.includes(texture));
+  const bindGroup = where(artifact.bindGroups, ({ entries }) =>
+    entries.some(
+      (ref) =>
+        ref !== null &&
+        ('buffer' in ref
+          ? buffers.includes(ref.buffer)
+          : 'textureView' in ref && textureView.includes(ref.textureView)),
+    ),
+  );
+  const isBound = ({ groups }: Pick<ComputePipelineArtifact, 'groups'>) =>
+    groups.some((group) => group?.bindGroup !== undefined && bindGroup.includes(group.bindGroup));
+  const compute = where(artifact.computePipelines, isBound);
+  return {
+    buffer: buffers,
+    binding: buffers,
+    texture: textures,
+    textureView,
+    bindGroup,
+    compute,
+    guarded: where(
+      artifact.guardedPipelines,
+      ({ pipeline, sizeBuffer }) => compute.includes(pipeline) || buffers.includes(sizeBuffer),
+    ),
+    render: where(
+      artifact.renderPipelines,
+      (pipeline) =>
+        isBound(pipeline) || pipeline.vertexBuffers.some(([, buffer]) => buffers.includes(buffer)),
+    ),
+  };
+}
+
 export function emitWithImports(
   artifact: Artifact,
   options: EmitOptions,
@@ -265,7 +316,7 @@ export function emitWithImports(
   /** What generated names start with: anything that no function has a name like */
   let prefix = '__';
   const names = JSON.stringify(functions.map(({ ir }) => ir));
-  while (new RegExp(`"${prefix}(?:c|[fhrsv]\\d+)"`).test(names)) {
+  while (new RegExp(`"${prefix}(?:c|own|[fhrsv]\\d+)"`).test(names)) {
     prefix += '_';
   }
   const ctx = functions.length > 0 ? `${prefix}c` : 'c';
@@ -414,7 +465,7 @@ export function emitWithImports(
       case 'arrayOf':
         return `${ctx}.arrayOf(${codecOf(node.id)})`;
       case 'buffer':
-        return `${ctx}.buffer(${node.id})`;
+        return `${ctx}.${node.binding ? 'binding' : 'buffer'}(${node.id})`;
       case 'sampler':
         return `${ctx}.sampler(${node.id})`;
       case 'layout':
@@ -466,15 +517,32 @@ export function emitWithImports(
   };
 
   const functionCode = functions.map((fn, id) => {
-    const { ir, captures, location } = fn;
+    const { ir, captures, location, template } = fn;
+    const entries = template && templateEntries(artifact, template);
+    let usesTemplate = false;
     const names = new Map(
-      Object.entries(captures).map(([name, node]) => [
-        name,
-        captured(node, `${location}: '${name}'`),
-      ]),
+      Object.entries(captures).map(([name, node]) => {
+        const path = `${location}: '${name}'`;
+        const getter = /^\w+(\.(\w+)\((\d+)\))$/.exec(
+          entries && 'id' in node && RESOURCES.includes(node.kind)
+            ? expression(node as SurfaceNode, path)
+            : '',
+        );
+        const [, access, kind, entry] = getter ?? [];
+        if (entries?.[kind as keyof TemplateEntries]?.includes(Number(entry))) {
+          usesTemplate = true;
+          return [name, `${prefix}own${access}`];
+        }
+        return [name, captured(node, path)];
+      }),
     );
     checkMembers(fn);
-    return `const ${prefix}f${id} = ${printFunction(ir as Func, (name) => names.get(name) ?? name)};`;
+    const code = printFunction(ir as Func, (name) => names.get(name) ?? name);
+    return `const ${prefix}f${id} = ${
+      usesTemplate
+        ? code.replace('{\n', `{\nconst ${prefix}own = ${ctx}.fork(${JSON.stringify(entries)});\n`)
+        : code
+    };`;
   });
   const cellCode = cells.map(
     (cell, id) =>

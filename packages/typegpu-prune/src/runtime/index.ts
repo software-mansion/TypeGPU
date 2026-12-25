@@ -7,8 +7,10 @@ export { __tgpuPruneAttach } from './attach.ts';
 export {
   init,
   initFromDevice,
+  isTexture,
   PrunedBindGroup,
   PrunedBuffer,
+  PrunedBufferBinding,
   PrunedCommandEncoder,
   PrunedLayout,
   PrunedRoot,

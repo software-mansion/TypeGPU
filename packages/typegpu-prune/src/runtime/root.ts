@@ -30,6 +30,7 @@ export class PrunedBuffer {
   #initial: unknown;
   #raw: GPUBuffer | undefined;
   #host: DataView | undefined;
+  #destroyed = false;
 
   constructor(root: PrunedRoot, dataType: Codec, initial?: unknown, flags = COPY_SRC_DST) {
     this.root = root;
@@ -37,13 +38,16 @@ export class PrunedBuffer {
     this.#flags = flags;
     if (isGPUBuffer(initial)) {
       this.#raw = initial;
-    } else {
-      this.#initial = initial;
     }
+    this.#initial = initial;
   }
 
   get size(): number {
     return this.#raw?.size ?? this.dataType.size;
+  }
+
+  get destroyed(): boolean {
+    return this.#destroyed;
   }
 
   $usage(...usages: string[]): this {
@@ -68,6 +72,9 @@ export class PrunedBuffer {
   }
 
   unwrap(): GPUBuffer {
+    if (this.#destroyed) {
+      throw new Error('This buffer has been destroyed');
+    }
     if (!this.#raw) {
       const initial = this.#initial;
       this.#raw = this.root.device.createBuffer({
@@ -123,8 +130,12 @@ export class PrunedBuffer {
   }
 
   destroy(): void {
-    this.#raw?.destroy();
-    this.#raw = undefined;
+    if (!this.#destroyed) {
+      this.#destroyed = true;
+      if (!isGPUBuffer(this.#initial)) {
+        this.#raw?.destroy();
+      }
+    }
   }
 
   #writer() {
@@ -133,6 +144,31 @@ export class PrunedBuffer {
       throw new Error('[@typegpu/prune] This schema has no precompiled writer.');
     }
     return write;
+  }
+}
+
+/** What `root.createUniform()` and the like return: a buffer to be used in one way */
+export class PrunedBufferBinding {
+  readonly buffer: PrunedBuffer;
+
+  constructor(buffer: PrunedBuffer) {
+    this.buffer = buffer;
+  }
+
+  $name(_label: string): this {
+    return this;
+  }
+
+  unwrap(): GPUBuffer {
+    return this.buffer.unwrap();
+  }
+
+  write(data: unknown): void {
+    this.buffer.write(data);
+  }
+
+  read(): Promise<unknown> {
+    return this.buffer.read();
   }
 }
 
@@ -295,6 +331,11 @@ export class PrunedTexture {
   }
 }
 
+/** As `isTexture` of `typegpu`, which runtime functions importing it get instead */
+export function isTexture(value: unknown): value is PrunedTexture {
+  return value instanceof PrunedTexture;
+}
+
 /** A view of a `PrunedTexture`, created once it is first bound or attached */
 export class PrunedTextureView {
   readonly resourceType = 'texture-view';
@@ -305,6 +346,10 @@ export class PrunedTextureView {
   constructor(texture: PrunedTexture, descriptor: GPUTextureViewDescriptor) {
     this.texture = texture;
     this.descriptor = descriptor;
+  }
+
+  get size(): readonly number[] {
+    return this.texture.props.size;
   }
 
   $name(_label: string): this {
@@ -332,7 +377,7 @@ function textureEntryView(texture: PrunedTexture, entry: GPUBindGroupLayoutEntry
 }
 
 function toResource(value: unknown, entry?: GPUBindGroupLayoutEntry): GPUBindingResource {
-  if (value instanceof PrunedBuffer) {
+  if (value instanceof PrunedBuffer || value instanceof PrunedBufferBinding) {
     return { buffer: value.unwrap() };
   }
   if (isGPUBuffer(value)) {
@@ -553,16 +598,16 @@ export class PrunedRoot {
     return new PrunedBuffer(this, dataType, initial);
   }
 
-  createUniform(dataType: Codec, initial?: unknown): PrunedBuffer {
-    return this.createBuffer(dataType, initial).$usage('uniform');
+  createUniform(dataType: Codec, initial?: unknown): PrunedBufferBinding {
+    return new PrunedBufferBinding(this.createBuffer(dataType, initial).$usage('uniform'));
   }
 
-  createMutable(dataType: Codec, initial?: unknown): PrunedBuffer {
-    return this.createBuffer(dataType, initial).$usage('storage');
+  createMutable(dataType: Codec, initial?: unknown): PrunedBufferBinding {
+    return new PrunedBufferBinding(this.createBuffer(dataType, initial).$usage('storage'));
   }
 
-  createReadonly(dataType: Codec, initial?: unknown): PrunedBuffer {
-    return this.createBuffer(dataType, initial).$usage('storage');
+  createReadonly(dataType: Codec, initial?: unknown): PrunedBufferBinding {
+    return new PrunedBufferBinding(this.createBuffer(dataType, initial).$usage('storage'));
   }
 
   /** As `root.createTexture()` in TypeGPU */

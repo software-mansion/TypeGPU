@@ -23,7 +23,7 @@ describe('captured artifact', async () => {
         draw: { kind: 'renderPipeline', id: 0 },
         Packed: { kind: 'schema', id: expect.any(Number) },
         pinned: { kind: 'layout', id: expect.any(Number) },
-        exposure: { kind: 'buffer', id: expect.any(Number) },
+        exposure: { kind: 'buffer', id: expect.any(Number), binding: true },
       },
     });
   });

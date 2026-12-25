@@ -8,6 +8,7 @@ import {
 } from 'typegpu';
 import * as d from 'typegpu/data';
 import * as std from 'typegpu/std';
+import { runtime } from '@typegpu/prune';
 
 const INVALID_COORD = 0xffff;
 
@@ -269,9 +270,11 @@ export type Executor = {
   initAsync(): Promise<void>;
 };
 
+type JumpFloodSize = { width: number; height: number };
+
 type JumpFloodOptions = {
   root: TgpuRoot;
-  size: { width: number; height: number };
+  size: JumpFloodSize;
   /**
    * Classify function that determines which pixels are "inside" for the SDF.
    * Returns true if the pixel is inside, false if outside.
@@ -303,38 +306,17 @@ type JumpFloodOptions = {
  * Create a Jump Flood Algorithm executor with separate SDF and color output textures.
  */
 export function createJumpFlood(options: JumpFloodOptions): Executor {
-  const { root, size, classify, getSdf, getColor } = options;
-  const { width, height } = size;
+  return prepareJumpFlood(options)(options.size);
+}
 
-  // Create output textures
-  const sdfTexture = root
-    .createTexture({
-      size: [width, height],
-      format: 'rgba16float',
-    })
-    .$usage('storage', 'sampled');
-
-  const colorTexture = root
-    .createTexture({
-      size: [width, height],
-      format: 'rgba8unorm',
-    })
-    .$usage('storage', 'sampled');
-
-  // Create flood textures
-  const floodTextureA = root
-    .createTexture({
-      size: [width, height],
-      format: 'rgba16uint',
-    })
-    .$usage('storage');
-
-  const floodTextureB = root
-    .createTexture({
-      size: [width, height],
-      format: 'rgba16uint',
-    })
-    .$usage('storage');
+/**
+ * Creates the pipelines of `createJumpFlood()`, and returns a function that creates executors of
+ * them for a given size. Within `precompile()`, that size can be one known only at runtime.
+ */
+export function prepareJumpFlood(
+  options: Omit<JumpFloodOptions, 'size'>,
+): (size: JumpFloodSize) => Executor {
+  const { root, classify, getSdf, getColor } = options;
 
   const offsetUniform = root.createUniform(d.i32);
 
@@ -351,107 +333,139 @@ export function createJumpFlood(options: JumpFloodOptions): Executor {
     .with(colorSlot, getColor)
     .createComputePipeline({ compute: finalizeCompute });
 
-  // Create bind groups
-  const initBG = root.createBindGroup(initLayout, {
-    writeView: floodTextureA.createView(d.textureStorage2d('rgba16uint', 'write-only')),
-  });
+  return runtime(({ width, height }) => {
+    // Create output textures
+    const sdfTexture = root
+      .createTexture({
+        size: [width, height],
+        format: 'rgba16float',
+      })
+      .$usage('storage', 'sampled');
 
-  const pingPongBGs = [
-    root.createBindGroup(pingPongLayout, {
-      readView: floodTextureA.createView(d.textureStorage2d('rgba16uint', 'read-only')),
-      writeView: floodTextureB.createView(d.textureStorage2d('rgba16uint', 'write-only')),
-    }),
-    root.createBindGroup(pingPongLayout, {
-      readView: floodTextureB.createView(d.textureStorage2d('rgba16uint', 'read-only')),
+    const colorTexture = root
+      .createTexture({
+        size: [width, height],
+        format: 'rgba8unorm',
+      })
+      .$usage('storage', 'sampled');
+
+    // Create flood textures
+    const floodTextureA = root
+      .createTexture({
+        size: [width, height],
+        format: 'rgba16uint',
+      })
+      .$usage('storage');
+
+    const floodTextureB = root
+      .createTexture({
+        size: [width, height],
+        format: 'rgba16uint',
+      })
+      .$usage('storage');
+
+    // Create bind groups
+    const initBG = root.createBindGroup(initLayout, {
       writeView: floodTextureA.createView(d.textureStorage2d('rgba16uint', 'write-only')),
-    }),
-  ];
-
-  const distWriteBG = root.createBindGroup(distWriteLayout, {
-    sdfTexture: sdfTexture.createView(d.textureStorage2d('rgba16float', 'write-only')),
-    colorTexture: colorTexture.createView(d.textureStorage2d('rgba8unorm', 'write-only')),
-  });
-
-  const finalizeReadBGs = [
-    root.createBindGroup(finalizeReadLayout, {
-      readView: floodTextureA.createView(d.textureStorage2d('rgba16uint', 'read-only')),
-    }),
-    root.createBindGroup(finalizeReadLayout, {
-      readView: floodTextureB.createView(d.textureStorage2d('rgba16uint', 'read-only')),
-    }),
-  ];
-
-  const workgroupsX = Math.ceil(width / 8);
-  const workgroupsY = Math.ceil(height / 8);
-  const maxDim = Math.max(width, height);
-
-  // Largest power-of-two strictly less than maxDim.
-  const maxRange = 2 ** Math.floor(Math.log2(Math.max(maxDim - 1, 1)));
-
-  function destroy() {
-    floodTextureA.destroy();
-    floodTextureB.destroy();
-    sdfTexture.destroy();
-    colorTexture.destroy();
-  }
-
-  function createExecutor(additionalBindGroups: TgpuBindGroup[] = []): Executor {
-    // Pre-cache pipeline+bindgroup combos to avoid re-chaining per frame.
-    let prebuiltInitPipeline = initFromSeedPipeline.with(initBG);
-    for (const bg of additionalBindGroups) {
-      prebuiltInitPipeline = prebuiltInitPipeline.with(bg);
-    }
-
-    const prebuiltFloodPipelines = pingPongBGs.map((bg) => {
-      let p = jumpFloodPipeline.with(bg);
-      for (const addBg of additionalBindGroups) {
-        p = p.with(addBg);
-      }
-      return p;
     });
 
-    const prebuiltFinalizePipelines = finalizeReadBGs.map((bg) => {
-      let p = finalizePipeline.with(bg).with(distWriteBG);
-      for (const addBg of additionalBindGroups) {
-        p = p.with(addBg);
-      }
-      return p;
-    });
-
-    function run() {
-      prebuiltInitPipeline.dispatchWorkgroups(workgroupsX, workgroupsY);
-
-      let sourceIdx = 0;
-      let offset = maxRange;
-
-      while (offset >= 1) {
-        offsetUniform.write(offset);
-        prebuiltFloodPipelines[sourceIdx]?.dispatchWorkgroups(workgroupsX, workgroupsY);
-        sourceIdx ^= 1;
-        offset = Math.floor(offset / 2);
-      }
-
-      // Finalize: JFA+1 at offset=1 fused with distance field output
-      prebuiltFinalizePipelines[sourceIdx]?.dispatchWorkgroups(workgroupsX, workgroupsY);
-    }
-
-    const pipelines = [
-      prebuiltInitPipeline,
-      ...prebuiltFloodPipelines,
-      ...prebuiltFinalizePipelines,
+    const pingPongBGs = [
+      root.createBindGroup(pingPongLayout, {
+        readView: floodTextureA.createView(d.textureStorage2d('rgba16uint', 'read-only')),
+        writeView: floodTextureB.createView(d.textureStorage2d('rgba16uint', 'write-only')),
+      }),
+      root.createBindGroup(pingPongLayout, {
+        readView: floodTextureB.createView(d.textureStorage2d('rgba16uint', 'read-only')),
+        writeView: floodTextureA.createView(d.textureStorage2d('rgba16uint', 'write-only')),
+      }),
     ];
 
-    return {
-      run,
-      with: (bindGroup) => createExecutor([...additionalBindGroups, bindGroup]),
-      destroy,
-      sdfOutput: sdfTexture,
-      colorOutput: colorTexture,
-      initSync: () => pipelines.forEach((pipeline) => pipeline.initSync()),
-      initAsync: () =>
-        Promise.all(pipelines.map((pipeline) => pipeline.initAsync())).then(() => {}),
-    };
-  }
+    const distWriteBG = root.createBindGroup(distWriteLayout, {
+      sdfTexture: sdfTexture.createView(d.textureStorage2d('rgba16float', 'write-only')),
+      colorTexture: colorTexture.createView(d.textureStorage2d('rgba8unorm', 'write-only')),
+    });
 
-  return createExecutor();
+    const finalizeReadBGs = [
+      root.createBindGroup(finalizeReadLayout, {
+        readView: floodTextureA.createView(d.textureStorage2d('rgba16uint', 'read-only')),
+      }),
+      root.createBindGroup(finalizeReadLayout, {
+        readView: floodTextureB.createView(d.textureStorage2d('rgba16uint', 'read-only')),
+      }),
+    ];
+
+    const workgroupsX = Math.ceil(width / 8);
+    const workgroupsY = Math.ceil(height / 8);
+    const maxDim = Math.max(width, height);
+
+    // Largest power-of-two strictly less than maxDim.
+    const maxRange = 2 ** Math.floor(Math.log2(Math.max(maxDim - 1, 1)));
+
+    function destroy() {
+      floodTextureA.destroy();
+      floodTextureB.destroy();
+      sdfTexture.destroy();
+      colorTexture.destroy();
+    }
+
+    function createExecutor(additionalBindGroups: TgpuBindGroup[] = []): Executor {
+      // Pre-cache pipeline+bindgroup combos to avoid re-chaining per frame.
+      let prebuiltInitPipeline = initFromSeedPipeline.with(initBG);
+      for (const bg of additionalBindGroups) {
+        prebuiltInitPipeline = prebuiltInitPipeline.with(bg);
+      }
+
+      const prebuiltFloodPipelines = pingPongBGs.map((bg) => {
+        let p = jumpFloodPipeline.with(bg);
+        for (const addBg of additionalBindGroups) {
+          p = p.with(addBg);
+        }
+        return p;
+      });
+
+      const prebuiltFinalizePipelines = finalizeReadBGs.map((bg) => {
+        let p = finalizePipeline.with(bg).with(distWriteBG);
+        for (const addBg of additionalBindGroups) {
+          p = p.with(addBg);
+        }
+        return p;
+      });
+
+      function run() {
+        prebuiltInitPipeline.dispatchWorkgroups(workgroupsX, workgroupsY);
+
+        let sourceIdx = 0;
+        let offset = maxRange;
+
+        while (offset >= 1) {
+          offsetUniform.write(offset);
+          prebuiltFloodPipelines[sourceIdx]?.dispatchWorkgroups(workgroupsX, workgroupsY);
+          sourceIdx ^= 1;
+          offset = Math.floor(offset / 2);
+        }
+
+        // Finalize: JFA+1 at offset=1 fused with distance field output
+        prebuiltFinalizePipelines[sourceIdx]?.dispatchWorkgroups(workgroupsX, workgroupsY);
+      }
+
+      const pipelines = [
+        prebuiltInitPipeline,
+        ...prebuiltFloodPipelines,
+        ...prebuiltFinalizePipelines,
+      ];
+
+      return {
+        run,
+        with: (bindGroup) => createExecutor([...additionalBindGroups, bindGroup]),
+        destroy,
+        sdfOutput: sdfTexture,
+        colorOutput: colorTexture,
+        initSync: () => pipelines.forEach((pipeline) => pipeline.initSync()),
+        initAsync: () =>
+          Promise.all(pipelines.map((pipeline) => pipeline.initAsync())).then(() => {}),
+      };
+    }
+
+    return createExecutor();
+  });
 }

@@ -34,6 +34,8 @@ export const JsNodeTypeCatalog = {
   empty: 220,
   /** A missing element of an array literal, `[1, , 2]` */
   hole: 221,
+  /** Made at build time, by a captured function that's given the variables it uses */
+  gpuFunction: 222,
 } as const;
 
 type JS = typeof JsNodeTypeCatalog;
@@ -73,7 +75,8 @@ export type JsExpression =
   | readonly [JS['bigint'], string]
   | readonly [JS['regex'], pattern: string, flags: string]
   | readonly [JS['this']]
-  | readonly [JS['hole']];
+  | readonly [JS['hole']]
+  | readonly [JS['gpuFunction'], captured: string, uses: string[]];
 
 export type Pattern =
   | string

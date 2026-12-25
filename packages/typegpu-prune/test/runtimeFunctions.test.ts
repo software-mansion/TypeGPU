@@ -31,7 +31,12 @@ describe('closures', async () => {
   });
 
   it('keep variables of each scope apart, and shared ones shared', () => {
-    expect(pruned.result).toMatchObject({ counters: [12, 21], log: ['a', 'b'] });
+    expect(pruned.result).toMatchObject({
+      counters: [12, 21],
+      log: ['a', 'b'],
+      swizzled: [[9, 2], [3, 2, 9], 9, 9, 'vec3f', 'vec2f', [2, 50]],
+      destroyed: [false, true, true],
+    });
   });
 });
 
@@ -95,6 +100,22 @@ ${body}
     await expect(
       transform('return { run: runtime(() => root.createComputePipeline({} as never)) };'),
     ).rejects.toThrow(/root\.createComputePipeline isn't available at runtime/);
+  });
+
+  it("rejects 'this' of the function around, which isn't there at runtime", async () => {
+    await expect(
+      transform(`function make(this: { x: number }) { return runtime(() => this.x); }
+        return { run: make.call({ x: 1 }) };`),
+    ).rejects.toThrow(/'this' of a function around can't be used in runtime functions/);
+    const own = 'return { run: runtime(() => ({ a: 1, b() { return (() => this.a)(); } })) };';
+    await expect(transform(own)).resolves.toBeDefined();
+  });
+
+  it('lets runtime functions be called at build time too', async () => {
+    const result = await transform(`
+      const double = (n: number) => ({ get: () => n * 2 });
+      return { double: runtime(double), four: runtime(double)(4) };`);
+    expect(result?.code).toContain('() => (4 * (2))');
   });
 
   it('rejects syntax without an IR, pointing at it', async () => {
