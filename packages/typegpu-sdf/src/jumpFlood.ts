@@ -8,6 +8,7 @@ import {
 } from 'typegpu';
 import * as d from 'typegpu/data';
 import * as std from 'typegpu/std';
+import { runtime } from '@typegpu/prune';
 
 const INVALID_COORD = 0xffff;
 
@@ -442,14 +443,15 @@ export function createJumpFlood(options: JumpFloodOptions): Executor {
     ];
 
     return {
-      run,
-      with: (bindGroup) => createExecutor([...additionalBindGroups, bindGroup]),
-      destroy,
+      run: runtime(run),
+      with: runtime((bindGroup) => createExecutor([...additionalBindGroups, bindGroup])),
+      destroy: runtime(destroy),
       sdfOutput: sdfTexture,
       colorOutput: colorTexture,
-      initSync: () => pipelines.forEach((pipeline) => pipeline.initSync()),
-      initAsync: () =>
+      initSync: runtime(() => pipelines.forEach((pipeline) => pipeline.initSync())),
+      initAsync: runtime(() =>
         Promise.all(pipelines.map((pipeline) => pipeline.initAsync())).then(() => {}),
+      ),
     };
   }
 
