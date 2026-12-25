@@ -30,7 +30,7 @@ export interface FromJsOptions {
    * a capture, and the arguments left to call it with
    */
   fold(node: t.CallExpression): { captured: string; rest?: t.Expression } | undefined;
-  /** `runtime(fn)` within a runtime function is `fn`, and `runtime.init(fn)` is `fn()` */
+  /** What a call stands for, if it's one that only matters at build time, like `runtime(fn)` */
   unwrapCall(node: t.CallExpression): t.Expression | undefined;
   /** For a function that runs on the GPU, what makes it at build time, and the variables that needs */
   gpuFunction(node: t.Node): { captured: string; uses: string[] } | undefined;
@@ -260,9 +260,9 @@ export function functionToIR(
         if (unwrapped) {
           return expr(unwrapped);
         }
-        if (t.isIdentifier(node.callee, { name: 'eval' })) {
-          // It would look for variables by the names they had
-          return unsupported('eval()', node);
+        const gpu = options.gpuFunction(node);
+        if (gpu) {
+          return [J.gpuFunction, gpu.captured, gpu.uses];
         }
         const folded = options.fold(node);
         if (folded) {
