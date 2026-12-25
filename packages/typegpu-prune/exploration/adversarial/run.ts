@@ -1,7 +1,7 @@
 /**
  * Runs `cases.ts` on full TypeGPU and precompiled, and tells how the two differ.
  *
- *   node packages/typegpu-prune/exploration/adversarial/run.ts [filter] [--json file]
+ *   node packages/typegpu-prune/exploration/adversarial/run.ts [filter] [--shard 1/2] [--json file]
  */
 
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -16,7 +16,12 @@ import { type Case, cases } from './cases.ts';
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), '../../test/fixtures');
 const jsonAt = process.argv.indexOf('--json');
 const filter = process.argv[2]?.startsWith('--') ? undefined : process.argv[2];
-const selected = cases.filter(({ name }) => !filter || name.includes(filter));
+const shardAt = process.argv.indexOf('--shard');
+const [shard = 1, shards = 1] =
+  shardAt > 0 ? (process.argv[shardAt + 1] as string).split('/').map(Number) : [];
+const selected = cases.filter(
+  ({ name }, idx) => (!filter || name.includes(filter)) && idx % shards === shard - 1,
+);
 
 type Built = BuiltFixture | { error: string };
 const firstLines = (error: unknown) =>

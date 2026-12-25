@@ -125,7 +125,9 @@ export function printFunction(fn: Func, captured: (name: string) => string): str
           text
             .replace(/[\\`]|\$\{/g, (found) => `\\${found}`)
             // Would be read back as a line feed
-            .replace(/\r/g, '\\r'),
+            .replace(/\r/g, '\\r')
+            // Halves of a pair are lost when the code is saved as UTF-8
+            .replace(/\p{Surrogate}/gu, (half) => `\\u${half.charCodeAt(0).toString(16)}`),
         );
         const expressions = node[2] as unknown[];
         return `\`${quasis.map((text, i) => (i < expressions.length ? `${text}\${${expr(expressions[i])}}` : text)).join('')}\``;

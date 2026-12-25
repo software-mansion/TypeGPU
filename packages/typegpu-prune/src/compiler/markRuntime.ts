@@ -156,6 +156,26 @@ export async function markRuntimeFunctions(
 
   const sources = new Map<string, string>();
   const functions: { path: FunctionPath; explicit: boolean }[] = [];
+  const notes: string[] = [];
+  /** Values that differ each time, made while the module loads */
+  const note = (path: NodePath<t.CallExpression | t.NewExpression>) => {
+    const { callee, arguments: args } = path.node;
+    const text = code.slice(callee.start ?? 0, callee.end ?? 0);
+    const varies = t.isNewExpression(path.node)
+      ? text === 'Date' && args.length === 0
+      : /^(?:Math\.random|(?:Date|performance)\.now|crypto\.(?:getRandomValues|randomUUID))$/.test(
+          text,
+        );
+    if (
+      varies &&
+      !path.getFunctionParent() &&
+      !path.scope.getBinding(text.split('.')[0] as string)
+    ) {
+      notes.push(
+        `${locate(path.node)}: ${text} is called when the module loads, which is at build time for what precompile() uses of it. Everyone gets the value from then.`,
+      );
+    }
+  };
   const methods = new Map<t.ObjectExpression, FunctionPath[]>();
   let hasMarker = false;
   traverse(ast, {
@@ -176,6 +196,8 @@ export async function markRuntimeFunctions(
     },
   } as Parameters<typeof traverse>[1]);
   traverse(ast, {
+    CallExpression: note,
+    NewExpression: note,
     ImportDeclaration(path) {
       const { source, specifiers } = path.node;
       sources.set(source.value, source.value);
@@ -433,6 +455,7 @@ export async function markRuntimeFunctions(
     const parts = [
       `location: ${JSON.stringify(locate(path.node))}`,
       `explicit: ${explicit}`,
+      ...(notes.length > 0 ? ['notes: __tgpuNotes'] : []),
       error !== undefined
         ? `error: ${JSON.stringify(error)}, captures: {}`
         : `ir: ${JSON.stringify(ir)}, captures: { ${Array.from(
@@ -472,7 +495,9 @@ export async function markRuntimeFunctions(
     s.appendLeft(object.start ?? 0, '__tgpuMarkMethods(');
     s.prependRight(object.end ?? 0, `, [${metas.join(', ')}])`);
   }
-  s.prepend(`${PRELUDE}\n`);
+  s.prepend(
+    `${PRELUDE}${notes.length > 0 ? ` const __tgpuNotes = ${JSON.stringify(notes)};` : ''}\n`,
+  );
 
   return { code: s.toString(), map: s.generateMap({ source: filename, hires: true }) };
 }

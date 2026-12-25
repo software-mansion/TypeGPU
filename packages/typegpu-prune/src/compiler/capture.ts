@@ -365,6 +365,7 @@ class Capturer {
       if (!meta.ir) {
         throw new PrecompileError(`${meta.location || path}: ${meta.error}.`);
       }
+      meta.notes?.forEach((note) => this.#warn(note));
       const own = Reflect.ownKeys(fn).filter(
         (key) => !['length', 'name', 'prototype', 'arguments', 'caller'].includes(key as string),
       );
@@ -425,7 +426,12 @@ class Capturer {
   }
 
   #warnModuleState(path: string): void {
-    const warning = `${path} belongs to the module, and is changed by a runtime function. Every precompile() call and every root it is attached to gets one of its own, instead of sharing one. Create it in the function that is precompiled, if that is what you want.`;
+    this.#warn(
+      `${path} belongs to the module, and is changed by a runtime function. Every precompile() call and every root it is attached to gets one of its own, instead of sharing one. Create it in the function that is precompiled, if that is what you want.`,
+    );
+  }
+
+  #warn(warning: string): void {
     if (!this.warnings.includes(warning)) {
       this.warnings.push(warning);
     }
@@ -661,7 +667,7 @@ class Capturer {
       return { kind: 'number', value: numberArtifact(value) as SpecialNumber };
     }
     if (typeof value === 'symbol') {
-      throw new PrecompileError(`${path}: symbols can't be returned from precompile().`);
+      throw new PrecompileError(`${path}: symbols can't be kept for runtime.`);
     }
     if (d.isData(value)) {
       return { kind: 'schema', id: this.schema(value as d.BaseData) };

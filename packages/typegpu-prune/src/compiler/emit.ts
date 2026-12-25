@@ -206,6 +206,21 @@ function checkMembers({ ir, captures, location }: FunctionArtifact): void {
   });
 }
 
+const numbers = (values: readonly NumberArtifact[]) => `[${values.join(', ')}]`;
+const items = (nodes: readonly SurfaceNode[], print: (node: SurfaceNode, idx: number) => string) =>
+  // A comma after the last element adds nothing, so a hole there needs one more
+  `[${nodes.map((node, idx) => (node.kind === 'hole' ? '' : print(node, idx))).join(', ')}${
+    nodes.at(-1)?.kind === 'hole' ? ',' : ''
+  }]`;
+const props = (
+  { entries, bare }: SurfaceNode & { kind: 'object' },
+  print: (node: SurfaceNode, key: string) => string,
+) =>
+  `{ ${[
+    ...(bare ? ['__proto__: null'] : []),
+    ...Object.entries(entries).map(([key, item]) => `${JSON.stringify(key)}: ${print(item, key)}`),
+  ].join(', ')} }`;
+
 export function emitWithImports(
   artifact: Artifact,
   options: EmitOptions,
@@ -239,25 +254,6 @@ export function emitWithImports(
   const ctx = functions.length > 0 ? `${prefix}c` : 'c';
   const reserved = new Set(options.reserved);
   const globalName = (name: string) => (reserved.has(name) ? `globalThis.${name}` : name);
-  const numbers = (values: readonly NumberArtifact[]) => `[${values.join(', ')}]`;
-  const items = (
-    nodes: readonly SurfaceNode[],
-    print: (node: SurfaceNode, idx: number) => string,
-  ) =>
-    // A comma after the last element adds nothing, so a hole there needs one more
-    `[${nodes.map((node, idx) => (node.kind === 'hole' ? '' : print(node, idx))).join(', ')}${
-      nodes.at(-1)?.kind === 'hole' ? ',' : ''
-    }]`;
-  const props = (
-    { entries, bare }: SurfaceNode & { kind: 'object' },
-    print: (node: SurfaceNode, key: string) => string,
-  ) =>
-    `{ ${[
-      ...(bare ? ['__proto__: null'] : []),
-      ...Object.entries(entries).map(
-        ([key, item]) => `${JSON.stringify(key)}: ${print(item, key)}`,
-      ),
-    ].join(', ')} }`;
 
   /** Variables of schemas, one for each, for them to be the same object everywhere */
   const schemas = new Map<number, string>();
