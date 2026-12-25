@@ -2,6 +2,7 @@
 // The semantics of closures that have to survive precompiling
 import { d } from 'typegpu';
 import { init, precompile, runtime } from '@typegpu/prune';
+import { halves } from './helpers.ts';
 import { createCounter, defaults, makeNode, table } from './lib.ts';
 
 const app = precompile((root) => {
@@ -96,6 +97,7 @@ const app = precompile((root) => {
     shadow,
     modern,
     lookup: runtime((key: keyof typeof table) => table[key](2)),
+    halves: runtime((...values: number[]) => halves(values)),
     defaults,
     buffer: root.createBuffer(d.f32),
   };
@@ -118,4 +120,5 @@ gpu.push('b');
   modernArgs: await gpu.modern({ a: 0, b: { c: null } }, 1),
   lookup: [gpu.lookup('double'), gpu.lookup('square')],
   defaults: gpu.defaults,
+  halves: gpu.halves(2, 3),
 };

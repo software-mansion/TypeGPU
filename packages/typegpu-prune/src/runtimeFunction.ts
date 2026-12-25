@@ -12,12 +12,8 @@ export interface CaptureSource {
   cell?(): object;
   /** Whether the function assigns the variable */
   writes?: boolean;
-  /** Where the value was imported from, with `source` resolved to a path */
-  import?: { source: string; name: string };
-  /** Not declared anywhere, so looked up by its name wherever the function runs */
-  global?: boolean;
-  /** Set for variables of the module that the function changes, or changes what they hold */
-  moduleState?: boolean;
+  /** Where the value was imported from, with `source` resolved to a path. `gpu` when that uses TypeGPU */
+  import?: { source: string; name: string; gpu?: boolean };
 }
 
 export interface RuntimeFunctionMeta {
