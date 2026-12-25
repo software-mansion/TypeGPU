@@ -19,10 +19,12 @@ import {
   type GuardedPipelineArtifact,
   type LayoutArtifact,
   type LogsArtifact,
+  type NumberArtifact,
   type PipelineInputs,
   type RenderPipelineArtifact,
   type ResourceRef,
   type SchemaArtifact,
+  type SpecialNumber,
   type SurfaceNode,
   type TextureViewArtifact,
   type VertexLayoutArtifact,
@@ -94,6 +96,53 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
+/** A number as JSON can hold it */
+function numberArtifact(value: number | bigint | boolean): NumberArtifact {
+  if (typeof value === 'bigint') {
+    return `${value}n`;
+  }
+  const number = Number(value);
+  return Number.isFinite(number) && !Object.is(number, -0)
+    ? number
+    : Object.is(number, -0)
+      ? '-0'
+      : (String(number) as NumberArtifact);
+}
+
+/** Whether an accessor can run at runtime, which takes knowing its code */
+const isLive = ({ get, set }: PropertyDescriptor) =>
+  (get !== undefined || set !== undefined) &&
+  [get, set].every((accessor) => accessor === undefined || metaOf(accessor) !== undefined);
+
+/** What an object has that wouldn't be there at runtime, if anything */
+function lostWithin(value: object): string | undefined {
+  const isArray = Array.isArray(value);
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key === 'symbol') {
+      return `properties with a symbol as the key, such as ${String(key)},`;
+    }
+    if (isArray && (key === 'length' || String(Number(key) >>> 0) === key)) {
+      continue;
+    }
+    const desc = Object.getOwnPropertyDescriptor(value, key) as PropertyDescriptor;
+    if (isArray) {
+      return `arrays with properties of their own, such as '${key}',`;
+    }
+    if ((desc.get || desc.set) && !isLive(desc)) {
+      return `getters and setters, such as '${key}',`;
+    }
+    if (!desc.enumerable) {
+      return `properties that aren't enumerable, such as '${key}',`;
+    }
+    if (key === '__proto__') {
+      return "properties named '__proto__'";
+    }
+  }
+  return Object.isExtensible(value) || Object.isFrozen(value)
+    ? undefined
+    : 'objects that are sealed, but not frozen,';
+}
+
 function toBase64(bytes: Uint8Array): string | undefined {
   if (bytes.every((byte) => byte === 0)) {
     return undefined;
@@ -148,6 +197,8 @@ class Capturer {
   readonly #mutable = new Set<object>();
   /** Where each object was first described, for the second reference to move it to the heap */
   readonly #objects = new Map<object, SurfaceNode>();
+  /** The first array seen over each piece of memory */
+  readonly #memory = new Map<ArrayBufferLike, object>();
 
   readonly #ids = new Map<unknown, number>();
   /** The first pipeline that was described of each GPU pipeline */
@@ -319,7 +370,16 @@ class Capturer {
         throw new PrecompileError(`${path}: there is no IR of this function.`);
       }
       if (!meta.ir) {
-        throw new PrecompileError(`${meta.location}: ${meta.error}.`);
+        throw new PrecompileError(`${meta.location || path}: ${meta.error}.`);
+      }
+      meta.notes?.forEach((note) => this.#warn(note));
+      const own = Reflect.ownKeys(fn).filter(
+        (key) => !['length', 'name', 'prototype', 'arguments', 'caller'].includes(key as string),
+      );
+      if (own.length > 0) {
+        throw new PrecompileError(
+          `${path}: functions with properties, such as '${String(own[0])}', can't be kept for runtime. Return the property next to the function instead.`,
+        );
       }
       return {
         location: meta.location,
@@ -335,6 +395,12 @@ class Capturer {
   }
 
   #capture(source: CaptureSource, path: string, name: string): CaptureNode {
+    if (source.global) {
+      return { kind: 'global', name };
+    }
+    if (source.moduleState) {
+      this.#warnModuleState(path);
+    }
     const key = source.cell?.();
     if (key) {
       if (source.writes) {
@@ -351,6 +417,9 @@ class Capturer {
       return { kind: 'cell', id };
     }
     const value = source.value();
+    if (source.import?.name === '*' && !/^typegpu(\/|$)/.test(source.import.source)) {
+      return { kind: 'import', ...source.import };
+    }
     if (
       typeof value === 'function' &&
       source.import &&
@@ -361,6 +430,18 @@ class Capturer {
       return { kind: 'import', ...source.import };
     }
     return this.surface(value, path, true);
+  }
+
+  #warnModuleState(path: string): void {
+    this.#warn(
+      `${path} belongs to the module, and is changed by a runtime function. Every precompile() call and every root it is attached to gets one of its own, instead of sharing one. Create it in the function that is precompiled, if that is what you want.`,
+    );
+  }
+
+  #warn(warning: string): void {
+    if (!this.warnings.includes(warning)) {
+      this.warnings.push(warning);
+    }
   }
 
   /** Describes an object once, and refers to it everywhere, so that it's one object at runtime too */
@@ -591,17 +672,22 @@ class Capturer {
     if (value === this.root.device) {
       return { kind: 'device' };
     }
+    for (const member of ['queue', 'limits', 'features'] as const) {
+      if (value === this.root.device[member]) {
+        return { kind: 'device', member };
+      }
+    }
     if (value === undefined) {
       return { kind: 'undefined' };
     }
     if (typeof value === 'bigint') {
       return { kind: 'bigint', value: String(value) };
     }
-    if (typeof value === 'number' && !Number.isFinite(value)) {
-      return { kind: 'number', value: String(value) as 'NaN' | 'Infinity' | '-Infinity' };
+    if (typeof value === 'number' && typeof numberArtifact(value) === 'string') {
+      return { kind: 'number', value: numberArtifact(value) as SpecialNumber };
     }
     if (typeof value === 'symbol') {
-      throw new PrecompileError(`${path}: symbols can't be returned from precompile().`);
+      throw new PrecompileError(`${path}: symbols can't be kept for runtime.`);
     }
     if (d.isData(value)) {
       return { kind: 'schema', id: this.schema(value as d.BaseData) };
@@ -625,20 +711,46 @@ class Capturer {
       return { kind: 'value', value };
     }
     if (Array.isArray(value) && typeof (value as { kind?: unknown }).kind === 'string') {
-      return {
-        kind: 'vector',
-        type: (value as unknown as { kind: string }).kind,
-        values: Array.from(value as ArrayLike<number | boolean>, Number),
-      };
+      return this.#shared(
+        value,
+        () => ({
+          kind: 'vector',
+          type: (value as unknown as { kind: string }).kind,
+          values: Array.from(value as ArrayLike<number | boolean>, numberArtifact),
+        }),
+        () => {},
+      );
+    }
+    const lost =
+      Array.isArray(value) || isPlainObject(value) ? lostWithin(value as object) : undefined;
+    // Resources of TypeGPU are told apart further down
+    if (lost !== undefined && (value as { resourceType?: string }).resourceType === undefined) {
+      throw new PrecompileError(
+        `${path}: ${lost} can't be kept for runtime.${
+          lost.startsWith('getters')
+            ? " They come from a module that doesn't import runtime(), so what they do isn't known."
+            : ''
+        }`,
+      );
+    }
+    const frozen = Object.isFrozen(value) && { frozen: true as const };
+    if (
+      (Array.isArray(value) && Object.getPrototypeOf(value) !== Array.prototype) ||
+      (value instanceof Map && Object.getPrototypeOf(value) !== Map.prototype) ||
+      (value instanceof Set && Object.getPrototypeOf(value) !== Set.prototype)
+    ) {
+      throw new PrecompileError(`${path}: ${describeInstance(value)} can't be kept for runtime.`);
     }
     if (Array.isArray(value)) {
       const items: SurfaceNode[] = [];
       return this.#shared(
         value,
-        () => ({ kind: 'array', items }),
+        () => ({ kind: 'array', items, ...frozen }),
         () => {
           for (const [idx, item] of value.entries()) {
-            items.push(this.surface(item, `${path}[${idx}]`, inRuntime));
+            items.push(
+              idx in value ? this.surface(item, `${path}[${idx}]`, inRuntime) : { kind: 'hole' },
+            );
           }
         },
       );
@@ -671,12 +783,23 @@ class Capturer {
       );
     }
     if (ArrayBuffer.isView(value) && !(value instanceof DataView)) {
+      const type = Object.prototype.toString.call(value).slice(8, -1);
+      if (value.constructor.name !== type) {
+        throw new PrecompileError(`${path}: ${describeInstance(value)} can't be kept for runtime.`);
+      }
+      const before = this.#memory.get(value.buffer);
+      if (before && before !== value) {
+        throw new PrecompileError(
+          `${path}: arrays that share their memory with others can't be kept for runtime. Create them in a runtime function.`,
+        );
+      }
+      this.#memory.set(value.buffer, value);
       return this.#shared(
         value,
         () => ({
           kind: 'typedArray',
-          type: value.constructor.name,
-          values: Array.from(value as unknown as ArrayLike<number>),
+          type,
+          values: Array.from(value as unknown as ArrayLike<number | bigint>, numberArtifact),
         }),
         () => {},
       );
@@ -720,27 +843,25 @@ class Capturer {
 
     if (isPlainObject(value)) {
       const entries: Record<string, SurfaceNode> = {};
-      const accessors: Record<string, { get?: number; set?: number }> = {};
       const props = Object.entries(Object.getOwnPropertyDescriptors(value)).filter(
         ([, { enumerable }]) => enumerable,
       );
-      // Reading an accessor now would freeze what it gives at runtime. Ones without an IR
-      // come from modules that don't use `runtime()`, and are read as they always were
-      const isLive = ({ get, set }: PropertyDescriptor) =>
-        !!((get && metaOf(get)) || (set && metaOf(set)));
+      // Reading an accessor now would freeze what it gives at runtime
       return this.#shared(
         value,
         () => ({
           kind: 'object',
           entries,
-          ...(props.some(([, prop]) => isLive(prop)) && { accessors }),
+          ...frozen,
+          ...(Object.getPrototypeOf(value) === null && { bare: true as const }),
         }),
         () => {
           for (const [key, prop] of props) {
             const { get, set } = prop;
             const at = `${path}.${key}`;
             if (isLive(prop)) {
-              accessors[key] = {
+              entries[key] = {
+                kind: 'accessor',
                 ...(get && { get: this.function(get, at) }),
                 ...(set && { set: this.function(set, at) }),
               };
@@ -753,7 +874,7 @@ class Capturer {
     }
 
     throw new PrecompileError(
-      `${path}: ${Object.prototype.toString.call(value)} can't be returned from precompile().`,
+      `${path}: ${describeInstance(value)} can't be ${inRuntime ? 'kept for runtime. Create it in a runtime function' : 'returned from precompile()'}.`,
     );
   }
 
@@ -783,6 +904,11 @@ class Capturer {
       ...(this.heap.length > 0 && { heap: this.heap }),
     });
   }
+}
+
+function describeInstance(value: object): string {
+  const { name } = value.constructor ?? {};
+  return name ? `an instance of ${name}` : Object.prototype.toString.call(value);
 }
 
 type ArraySchema = d.BaseData & { elementType: d.BaseData; elementCount: number };

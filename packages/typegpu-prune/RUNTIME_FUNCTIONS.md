@@ -69,3 +69,65 @@ TypeGPU and precompiled on a mock GPU, to compare the work both do.
 Ecosystem packages are compared the same way in `test/ecosystem.test.ts`, and on a real GPU with
 
     pnpm --filter @typegpu/prune test:gpu
+
+## Is tinyest the right IR?
+
+Not as it is today, and not for JS output. Numbers of `exploration/corpus.ts`, on functions that run
+on the CPU and contain no shaders. "Converts" means that they also come back as the same AST:
+
+| functions of           | count | tinyest | with the nodes of `src/ir` | source text, captures renamed |
+| ---------------------- | ----: | ------: | -------------------------: | ----------------------------: |
+| packages               |   428 |   51.4% |                      94.4% |                         96.5% |
+| docs examples          |  1718 |   76.9% |                      97.9% |                         98.8% |
+| typegpu itself         |  1644 |   46.4% |                      85.9% |                             - |
+| three, wgpu-matrix     |  1345 |   32.9% |                      96.2% |                             - |
+
+- **JS output is better off with source text.** Finding captures needs the AST of Babel, not the IR.
+  With the captures known, the text only needs them renamed. It covers all syntax, a bug in the
+  printer can't change a function, and source maps come with it. Printed functions have none now.
+- **Other hosts need an IR**, and tinyest with the nodes of `src/ir` is enough of one. It can be made
+  from the same captures only when the target asks for it.
+- tinyest isn't one-to-one with JS: `tinyest-for-wgsl` drops nested, defaulted and rest properties of
+  destructured parameters without an error, folds `a.b.c` into one external name, and has no closures.
+
+Adding nodes to tinyest itself makes `wgslGenerator.ts`, `tseynit.ts` and `obfuscate.ts` fail to type
+check until they handle or reject them, as they are exhaustive. They would need a type of their own,
+such as `JsAnyNode`, next to the `AnyNode` that shaders use.
+
+## Another host
+
+`exploration/host/host.py` runs the functions of an artifact in Python on a mock GPU, with no JS.
+`compare.ts` runs one app on both: results, contents of buffers and all GPU calls match.
+`adversarial.ts` gives it the cases of `exploration/adversarial`: it matches or refuses all of them,
+other than the ones that read clocks or random numbers at build time.
+
+What seems reasonable to promise to other hosts:
+
+- **Yes**: closures, cells, control flow, exceptions, destructuring, spread, optional chains, plain
+  objects, arrays, `Map`, `Set`, typed arrays, numbers with the int32 operators, strings by UTF-16
+  units, `d.*` schemas and vectors, buffers, bind groups, pipelines.
+- **Only from a fixed list**: `Math`, `Number`, `Object.*`, `Array` and `String` methods, `Promise`. The
+  artifact names the globals it uses, so a host can refuse when it loads. It doesn't name methods.
+- **`async`** when the host has a queue of jobs. The order of jobs can be observed.
+- **No**: imports, the DOM, `Date`, `RegExp`, `Intl`, `JSON`, `Proxy`, `arguments`,
+  digits of `Math.sin()` and such.
+
+## Known limits
+
+- Values the arrow reads at build time are baked in. Clocks, random numbers and limits warn, and what
+  only a browser knows is an error. `root.enabledFeatures` is silent, see the `features` option.
+- Variables and objects of modules are copied. State shared with the rest of the app, with another
+  `precompile()` or another root, is not shared anymore. Warns when a function changes a variable.
+- These still differ silently: `root.enabledFeatures` in the arrow, objects of a module the app uses
+  too, state of a module that stays an import, `Object.keys()` of a vector, and
+  `typeof root.createComputePipeline` through a variable.
+- Not kept, with an error: class instances, `Date`, `RegExp`, `WeakMap`, matrices, symbols,
+  getters of modules that don't import `runtime`,
+  labels, generators, `let` changed in the head of a loop, `this` of a function around.
+
+## Exploration scripts
+
+    node packages/typegpu-prune/exploration/corpus.ts [--failures]
+    node packages/typegpu-prune/exploration/adversarial/run.ts [filter] [--shard 1/2]
+    node packages/typegpu-prune/exploration/host/compare.ts
+    node packages/typegpu-prune/exploration/host/adversarial.ts [filter] [--shard 1/2]

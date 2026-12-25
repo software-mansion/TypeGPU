@@ -34,10 +34,22 @@ export interface FromJsOptions {
   unwrapCall(node: t.CallExpression): t.Expression | undefined;
 }
 
+/** Statements that leave nothing behind. Enums and namespaces do, so they aren't among them */
+function isTypeOnly(node: t.Statement): boolean {
+  return (
+    t.isTSTypeAliasDeclaration(node) ||
+    t.isTSInterfaceDeclaration(node) ||
+    t.isTSDeclareFunction(node) ||
+    ('declare' in node && node.declare === true)
+  );
+}
+
 export function functionToIR(
   fn: t.ArrowFunctionExpression | t.FunctionExpression | t.FunctionDeclaration | t.ObjectMethod,
   options: FromJsOptions,
 ): Func {
+  /** How many functions with a `this` of their own there are around, which arrows aren't */
+  let owners = 0;
   const unsupported = (what: string, node: t.Node): never => {
     throw new UnsupportedSyntaxError(what, node);
   };
@@ -48,23 +60,35 @@ export function functionToIR(
     if (node.generator) {
       unsupported('Generators', node);
     }
-    if (t.isBlockStatement(node.body)) {
-      for (const directive of node.body.directives) {
-        unsupported(`Functions with the '${directive.value.value}' directive`, directive);
+    const directives = t.isBlockStatement(node.body) ? node.body.directives : [];
+    for (const directive of directives) {
+      if (directive.value.value === 'use gpu') {
+        unsupported("Functions with the 'use gpu' directive", directive);
       }
     }
     const arrow = t.isArrowFunctionExpression(node);
     const name = 'id' in node ? (node.id?.name ?? null) : null;
-    return [
+    owners += arrow ? 0 : 1;
+    const parts: Func = [
       J.func,
       name,
-      node.params.map((param) => pattern(param)),
+      // A parameter named `this` is only a type
+      node.params
+        .filter((param) => !t.isIdentifier(param, { name: 'this' }))
+        .map((param) => pattern(param)),
       t.isBlockStatement(node.body) ? (stmt(node.body) as never) : expr(node.body),
       (arrow ? FuncFlag.arrow : 0) | (node.async ? FuncFlag.async : 0),
     ];
+    owners -= arrow ? 0 : 1;
+    return directives.length > 0
+      ? ([...parts, directives.map(({ value }) => value.value)] as unknown as Func)
+      : parts;
   };
 
   const identifier = (node: t.Identifier): Expr => {
+    if (node.name === 'arguments') {
+      return owners > 0 ? node.name : unsupported("'arguments' of a function around", node);
+    }
     const name = options.captured(node);
     if (name !== undefined) {
       return [J.captured, name];
@@ -168,7 +192,7 @@ export function functionToIR(
       case 'Identifier':
         return identifier(node);
       case 'ThisExpression':
-        return [J.this];
+        return owners > 0 ? [J.this] : unsupported("'this' of a function around", node);
       case 'NumericLiteral':
         return [N.numericLiteral, String(node.value)];
       case 'StringLiteral':
@@ -234,6 +258,10 @@ export function functionToIR(
         if (unwrapped) {
           return expr(unwrapped);
         }
+        if (t.isIdentifier(node.callee, { name: 'eval' })) {
+          // It would look for variables by the names they had
+          return unsupported('eval()', node);
+        }
         const folded = options.fold(node);
         if (folded) {
           const callee: Expr = [J.captured, folded.captured];
@@ -248,7 +276,7 @@ export function functionToIR(
           N.arrayExpr,
           node.elements.map((item) =>
             item === null
-              ? 'undefined'
+              ? [J.hole]
               : t.isSpreadElement(item)
                 ? [J.spread, expr(item.argument)]
                 : expr(item),
@@ -261,6 +289,12 @@ export function functionToIR(
         return func(node);
       case 'AwaitExpression':
         return [J.await, expr(node.argument)];
+      case 'ClassExpression':
+        return unsupported('Classes declared inside', node);
+      case 'TaggedTemplateExpression':
+        return unsupported('Tagged templates', node);
+      case 'MetaProperty':
+        return unsupported(`${node.meta.name}.${node.property.name}`, node);
       default:
         return unsupported(node.type, node);
     }
@@ -271,7 +305,7 @@ export function functionToIR(
       case 'BlockStatement':
         return [
           N.block,
-          node.body.filter((item) => !t.isTypeScript(item)).map((item) => stmt(item)),
+          node.body.filter((item) => !isTypeOnly(item)).map((item) => stmt(item)),
         ] as Stmt;
       case 'ExpressionStatement':
         return expr(node.expression) as Stmt;
@@ -365,6 +399,12 @@ export function functionToIR(
           node.handler ? stmt(node.handler.body) : null,
           node.finalizer ? stmt(node.finalizer) : null,
         ];
+      case 'TSEnumDeclaration':
+        return unsupported('Enums declared inside', node);
+      case 'LabeledStatement':
+        return unsupported('Labels', node);
+      case 'ClassDeclaration':
+        return unsupported('Classes declared inside', node);
       default:
         return unsupported(node.type, node);
     }

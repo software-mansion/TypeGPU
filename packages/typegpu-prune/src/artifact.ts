@@ -180,20 +180,33 @@ export interface SchemaLayout {
  */
 export type SchemaArtifact = SerializedDataSchema & SchemaLayout;
 
+/** Numbers JSON has no way to write */
+export type SpecialNumber = 'NaN' | 'Infinity' | '-Infinity' | '-0';
+
+/** Elements of `BigInt64Array` and `BigUint64Array` are strings of digits followed by an `n` */
+export type NumberArtifact = number | SpecialNumber | `${bigint}n`;
+
+export type DeviceMember = 'queue' | 'limits' | 'features';
+
 /** The value a `precompile()` arrow returned, with GPU objects as references into the tables */
 export type SurfaceNode =
   | {
       readonly kind: 'object';
       readonly entries: Record<string, SurfaceNode>;
-      /** Getters and setters that run at runtime, as indices into `functions` */
-      readonly accessors?: Record<string, { get?: number; set?: number }>;
+      readonly frozen?: true;
+      /** Whether it has no prototype, as `Object.create(null)` */
+      readonly bare?: true;
     }
-  | { readonly kind: 'array'; readonly items: SurfaceNode[] }
+  | { readonly kind: 'array'; readonly items: SurfaceNode[]; readonly frozen?: true }
+  /** An element an array doesn't have, as the first one of `[, 1]` */
+  | { readonly kind: 'hole' }
+  /** A getter, setter or both of an object, as indices into `functions` */
+  | { readonly kind: 'accessor'; readonly get?: number; readonly set?: number }
   | { readonly kind: 'value'; readonly value: unknown }
-  | { readonly kind: 'number'; readonly value: 'NaN' | 'Infinity' | '-Infinity' }
+  | { readonly kind: 'number'; readonly value: SpecialNumber }
   | { readonly kind: 'undefined' }
   | { readonly kind: 'bigint'; readonly value: string }
-  | { readonly kind: 'typedArray'; readonly type: string; readonly values: number[] }
+  | { readonly kind: 'typedArray'; readonly type: string; readonly values: NumberArtifact[] }
   | { readonly kind: 'schema'; readonly id: number }
   /** A partially applied `d.arrayOf(T)` or `d.disarrayOf(T)`, as the runtime-sized array schema */
   | { readonly kind: 'arrayOf'; readonly id: number }
@@ -208,12 +221,13 @@ export type SurfaceNode =
   | { readonly kind: 'texture'; readonly id: number }
   | { readonly kind: 'textureView'; readonly id: number }
   /** A vector instance, such as `d.vec3f(1, 2, 3)` */
-  | { readonly kind: 'vector'; readonly type: string; readonly values: number[] }
+  | { readonly kind: 'vector'; readonly type: string; readonly values: NumberArtifact[] }
   | { readonly kind: 'map'; readonly entries: [SurfaceNode, SurfaceNode][] }
   | { readonly kind: 'set'; readonly items: SurfaceNode[] }
   /** The root the result gets attached to */
   | { readonly kind: 'root' }
-  | { readonly kind: 'device' }
+  /** Something of the device of that root, or the device itself */
+  | { readonly kind: 'device'; readonly member?: DeviceMember }
   /** An object that's referenced more than once, as an index into `heap` */
   | { readonly kind: 'heap'; readonly id: number }
   /** A `runtime()` function */
@@ -224,6 +238,8 @@ export type CaptureNode =
   | SurfaceNode
   /** A variable that changes, shared by every function that captures it */
   | { readonly kind: 'cell'; readonly id: number }
+  /** Something of the language or the platform, such as `Math` or `console` */
+  | { readonly kind: 'global'; readonly name: string }
   /** Left as an import. Only a JS host can do that */
   | { readonly kind: 'import'; readonly source: string; readonly name: string };
 
@@ -291,9 +307,12 @@ export interface Tables {
 /** Looks up runtime objects for table entries, used by the generated code that rebuilds the returned value */
 export interface AttachContext {
   codec(id: number): Codec;
-  /** A codec that can be called as its schema can, for the schema type `key` */
-  schema(id: number, key: string): Codec;
-  vector(type: string, values: number[]): unknown;
+  /** A codec that can be called as its schema can, when given what calling it does */
+  schema(id: number, make?: (value?: never) => unknown): Codec;
+  /** What calling a schema of a scalar or a vector does */
+  make(key: string): (value?: never) => unknown;
+  makeArray(count: number, element: (value?: never) => unknown): (value?: never) => unknown;
+  vector(type: string, values: (number | boolean)[]): unknown;
   readonly root: unknown;
   texture(id: number): unknown;
   textureView(id: number): unknown;

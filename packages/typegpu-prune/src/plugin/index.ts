@@ -53,6 +53,9 @@ export const unpluginFactory: UnpluginFactory<Options | undefined> = (options = 
           enabled && !id.includes('/node_modules/')
             ? await transformPrecompile(code, id, { typegpuOptions: options.typegpu })
             : undefined;
+        for (const file of precompiled?.dependencies ?? []) {
+          this.addWatchFile(file);
+        }
         for (const warning of precompiled?.warnings ?? []) {
           warn(warning);
         }

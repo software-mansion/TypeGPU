@@ -9,6 +9,7 @@ export interface BuiltFixture {
   /** Absolute path of the bundle, ready to be imported */
   path: string;
   code: string;
+  warnings: string[];
 }
 
 /** Bundles a fixture the way an app would be bundled, with or without precompiling */
@@ -31,5 +32,5 @@ export async function buildFixture(
   });
   const code = result.outputFiles[0]?.text ?? '';
   await writeFile(outfile, code);
-  return { path: outfile, code };
+  return { path: outfile, code, warnings: result.warnings.map(({ text }) => text) };
 }

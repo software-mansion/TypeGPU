@@ -40,6 +40,10 @@ export function printFunction(fn: Func, captured: (name: string) => string): str
 
   const list = (nodes: unknown): string => (nodes as unknown[]).map(expr).join(', ');
 
+  const array = (items: unknown[]): string =>
+    // A comma after the last element adds nothing, so a hole there needs one more
+    `[${list(items)}${typeOf(items.at(-1)) === J.hole ? ',' : ''}]`;
+
   const key = (value: unknown, computed: boolean): string => {
     if (computed) {
       return `[${expr(value)}]`;
@@ -63,7 +67,11 @@ export function printFunction(fn: Func, captured: (name: string) => string): str
     return `${prefix}${async}${key(name, computed)}${params(value)} ${body(value)}`;
   };
 
-  const body = (node: Func): string => stmt(node[3]);
+  const body = (node: Func): string => {
+    const directives = (node[5] ?? []).map((text) => `${JSON.stringify(text)};\n`).join('');
+    const text = stmt(node[3]);
+    return directives ? `{\n${directives}${text.slice(1).trimStart()}` : text;
+  };
 
   const func = (node: Func): string => {
     const [, name, , content, flags] = node;
@@ -114,7 +122,12 @@ export function printFunction(fn: Func, captured: (name: string) => string): str
         return 'null';
       case N.templateLiteral: {
         const quasis = (node[1] as string[]).map((text) =>
-          text.replace(/[\\`]|\$\{/g, (found) => `\\${found}`),
+          text
+            .replace(/[\\`]|\$\{/g, (found) => `\\${found}`)
+            // Would be read back as a line feed
+            .replace(/\r/g, '\\r')
+            // Halves of a pair are lost when the code is saved as UTF-8
+            .replace(/\p{Surrogate}/gu, (half) => `\\u${half.charCodeAt(0).toString(16)}`),
         );
         const expressions = node[2] as unknown[];
         return `\`${quasis.map((text, i) => (i < expressions.length ? `${text}\${${expr(expressions[i])}}` : text)).join('')}\``;
@@ -139,11 +152,14 @@ export function printFunction(fn: Func, captured: (name: string) => string): str
       case N.indexAccess:
         return `${operand(node[1])}[${expr(node[2])}]`;
       case N.arrayExpr:
-        return `[${list(node[1])}]`;
+        return array(node[1] as unknown[]);
       case N.objectExpr: {
-        const props = node[1] as Record<string, Node>;
-        return `{ ${Object.entries(props)
-          .map(([name, item]) => `${key(name, false)}: ${expr(item)}`)
+        const props = node[1] as Record<string, Node> | [unknown, Node, boolean][];
+        const entries = Array.isArray(props)
+          ? props
+          : Object.entries(props).map(([name, item]) => [name, item, false] as const);
+        return `{ ${entries
+          .map(([name, item, computed]) => `${key(name, computed)}: ${expr(item)}`)
           .join(', ')} }`;
       }
       case J.captured:
@@ -177,25 +193,32 @@ export function printFunction(fn: Func, captured: (name: string) => string): str
         return `/${node[1]}/${node[2]}`;
       case J.this:
         return 'this';
+      case J.hole:
+        return '';
       default:
         throw new Error(`[@typegpu/prune] Can't print an IR node of type ${String(node[0])}.`);
     }
   };
 
   /** A declaration without its semicolon, as in the head of a loop */
-  const declaration = (node: readonly unknown[]): string => {
+  const declaration = (node: readonly unknown[], inFor = false): string => {
+    const value = (item: unknown) => {
+      const text = expr(item);
+      // In the head of a loop, `in` would make it a for-in
+      return inFor && /\bin\b/.test(text) ? `(${text})` : text;
+    };
     if (node[0] === N.const || node[0] === N.let) {
-      const init = node.length > 2 ? ` = ${expr(node[2])}` : '';
+      const init = node.length > 2 ? ` = ${value(node[2])}` : '';
       return `${node[0] === N.const ? 'const' : 'let'} ${expr(node[1])}${init}`;
     }
     const [, kind, items] = node as [number, string, [unknown, unknown][]];
-    return `${kind} ${items.map(([id, init]) => pattern(id) + (init === null ? '' : ` = ${expr(init)}`)).join(', ')}`;
+    return `${kind} ${items.map(([id, init]) => pattern(id) + (init === null ? '' : ` = ${value(init)}`)).join(', ')}`;
   };
 
   const head = (node: unknown): string => {
     const type = typeOf(node);
     return type === N.const || type === N.let || type === J.declare
-      ? declaration(node as readonly unknown[])
+      ? declaration(node as readonly unknown[], true)
       : pattern(node);
   };
 

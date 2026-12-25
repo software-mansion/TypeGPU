@@ -32,6 +32,8 @@ export const JsNodeTypeCatalog = {
   forIn: 218,
   doWhile: 219,
   empty: 220,
+  /** A missing element of an array literal, `[1, , 2]` */
+  hole: 221,
 } as const;
 
 type JS = typeof JsNodeTypeCatalog;
@@ -48,6 +50,8 @@ export type Func = readonly [
   params: Pattern[],
   body: Block | Expr,
   flags: number,
+  /** Such as `worklet`. Left out when there are none */
+  directives?: string[],
 ];
 
 export type ObjectMember =
@@ -68,7 +72,8 @@ export type JsExpression =
   | readonly [JS['sequence'], Expr[]]
   | readonly [JS['bigint'], string]
   | readonly [JS['regex'], pattern: string, flags: string]
-  | readonly [JS['this']];
+  | readonly [JS['this']]
+  | readonly [JS['hole']];
 
 export type Pattern =
   | string

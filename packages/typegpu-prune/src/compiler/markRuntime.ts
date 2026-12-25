@@ -20,10 +20,14 @@ type FunctionPath = NodePath<
 >;
 
 const PRUNE = /^@typegpu\/prune$/;
-const PRELUDE =
-  'const __tgpuMark = (fn, meta) => ((globalThis.__TYPEGPU_PRUNE_FUNCTIONS__ ??= new WeakMap()).set(fn, meta), fn);' +
+const PRELUDE = [
+  'const __tgpuMark = (fn, meta) => ((globalThis.__TYPEGPU_PRUNE_FUNCTIONS__ ??= new WeakMap()).set(fn, meta), fn);',
   // Methods and accessors can't be wrapped where they are, so they're marked once their object exists
-  'const __tgpuMarkMembers = (object, members) => { for (const [key, kind, meta] of members) __tgpuMark(Object.getOwnPropertyDescriptor(object, key)[kind], meta); return object; };';
+  'const __tgpuMarkMembers = (object, members) => { for (const [key, kind, meta] of members) __tgpuMark(Object.getOwnPropertyDescriptor(object, key)[kind], meta); return object; };',
+].join(' ');
+/** Methods that change the object they are called on, for telling what is state of a module */
+const MUTATORS =
+  /^(?:set|add|delete|clear|push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin)$/;
 /** The namespaces of `typegpu`. Captured one member at a time, as they'd never fit in a bundle whole */
 const TYPEGPU_NAMESPACES = new Set(['d', 'std', 'tgpu', 'common']);
 
@@ -56,9 +60,31 @@ function importOf(binding: Binding): { source: string; name: string } | undefine
   return { source: decl.source.value, name };
 }
 
+function hasUseGpu({ body }: t.Function): boolean {
+  return t.isBlockStatement(body) && body.directives.some((item) => item.value.value === 'use gpu');
+}
+
+/** Whether something referred to is changed there, as in `ref.a = 1` or `ref.push(1)` */
+function isMutation(ref: NodePath): boolean {
+  let path = ref;
+  let last: string | undefined;
+  while (path.parentPath?.isMemberExpression() && path.key === 'object') {
+    path = path.parentPath;
+    const { property, computed } = path.node as t.MemberExpression;
+    last = !computed && t.isIdentifier(property) ? property.name : undefined;
+  }
+  const { parentPath: parent } = path;
+  return (
+    (path !== ref &&
+      ((parent?.isAssignmentExpression() && path.key === 'left') ||
+        parent?.isUpdateExpression() ||
+        parent?.isUnaryExpression({ operator: 'delete' }))) ||
+    (!!parent?.isCallExpression() && path.key === 'callee' && MUTATORS.test(last ?? ''))
+  );
+}
+
 function isGpuFunction(path: FunctionPath): boolean {
-  const { body } = path.node;
-  if (t.isBlockStatement(body) && body.directives.some((item) => item.value.value === 'use gpu')) {
+  if (hasUseGpu(path.node)) {
     return true;
   }
   // The implementation of a shell, `tgpu.fn(...)(impl)`, which unplugin-typegpu looks for by its shape
@@ -95,6 +121,8 @@ function memberKey(path: NodePath<t.ObjectMethod>): string | undefined {
 export interface MarkOptions {
   /** Resolves an import of this module to a path, for imports runtime functions keep */
   resolve?: ((source: string) => Promise<string | undefined>) | undefined;
+  /** Gives functions their IR even if the module doesn't import `runtime` */
+  always?: boolean | undefined;
 }
 
 export async function markRuntimeFunctions(
@@ -102,7 +130,7 @@ export async function markRuntimeFunctions(
   filename: string,
   options: MarkOptions = {},
 ): Promise<{ code: string; map: ReturnType<MagicString['generateMap']> } | undefined> {
-  if (!usesRuntime(code)) {
+  if (!options.always && !usesRuntime(code)) {
     return undefined;
   }
   const ast = parser.parse(code, {
@@ -118,14 +146,16 @@ export async function markRuntimeFunctions(
   const s = new MagicString(code);
   const locate = (node: t.Node) =>
     `${filename}:${node.loc?.start.line ?? 0}:${(node.loc?.start.column ?? 0) + 1}`;
-  const isMarker = (scope: Scope, node: t.Node | null | undefined): boolean => {
-    if (!t.isIdentifier(node)) {
-      return false;
-    }
-    const binding = scope.getBinding(node.name);
+  const importedFromPrune = (scope: Scope, node: t.Node): string | undefined => {
+    const binding = t.isIdentifier(node) ? scope.getBinding(node.name) : undefined;
     const from = binding && importOf(binding);
-    return !!from && PRUNE.test(from.source) && from.name === 'runtime';
+    return from && PRUNE.test(from.source) ? from.name : undefined;
   };
+  const isMarker = (scope: Scope, node: t.Node | null | undefined): boolean =>
+    // Either `runtime`, or `prune.runtime` of the module as a whole
+    t.isMemberExpression(node) && t.isIdentifier(node.property, { name: 'runtime' })
+      ? importedFromPrune(scope, node.object) === '*'
+      : !!node && importedFromPrune(scope, node) === 'runtime';
   const isMarkerCall = (scope: Scope, node: t.Node | null | undefined): boolean =>
     t.isCallExpression(node) &&
     (isMarker(scope, node.callee) ||
@@ -137,12 +167,61 @@ export async function markRuntimeFunctions(
   const objects: NodePath<t.ObjectExpression>[] = [];
   /** Functions marked with `runtime()`, and everything within them */
   const explicits = new Set<t.Node>();
-  let markers = 0;
+  const notes: string[] = [];
+  /** Values that differ each time, made while the module loads */
+  const note = (path: NodePath<t.CallExpression | t.NewExpression>) => {
+    const { callee, arguments: args } = path.node;
+    const text = code.slice(callee.start ?? 0, callee.end ?? 0);
+    const varies = t.isNewExpression(path.node)
+      ? text === 'Date' && args.length === 0
+      : /^(?:Math\.random|(?:Date|performance)\.now|crypto\.(?:getRandomValues|randomUUID))$/.test(
+          text,
+        );
+    if (
+      varies &&
+      !path.getFunctionParent() &&
+      !path.scope.getBinding(text.split('.')[0] as string)
+    ) {
+      notes.push(
+        `${locate(path.node)}: ${text} is called when the module loads, which is at build time for what precompile() uses of it. Everyone gets the value from then.`,
+      );
+    }
+  };
+  let hasMarker = false;
   traverse(ast, {
+    // Scopes know nothing of these, though they are variables
+    'TSEnumDeclaration|TSModuleDeclaration'(path: NodePath) {
+      const { id } = path.node as t.TSEnumDeclaration | t.TSModuleDeclaration;
+      const { scope } = path;
+      if (t.isIdentifier(id) && !scope.hasOwnBinding(id.name)) {
+        scope.bindings[id.name] = {
+          identifier: id,
+          scope,
+          path,
+          kind: 'const',
+          constantViolations: [] as NodePath[],
+          referencePaths: [] as NodePath[],
+        } as Binding;
+      }
+    },
+  } as Parameters<typeof traverse>[1]);
+  traverse(ast, {
+    CallExpression: note,
+    NewExpression: note,
     ImportDeclaration(path) {
-      sources.set(path.node.source.value, path.node.source.value);
+      const { source, specifiers } = path.node;
+      sources.set(source.value, source.value);
+      hasMarker ||=
+        PRUNE.test(source.value) &&
+        specifiers.some(({ local }) =>
+          ['runtime', '*'].includes(importedFromPrune(path.scope, local) ?? ''),
+        );
     },
     Function(path) {
+      if (hasUseGpu(path.node)) {
+        path.skip();
+        return;
+      }
       if (
         !path.isArrowFunctionExpression() &&
         !path.isFunctionExpression() &&
@@ -161,16 +240,13 @@ export async function markRuntimeFunctions(
       if (explicit) {
         explicits.add(path.node);
       }
-      if (marked) {
-        markers++;
-      }
       functions.push({ path, explicit });
     },
     ObjectExpression(path) {
       objects.push(path);
     },
   });
-  if (markers === 0 && !functions.some(({ explicit }) => explicit)) {
+  if (!hasMarker && !options.always) {
     return undefined;
   }
   await Promise.all(
@@ -192,18 +268,22 @@ export async function markRuntimeFunctions(
     const name = `__tgpuCell${cells.size}_${binding.identifier.name}`;
     const { path } = binding;
     let result: string | { error: string } = name;
-    if (path.isVariableDeclarator()) {
+    const owner = binding.scope.path;
+    if (binding.kind === 'var' && owner.isProgram()) {
+      s.appendLeft(owner.node.body[0]?.start ?? 0, `const ${name} = {};`);
+    } else if (path.isVariableDeclarator() && binding.kind !== 'var') {
       const statement = path.parentPath;
       const container = statement?.parentPath;
       if (statement && (container?.isBlockStatement() || container?.isProgram())) {
-        s.appendLeft(statement.node.end ?? 0, `;const ${name} = {};`);
+        // Goes after what marks a function that ends there too
+        s.appendRight(statement.node.end ?? 0, `;const ${name} = {};`);
       } else if (statement && container?.isExportNamedDeclaration()) {
-        s.appendLeft(container.node.end ?? 0, `;const ${name} = {};`);
+        s.appendRight(container.node.end ?? 0, `;const ${name} = {};`);
       } else {
         result = { error: `'${binding.identifier.name}' changes, and is declared in a loop` };
       }
-    } else if (binding.kind === 'param') {
-      const fn = binding.scope.path as FunctionPath;
+    } else if (binding.kind === 'param' || binding.kind === 'var') {
+      const fn = owner as FunctionPath;
       if (t.isBlockStatement(fn.node.body)) {
         s.appendLeft((fn.node.body.start ?? 0) + 1, `const ${name} = {};`);
       } else {
@@ -219,6 +299,7 @@ export async function markRuntimeFunctions(
   const instrument = (path: FunctionPath, explicit: boolean): string => {
     const captures = new Map<string, string>();
     let error: string | undefined;
+    const within = (ref: NodePath) => isWithin(ref.scope, path.scope);
 
     const outside = (scope: Scope, name: string): Binding | undefined => {
       const binding = scope.getBinding(name);
@@ -239,6 +320,14 @@ export async function markRuntimeFunctions(
       }
       const parts = [`value: () => ${access}`];
       const from = importOf(binding);
+      const writes = binding.constantViolations.some(within);
+      if (
+        !from &&
+        binding.scope.path.isProgram() &&
+        (writes || binding.referencePaths.some((ref) => within(ref) && isMutation(ref)))
+      ) {
+        parts.push('moduleState: true');
+      }
       if (from) {
         const source = sources.get(from.source) ?? from.source;
         parts.push(`import: ${JSON.stringify({ source, name: from.name })}`);
@@ -247,9 +336,6 @@ export async function markRuntimeFunctions(
         if (typeof cell === 'object') {
           error ??= cell.error;
         } else {
-          const writes = binding.constantViolations.some((violation) =>
-            isWithin(violation.scope, path.scope),
-          );
           parts.push(`cell: () => ${cell}`, `writes: ${writes}`);
         }
       }
@@ -315,7 +401,12 @@ export async function markRuntimeFunctions(
     try {
       ir = functionToIR(path.node, {
         captured(node) {
-          const binding = outside(scopeOf(node), node.name);
+          const scope = scopeOf(node);
+          if (!scope.getBinding(node.name) && node.name !== 'undefined') {
+            captures.set(node.name, '{ global: true, value: () => undefined }');
+            return node.name;
+          }
+          const binding = outside(scope, node.name);
           if (!binding) {
             return undefined;
           }
@@ -382,6 +473,7 @@ export async function markRuntimeFunctions(
     const parts = [
       `location: ${JSON.stringify(locate(path.node))}`,
       `explicit: ${explicit}`,
+      ...(notes.length > 0 ? ['notes: __tgpuNotes'] : []),
       error !== undefined
         ? `error: ${JSON.stringify(error)}, captures: {}`
         : `ir: ${JSON.stringify(ir)}, captures: { ${Array.from(
@@ -433,7 +525,9 @@ export async function markRuntimeFunctions(
       s.prependRight(node.end ?? 0, `, [${marked.join(', ')}])`);
     }
   }
-  s.prepend(`${PRELUDE}\n`);
+  s.prepend(
+    `${PRELUDE}${notes.length > 0 ? ` const __tgpuNotes = ${JSON.stringify(notes)};` : ''}\n`,
+  );
 
   return { code: s.toString(), map: s.generateMap({ source: filename, hires: true }) };
 }

@@ -8,13 +8,25 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, extname, join } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createTypegpuTransform } from 'unplugin-typegpu';
 import typegpuPlugin from 'unplugin-typegpu/esbuild';
 import { markRuntimeFunctions, usesRuntime } from './markRuntime.ts';
 import type { SerializeResult } from './serialize.ts';
 import type { Options as TypegpuOptions } from 'unplugin-typegpu';
+
+let lastTurn: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs one function at a time. Bundlers transform many modules at once, but evaluating an arrow
+ * replaces globals (`navigator`, `Date`, what `runtime.init()` adds to), which can't overlap.
+ */
+export function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  const turn = lastTurn.then(run);
+  lastTurn = turn.catch(() => {});
+  return turn;
+}
 
 function serializerPath(): string {
   // Source in the monorepo, compiled output once published
@@ -53,18 +65,33 @@ function resolveFromUserFile(arrowFile: string, userDir: string): Plugin {
   };
 }
 
+export interface RuntimeFunctionsOptions {
+  typegpu?: TypegpuOptions | undefined;
+  /**
+   * Modules without `runtime()` whose functions get an IR too, by their path. Runtime functions
+   * bring what they use from these along, instead of leaving it an import. Hosts that aren't JS
+   * have no other way to call it.
+   */
+  include?: ((path: string) => boolean) | undefined;
+}
+
 /** Instruments modules with `runtime()` functions. Takes over from unplugin-typegpu in those, so it runs that too */
-export function runtimeFunctions(typegpuOptions?: TypegpuOptions): Plugin {
+export function runtimeFunctions({
+  typegpu: typegpuOptions,
+  include,
+}: RuntimeFunctionsOptions = {}): Plugin {
   const transform = createTypegpuTransform(typegpuOptions);
   return {
     name: 'typegpu-prune:runtime-functions',
     setup(ctx) {
       ctx.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (args) => {
         const code = await readFile(args.path, 'utf8');
-        if (!usesRuntime(code)) {
+        const always = include?.(args.path) ?? false;
+        if (!always && !usesRuntime(code)) {
           return undefined;
         }
         const marked = await markRuntimeFunctions(code, args.path, {
+          always,
           async resolve(source) {
             if (/^typegpu(\/.*)?$/.test(source)) {
               return undefined;
@@ -98,9 +125,16 @@ export interface EvaluateOptions {
   moduleSource: string;
   /** Options for unplugin-typegpu, applied to everything the arrow imports */
   typegpuOptions?: TypegpuOptions | undefined;
+  /** Names in scope where the call is, which its code can't expect to be globals */
+  reserved?: string[] | undefined;
 }
 
-export async function evaluatePrecompile(options: EvaluateOptions): Promise<SerializeResult> {
+export interface EvaluateResult extends SerializeResult {
+  /** Absolute paths of the files the result was made from, other than the one with the call */
+  dependencies: string[];
+}
+
+export async function evaluatePrecompile(options: EvaluateOptions): Promise<EvaluateResult> {
   const hash = createHash('sha256')
     .update(options.filename)
     .update(options.moduleSource)
@@ -122,11 +156,11 @@ export async function evaluatePrecompile(options: EvaluateOptions): Promise<Seri
       entryFile,
       `import { serializePrecompiled } from ${JSON.stringify(serializerPath())};
 import fn, { options } from ${JSON.stringify(arrowFile)};
-export default () => serializePrecompiled(fn, options);
+export default () => serializePrecompiled(fn, options, ${JSON.stringify({ reserved: options.reserved })});
 `,
     );
 
-    await build({
+    const { metafile } = await build({
       entryPoints: [entryFile],
       outfile: outFile,
       bundle: true,
@@ -135,28 +169,35 @@ export default () => serializePrecompiled(fn, options);
       target: 'node20',
       sourcemap: 'inline',
       logLevel: 'silent',
+      metafile: true,
       plugins: [
         resolveFromUserFile(arrowFile, dirname(options.filename)),
-        runtimeFunctions(options.typegpuOptions),
+        runtimeFunctions({ typegpu: options.typegpuOptions }),
         typegpuPlugin(options.typegpuOptions ?? {}),
       ],
     });
 
-    // Every evaluation brings its own copy of TypeGPU, which would otherwise warn about duplicates
-    const globals = globalThis as { __TYPEGPU_VERSION__?: unknown };
-    const hostVersion = globals.__TYPEGPU_VERSION__;
-    delete globals.__TYPEGPU_VERSION__;
-    let mod: { default: () => Promise<SerializeResult> };
-    try {
-      mod = await import(`${pathToFileURL(outFile).href}?t=${Date.now()}`);
-    } finally {
-      if (hostVersion === undefined) {
-        delete globals.__TYPEGPU_VERSION__;
-      } else {
-        globals.__TYPEGPU_VERSION__ = hostVersion;
+    const result = await inTurn(async () => {
+      // Every evaluation brings its own copy of TypeGPU, which would otherwise warn about duplicates
+      const globals = globalThis as { __TYPEGPU_VERSION__?: unknown };
+      const hostVersion = globals.__TYPEGPU_VERSION__;
+      delete globals.__TYPEGPU_VERSION__;
+      let mod: { default: () => Promise<SerializeResult> };
+      try {
+        mod = await import(`${pathToFileURL(outFile).href}?t=${Date.now()}`);
+      } finally {
+        if (hostVersion === undefined) {
+          delete globals.__TYPEGPU_VERSION__;
+        } else {
+          globals.__TYPEGPU_VERSION__ = hostVersion;
+        }
       }
-    }
-    return await mod.default();
+      return mod.default();
+    });
+    const dependencies = Object.keys(metafile.inputs)
+      .map((input) => resolve(input))
+      .filter((input) => !input.startsWith(workDir) && !input.includes('/node_modules/'));
+    return { ...result, dependencies };
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
