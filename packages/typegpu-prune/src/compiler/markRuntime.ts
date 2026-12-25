@@ -75,26 +75,21 @@ function hasUseGpu({ body }: t.Function): boolean {
   return t.isBlockStatement(body) && body.directives.some((item) => item.value.value === 'use gpu');
 }
 
-/** The methods of an object literal that nothing after them replaces, by the name they have on it */
-function namedMethods(object: t.ObjectExpression): Set<t.ObjectMethod> {
-  const methods = new Map<string, t.ObjectMethod>();
-  for (const prop of object.properties) {
-    if (t.isSpreadElement(prop) || prop.computed) {
-      // May replace any of the ones before
-      methods.clear();
-      continue;
-    }
-    const name = t.isIdentifier(prop.key)
-      ? prop.key.name
-      : t.isStringLiteral(prop.key)
-        ? prop.key.value
-        : '';
-    methods.delete(name);
-    if (t.isObjectMethod(prop) && prop.kind === 'method' && name) {
-      methods.set(name, prop);
-    }
+/**
+ * Code of a GPU function. The implementation of a shell is told by where it is, which it's taken
+ * out of, so it gets the directive if it has none
+ */
+function withUseGpu(code: string, fn: t.Function): string {
+  const { body } = fn;
+  const at = (position: number | null | undefined) => (position ?? 0) - (fn.start ?? 0);
+  const text = code.slice(fn.start ?? 0, fn.end ?? 0);
+  if (hasUseGpu(fn)) {
+    return text;
   }
-  return new Set(methods.values());
+  const start = at(body.start);
+  return t.isBlockStatement(body)
+    ? `${text.slice(0, start + 1)} 'use gpu'; ${text.slice(start + 1)}`
+    : `${text.slice(0, text.indexOf('=>', at(fn.params.at(-1)?.end ?? fn.start)) + 2)} { 'use gpu'; return (${code.slice(body.start ?? 0, body.end ?? 0)}); }`;
 }
 
 /** Whether something referred to is changed there, as in `ref.a = 1` or `ref.push(1)` */
@@ -578,7 +573,9 @@ export async function markRuntimeFunctions(
                   ? node.id?.name
                   : undefined;
           const name = `#${folds.length}`;
-          const text = code.slice(node.start ?? 0, node.end ?? 0);
+          const text = inner.path.isFunction()
+            ? withUseGpu(code, inner.path.node)
+            : code.slice(node.start ?? 0, node.end ?? 0);
           folds.push(text);
           captures.set(
             name,

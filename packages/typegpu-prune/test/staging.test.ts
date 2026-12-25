@@ -72,6 +72,19 @@ describe('resources of staged functions', async () => {
   });
 });
 
+describe('buffers of any length', async () => {
+  const runs = await runBoth('runtime/stagedBuffer/index.ts');
+
+  it('works the same precompiled', () => {
+    expect(runs.dev.work.length).toBeGreaterThan(0);
+    expectSame(runs);
+  });
+
+  it('makes a pipeline once for all of them', () => {
+    expect(runs.pruned.created.computePipeline).toBe(2);
+  });
+});
+
 describe('published packages', () => {
   it('can be staged, though unplugin-typegpu went through them already', async () => {
     const source = `import { d, tgpu } from 'typegpu';

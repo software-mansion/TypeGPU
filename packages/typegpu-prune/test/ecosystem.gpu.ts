@@ -122,4 +122,26 @@ describe('precompiled modules on a real device', () => {
     expect(of('small', 0)).toStrictEqual(of('after', 0));
     expect(of('small', 1)).not.toStrictEqual(of('after', 1));
   });
+
+  it('distance fields and radiance cascades, of sizes known at build time and staged', async () => {
+    const contents = await runBoth('pixels');
+    expect(contents['flood/96x64']).toStrictEqual(contents['flood/constant']);
+    expect(contents['cascades/64x64']).toStrictEqual(contents['cascades/constant']);
+    expect(contents['cascades/moved']).not.toStrictEqual(contents['cascades/constant']);
+    for (const [name, values] of Object.entries(contents)) {
+      expect(new Set(values).size, name).toBeGreaterThan(20);
+    }
+    // Inside of the disc is negative, and outside of it is positive
+    const at = (x: number, y: number) => contents['flood/constant']?.[(y * 96 + x) * 4] as number;
+    expect(at(48, 32) >> 15).toBe(1);
+    expect(at(2, 2) >> 15).toBe(0);
+  });
+
+  it('staged functions given buffers', async () => {
+    const contents = await runBoth('stagedBuffer');
+    for (const length of [3, 100]) {
+      expect(contents[`made/${length}`]).toStrictEqual(generate(length, (i) => i * 2));
+      expect(contents[`given/${length}`]).toStrictEqual(generate(length, (i) => i * 4));
+    }
+  });
 });
