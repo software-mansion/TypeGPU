@@ -76,6 +76,23 @@ function hasUseGpu({ body }: t.Function): boolean {
   return t.isBlockStatement(body) && body.directives.some((item) => item.value.value === 'use gpu');
 }
 
+/**
+ * Code of a GPU function. The implementation of a shell is told by where it is, which it's taken
+ * out of, so it gets the directive if it has none
+ */
+function withUseGpu(code: string, fn: t.Function): string {
+  const { body } = fn;
+  const at = (position: number | null | undefined) => (position ?? 0) - (fn.start ?? 0);
+  const text = code.slice(fn.start ?? 0, fn.end ?? 0);
+  if (hasUseGpu(fn)) {
+    return text;
+  }
+  const start = at(body.start);
+  return t.isBlockStatement(body)
+    ? `${text.slice(0, start + 1)} 'use gpu'; ${text.slice(start + 1)}`
+    : `${text.slice(0, text.indexOf('=>', at(fn.params.at(-1)?.end ?? fn.start)) + 2)} { 'use gpu'; return (${code.slice(body.start ?? 0, body.end ?? 0)}); }`;
+}
+
 /** Whether something referred to is changed there, as in `ref.a = 1` or `ref.push(1)` */
 function isMutation(ref: NodePath): boolean {
   let path = ref;
@@ -587,7 +604,9 @@ export async function markRuntimeFunctions(
                   ? node.id?.name
                   : undefined;
           const name = `#${folds.length}`;
-          const text = code.slice(node.start ?? 0, node.end ?? 0);
+          const text = inner.path.isFunction()
+            ? withUseGpu(code, inner.path.node)
+            : code.slice(node.start ?? 0, node.end ?? 0);
           folds.push(text);
           captures.set(
             name,

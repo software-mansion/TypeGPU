@@ -136,4 +136,12 @@ describe('precompiled modules on a real device', () => {
     expect(at(48, 32) >> 15).toBe(1);
     expect(at(2, 2) >> 15).toBe(0);
   });
+
+  it('staged functions given buffers', async () => {
+    const contents = await runBoth('stagedBuffer');
+    for (const length of [3, 100]) {
+      expect(contents[`made/${length}`]).toStrictEqual(generate(length, (i) => i * 2));
+      expect(contents[`given/${length}`]).toStrictEqual(generate(length, (i) => i * 4));
+    }
+  });
 });

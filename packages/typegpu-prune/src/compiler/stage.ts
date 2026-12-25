@@ -25,6 +25,8 @@ type Key = string | number;
 class Dyn {
   readonly expr: Expr;
   readonly from: string;
+  /** Members known at build time anyway, such as the element type of an array of any length */
+  known: ReadonlyMap<string, unknown> | undefined;
   constructor(expr: Expr, from: string) {
     this.expr = expr;
     this.from = from;
@@ -295,6 +297,18 @@ const isContainer = (value: unknown): boolean =>
   value instanceof Map ||
   value instanceof Set ||
   ArrayBuffer.isView(value);
+/** The type of elements that a partially applied `d.arrayOf(T)` or `d.disarrayOf(T)` was given */
+function elementOf(sized: unknown): unknown {
+  if (typeof sized !== 'function' || d.isData(sized)) {
+    return undefined;
+  }
+  try {
+    const one = (sized as (count: number) => Record<string, unknown> | undefined)(1);
+    return /^(dis)?array$/.test(String(one?.type)) ? one?.elementType : undefined;
+  } catch {
+    return undefined;
+  }
+}
 /** What an object holds, without running its getters */
 const valuesOf = (value: object): unknown[] =>
   value instanceof Map
@@ -1158,6 +1172,9 @@ export class Stager {
         : this.#from(isAbstract(key) ? key : object);
     const atRuntime = () =>
       this.#bind(this.#access(this.#code(object), key), from, isObject(key) ? 't' : String(key));
+    if (object instanceof Dyn && object.known?.has(String(key))) {
+      return object.known.get(String(key));
+    }
     if (object instanceof Dyn || isAbstract(key) || object === this.#root) {
       return atRuntime();
     }
@@ -1251,6 +1268,13 @@ export class Stager {
     return this.#bind([N.call, callee, list], from);
   }
 
+  /** `d.arrayOf(T)(count)` */
+  #sizedArray(sized: object, count: unknown): Dyn {
+    const result = this.#residualCall(this.#code(sized), [count], 'd.arrayOf()');
+    result.known = new Map([['elementType', elementOf(sized)]]);
+    return result;
+  }
+
   #args(nodes: unknown[]): unknown[] {
     return nodes.flatMap((node) => {
       if (typeOf(node) !== J.spread) {
@@ -1311,6 +1335,9 @@ export class Stager {
       }
       return this.#globalCall(callee, args);
     }
+    if (!known && args.length === 1 && elementOf(callee)) {
+      return this.#sizedArray(callee, args[0]);
+    }
     if (this.#isGpu(callee)) {
       if (known && args.map((arg) => this.#lookInto(arg)).every(Boolean)) {
         const value = this.#native(() => callee(...args));
@@ -1328,7 +1355,7 @@ export class Stager {
       ) {
         if (this.#isKnown(args[0])) {
           const sized = (callee as unknown as (element: unknown) => object)(args[0]);
-          return this.#residualCall(this.#code(sized), [args[1]], 'd.arrayOf()');
+          return this.#sizedArray(sized, args[1]);
         }
       }
       if (!d.isData(callee) && !RUNTIME_COUNTERPARTS.has(this.#origins.get(callee)?.name ?? '')) {
@@ -1505,7 +1532,14 @@ export class Stager {
           const hint = typeof target === 'string' ? target : 'options';
           const name = this.#name(hint);
           params.push(isRest ? [J.restPattern, name] : name);
-          return new Dyn(name, hint);
+          const arg = new Dyn(name, hint);
+          const element = isTop ? elementOf(unit.meta.buffers?.[params.length - 1]) : undefined;
+          if (element !== undefined) {
+            const type = new Dyn([N.memberAccess, name, 'dataType'] as Expr, `${hint}.dataType`);
+            type.known = new Map([['elementType', element]]);
+            arg.known = new Map([['dataType', type]]);
+          }
+          return arg;
         });
         this.#inEnv(new Env(env), () => {
           const patterns = node[2].map((pattern) =>
@@ -1532,10 +1566,22 @@ export class Stager {
       return this.#residualCall(this.#access(this.#code(object), key), args, from);
     };
     if (object instanceof Dyn || isAbstract(key)) {
-      return atRuntime();
+      const result = atRuntime();
+      if (object instanceof Dyn && object.known?.has('dataType') && /^\$(usage|name)$/.test(name)) {
+        // These give the same buffer back
+        result.known = object.known;
+      }
+      return result;
     }
     if (isObject(object) && this.#isGpu(object)) {
-      return this.#gpuMethod(object, name, args, atRuntime);
+      return this.#gpuMethod(object, name, args, () => {
+        const result = atRuntime();
+        const [schema] = args;
+        if (name === 'createBuffer' && schema instanceof Dyn && schema.known) {
+          result.known = new Map([['dataType', schema]]);
+        }
+        return result;
+      });
     }
     const isList = object instanceof Arr || (Array.isArray(object) && !isVector(object));
     if (isList && CALLBACK_METHODS.has(name) && !(args[0] instanceof Dyn)) {
@@ -1609,7 +1655,7 @@ export class Stager {
     );
   }
 
-  #gpuMethod(object: object, name: string, args: unknown[], atRuntime: () => unknown): unknown {
+  #gpuMethod(object: object, name: string, args: unknown[], atRuntime: () => Dyn): unknown {
     if (!BUILDERS.has(name)) {
       return atRuntime();
     }

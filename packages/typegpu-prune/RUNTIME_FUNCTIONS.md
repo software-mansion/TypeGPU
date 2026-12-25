@@ -88,6 +88,18 @@ time, along with every function it calls, with parameters standing for unknown v
   arrow could change them. Those are read at runtime, and `Object.freeze()` says that they won't.
 - Data TypeGPU was given at build time is frozen if the residual code uses it too.
 
+- The type of elements of a buffer is known when it's made with `d.arrayOf(T, n)`. For buffers given to
+  the function, it's told: `runtime.staged((buffer) => ..., [d.arrayOf(d.u32)])`.
+
+What happens to packages as they were before being ported, with a size or buffer from runtime:
+
+| package                      | staged as it was                                                              |
+| ---------------------------- | ----------------------------------------------------------------------------- |
+| `sdf`, `radiance-cascades`   | works                                                                         |
+| `algorithm`, scan            | works without its cache of pipelines, a `WeakMap` of the module (reported)    |
+| `algorithm`, radix, bitonic  | reported, as sizes are constants of the shader. `arrayLength()` is needed      |
+| `noise`, `staticCache()`     | reported, as the cache holds GPU functions                                    |
+
 Not supported yet, and reported: getters, `var`, `arguments`, labels, `continue` in `for` loops that
 end at runtime, `break` and `continue` that depend on runtime in loops that don't.
 

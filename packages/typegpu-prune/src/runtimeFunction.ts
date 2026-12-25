@@ -27,6 +27,8 @@ export interface RuntimeFunctionMeta {
   ir?: Func;
   /** Given to `runtime.staged()` */
   staged?: boolean;
+  /** Types of the buffers it's given, as `runtime.staged()` was told */
+  buffers?: readonly unknown[] | undefined;
   /** Why there is no IR */
   error?: string;
   captures: Record<string, CaptureSource>;
@@ -83,8 +85,11 @@ export interface RuntimeMarker {
    * Marks a function that's split between build time and runtime: what doesn't depend on its
    * parameters, such as creating pipelines, is done at build time, and the rest at runtime.
    * Resources it creates belong to the call, as they do without precompiling.
+   *
+   * `buffers` are types of parameters that are buffers, for pipelines to be made for them. Their
+   * length is left out, as in `d.arrayOf(d.u32)`.
    */
-  staged<T extends AnyFunction>(fn: T): T;
+  staged<T extends AnyFunction>(fn: T, buffers?: readonly unknown[]): T;
 }
 
 const $marker = Symbol.for('typegpu-prune:marker');
@@ -108,10 +113,11 @@ function mark<T extends AnyFunction>(fn: T): T {
   return fn;
 }
 
-function staged<T extends AnyFunction>(fn: T): T {
+function staged<T extends AnyFunction>(fn: T, buffers?: readonly unknown[]): T {
   const meta = metaOf(mark(fn));
   if (meta) {
     meta.staged = true;
+    meta.buffers = buffers;
   }
   return fn;
 }
