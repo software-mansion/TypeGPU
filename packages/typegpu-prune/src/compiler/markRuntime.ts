@@ -105,6 +105,40 @@ function isNestedGpuFunction(path: NodePath): path is FunctionPath {
   return !!binding && importOf(binding)?.source === 'typegpu';
 }
 
+const isGlobal = (node: t.Node, name: string) =>
+  t.isMemberExpression(node) &&
+  t.isIdentifier(node.object, { name: 'globalThis' }) &&
+  t.isIdentifier(node.property, { name });
+
+/** Whether it's a GPU function as unplugin-typegpu leaves it: `($ => (globalThis.__TYPEGPU_META__ ??= ...)...)({})` */
+function isTransformedGpuFunction(path: NodePath): path is NodePath<t.CallExpression> {
+  const { node } = path;
+  if (!t.isCallExpression(node) || !t.isArrowFunctionExpression(node.callee)) {
+    return false;
+  }
+  const { params, body } = node.callee;
+  let first: t.Node = body;
+  while (t.isLogicalExpression(first) || t.isCallExpression(first) || t.isMemberExpression(first)) {
+    first = t.isLogicalExpression(first)
+      ? first.left
+      : t.isCallExpression(first)
+        ? first.callee
+        : first.object;
+  }
+  return (
+    t.isIdentifier(params[0], { name: '$' }) &&
+    t.isAssignmentExpression(first) &&
+    isGlobal(first.left, '__TYPEGPU_META__')
+  );
+}
+
+/** What unplugin-typegpu gives a name in `(globalThis.__TYPEGPU_AUTONAME__ ?? (a => a))(value, name)` */
+function unwrapNamed({ callee, arguments: args }: t.CallExpression): t.Expression | undefined {
+  return t.isLogicalExpression(callee) && isGlobal(callee.left, '__TYPEGPU_AUTONAME__')
+    ? (args[0] as t.Expression)
+    : undefined;
+}
+
 export interface MarkOptions {
   /** Resolves an import of this module to a path, for imports runtime functions keep */
   resolve?: ((source: string) => Promise<string | undefined>) | undefined;
@@ -243,12 +277,15 @@ export async function markRuntimeFunctions(
     };
     // Babel nodes know nothing of their scope, so it's worked out ahead
     const scopes = new Map<t.Node, Scope>();
-    const gpuFunctions = new Map<t.Node, FunctionPath>();
+    const gpuFunctions = new Map<t.Node, { path: NodePath; scope: Scope }>();
     path.traverse({
       enter(inner) {
         scopes.set(inner.node, inner.scope);
         if (isNestedGpuFunction(inner)) {
-          gpuFunctions.set(inner.node, inner);
+          gpuFunctions.set(inner.node, { path: inner, scope: inner.scope });
+        } else if (isTransformedGpuFunction(inner)) {
+          const { scope } = inner.get('callee') as NodePath;
+          gpuFunctions.set(inner.node, { path: inner, scope });
         }
         if (
           (inner.isThisExpression() || inner.isIdentifier({ name: 'arguments' })) &&
@@ -389,6 +426,10 @@ export async function markRuntimeFunctions(
         },
         unwrapCall(node) {
           const { callee } = node;
+          const named = unwrapNamed(node);
+          if (named) {
+            return named;
+          }
           const isStaged =
             t.isMemberExpression(callee) &&
             t.isIdentifier(callee.property, { name: 'staged' }) &&
@@ -404,7 +445,7 @@ export async function markRuntimeFunctions(
           }
           // Variables from around the runtime function are in scope of its captures, the rest are given
           const uses = new Set<string>();
-          inner.traverse({
+          inner.path.traverse({
             Identifier(id) {
               const binding = id.isReferencedIdentifier() && id.scope.getBinding(id.node.name);
               if (
@@ -417,7 +458,7 @@ export async function markRuntimeFunctions(
             },
           });
           // Named as it would be in place, as that ends up in the WGSL
-          const { parent } = inner;
+          const { parent } = inner.path;
           const label =
             t.isVariableDeclarator(parent) && t.isIdentifier(parent.id)
               ? parent.id.name

@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createTypegpuTransform } from 'unplugin-typegpu';
 import { describe, expect, it } from 'vitest';
 import { transformPrecompile } from '../src/compiler/transform.ts';
 import { type Run, runBoth } from './utils/runBoth.ts';
@@ -66,6 +69,36 @@ describe('resources of staged functions', async () => {
   it('works the same precompiled', () => {
     expect(runs.dev.work.length).toBeGreaterThan(0);
     expectSame(runs);
+  });
+});
+
+describe('published packages', () => {
+  it('can be staged, though unplugin-typegpu went through them already', async () => {
+    const source = `import { d, tgpu } from 'typegpu';
+export function create({ root, factor, count }) {
+  const total = root.createMutable(d.f32);
+  const add = tgpu.computeFn({ workgroupSize: [1] })(() => { 'use gpu'; total.$ += factor; });
+  const pipeline = root.createComputePipeline({ compute: add });
+  return () => pipeline.dispatchWorkgroups(count);
+}`;
+    // Next to the fixtures, for it to resolve TypeGPU
+    const dir = await mkdtemp(join(import.meta.dirname, 'fixtures/published-'));
+    try {
+      const published = createTypegpuTransform({})(source, join(dir, 'lib.js'));
+      const code = published?.code;
+      expect(code).toContain('__TYPEGPU_META__');
+      expect(code).toContain('__TYPEGPU_AUTONAME__');
+      await writeFile(join(dir, 'lib.js'), code as string);
+      const result = await transformPrecompile(
+        `import { precompile, runtime } from '@typegpu/prune';
+import { create } from './lib.js';
+export const app = precompile((root) => runtime.staged((count) => create({ root, factor: 3, count })));`,
+        join(dir, 'app.ts'),
+      );
+      expect(result?.code).toMatch(/fn add\(\)\{total\+?=[^}]*3f;\}/);
+    } finally {
+      await rm(dir, { recursive: true });
+    }
   });
 });
 
