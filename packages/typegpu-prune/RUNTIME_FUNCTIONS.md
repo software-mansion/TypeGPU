@@ -41,23 +41,41 @@ const blur = createBlur({ root, radius: 4 });                       // the same 
 - Functions imported from modules that don't use TypeGPU stay imports.
 - Textures and texture views can be created in the arrow, and are created again at runtime.
 
-- A runtime function can be called in the arrow too. It runs at build time then, and the functions,
-  getters and setters it makes are ones for runtime, as if each was marked.
-- Module-level state is shared within one `precompile()` only, and per root.
+## Sizes known only at runtime
 
-## What porting `@typegpu/algorithm` and `@typegpu/noise` showed
+Two ways to have pipelines made at build time and sized resources at runtime:
 
-- When all arguments are known in the arrow, signatures don't change. Methods are wrapped in
-  `runtime()`, and first dispatches in `runtime.init()`.
-- When a buffer or a size is known only at runtime, something has to be called at build time without
-  it. There, passing a type in place of a buffer returns `runtime((buffer) => ...)`. That's
-  currying, and the one part of the split that stays.
-- What such a function gets can't be baked into WGSL. Sizes are read with `arrayLength()`, and yes/no
-  choices become a pipeline each.
-- Whatever is called in the arrow decides at build time. Limits of the device are the defaults of
-  the spec then, so a choice based on them can differ from what full TypeGPU would do.
-- Runtime functions capture whole variables. Take the layouts out of an object that also has GPU
-  functions before using them, and call `d.arrayOf(T)` outside when `T` may be `undefined`.
+```ts
+// By hand: the library is split into what doesn't depend on the size, and a runtime function
+export const prepareJumpFlood = ({ root, ...gpu }) => {
+  const pipelines = /* ... */;
+  return runtime((size) => /* ... */);
+};
+export const createJumpFlood = (options) => prepareJumpFlood(options)(options.size);
+
+// Staged: the library stays as it was, and whoever calls it says what is known only at runtime
+const forSize = runtime.staged((size) => createJumpFlood({ root, size, classify, getSdf, getColor }));
+```
+
+`src/compiler/stage.ts` does the split of `runtime.staged()`: it interprets the function at build
+time, along with every function it calls, with parameters standing for unknown values.
+
+- What's known is evaluated. What isn't becomes the code of a residual function, in the same order.
+  Objects and variables start out as known, and are moved to the residual code once something at
+  runtime could see them change.
+- Pipelines have to be known. If one depends on a parameter, it's an error that names the parameter.
+- Buffers and textures that pipelines or bind groups hold on to are a template, which each call has
+  its own copy of (`c.fork()`). Pipelines, layouts and samplers are shared by all calls.
+- Objects from outside of the function are taken for constant, unless something returned from the
+  arrow could change them. Those are read at runtime, and `Object.freeze()` says that they won't.
+- Data TypeGPU was given at build time is frozen if the residual code uses it too.
+
+Not supported yet, and reported: getters, `var`, `arguments`, labels, `continue` in `for` loops that
+end at runtime, `break` and `continue` that depend on runtime in loops that don't.
+
+Tracing with a `Proxy` in place of the size instead was tried in `test/tracing.test.ts`. It stops at
+the first `size.width / 8`, and gives wrong results for `===`, `!`, `?:` and `typeof` without any
+sign of it.
 
 ## Trying it out
 
