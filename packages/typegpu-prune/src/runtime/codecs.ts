@@ -65,7 +65,7 @@ export function arrayCodec({ size, align, array }: ArrayCodecArtifact): Codec {
   const read: Reader = (input, offset, littleEndian = true) =>
     Array.from({ length: count }, (_, i) => get.call(input, offset + i * stride, littleEndian));
 
-  return { size, align, write, read };
+  return { size, align, write, read, elementCount: count };
 }
 
 /** A runtime-sized array codec: a codec of no elements, and the codec of any length of them */
@@ -94,7 +94,7 @@ function elementsCodec(element: Codec, count: number, stride: number, align: num
       Array.from({ length: count }, (_, i) =>
         readElement(input, offset + i * stride, littleEndian),
       ));
-  return { size: count * stride, align, write, read };
+  return { size: count * stride, align, write, read, elementCount: count };
 }
 
 function runtimeArrayCodec({ align, runtimeArray }: RuntimeArrayCodecArtifact): RuntimeArrayCodec {

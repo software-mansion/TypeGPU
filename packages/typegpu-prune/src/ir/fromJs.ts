@@ -30,12 +30,12 @@ export interface FromJsOptions {
    * a capture, and the arguments left to call it with
    */
   fold(node: t.CallExpression): { captured: string; rest?: t.Expression } | undefined;
-  /** `runtime(fn)` within a runtime function is `fn` */
+  /** `runtime(fn)` within a runtime function is `fn`, and `runtime.init(fn)` is `fn()` */
   unwrapCall(node: t.CallExpression): t.Expression | undefined;
 }
 
 export function functionToIR(
-  fn: t.ArrowFunctionExpression | t.FunctionExpression | t.FunctionDeclaration,
+  fn: t.ArrowFunctionExpression | t.FunctionExpression | t.FunctionDeclaration | t.ObjectMethod,
   options: FromJsOptions,
 ): Func {
   const unsupported = (what: string, node: t.Node): never => {

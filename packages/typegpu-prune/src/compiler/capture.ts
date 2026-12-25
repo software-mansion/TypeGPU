@@ -150,6 +150,8 @@ class Capturer {
   readonly #objects = new Map<object, SurfaceNode>();
 
   readonly #ids = new Map<unknown, number>();
+  /** The first pipeline that was described of each GPU pipeline */
+  readonly #bases = new Map<unknown, number>();
 
   constructor(root: TgpuRoot) {
     this.root = root;
@@ -395,6 +397,17 @@ class Capturer {
     }));
   }
 
+  /** Pipelines derived with `.with()` have the same GPU pipeline, which should stay one at runtime */
+  #base(raw: unknown, pipeline: object): { base?: number } {
+    const id = this.#ids.get(pipeline) as number;
+    const base = this.#bases.get(raw);
+    if (base === undefined) {
+      this.#bases.set(raw, id);
+      return {};
+    }
+    return { base };
+  }
+
   #groups(
     usedLayouts: (Layout | undefined)[] | undefined,
     bound: [unknown, unknown][] | undefined,
@@ -477,6 +490,7 @@ class Capturer {
         shader: this.shader(code),
         ...(desc.compute.entryPoint !== undefined && { entryPoint: desc.compute.entryPoint }),
         groups,
+        ...this.#base(soul.raw, pipeline),
         ...this.#inputs(pipeline as Pipeline, soul.usedImmediate, groups),
       };
     });
@@ -544,6 +558,7 @@ class Capturer {
       return {
         shader: this.shader(code),
         groups,
+        ...this.#base(soul.raw, pipeline),
         vertexSlots: (soul.usedVertexLayouts ?? []).map((layout) => this.vertexLayout(layout)),
         vertexBuffers: (soul.vertexBuffers ?? []).map(([layout, buffer]) => {
           const raw = recordOf(buffer)
@@ -572,6 +587,9 @@ class Capturer {
   surface(value: unknown, path: string, inRuntime = false): SurfaceNode {
     if (value === this.root) {
       return { kind: 'root' };
+    }
+    if (value === this.root.device) {
+      return { kind: 'device' };
     }
     if (value === undefined) {
       return { kind: 'undefined' };
@@ -702,12 +720,33 @@ class Capturer {
 
     if (isPlainObject(value)) {
       const entries: Record<string, SurfaceNode> = {};
+      const accessors: Record<string, { get?: number; set?: number }> = {};
+      const props = Object.entries(Object.getOwnPropertyDescriptors(value)).filter(
+        ([, { enumerable }]) => enumerable,
+      );
+      // Reading an accessor now would freeze what it gives at runtime. Ones without an IR
+      // come from modules that don't use `runtime()`, and are read as they always were
+      const isLive = ({ get, set }: PropertyDescriptor) =>
+        !!((get && metaOf(get)) || (set && metaOf(set)));
       return this.#shared(
         value,
-        () => ({ kind: 'object', entries }),
+        () => ({
+          kind: 'object',
+          entries,
+          ...(props.some(([, prop]) => isLive(prop)) && { accessors }),
+        }),
         () => {
-          for (const [key, item] of Object.entries(value)) {
-            entries[key] = this.surface(item, `${path}.${key}`, inRuntime);
+          for (const [key, prop] of props) {
+            const { get, set } = prop;
+            const at = `${path}.${key}`;
+            if (isLive(prop)) {
+              accessors[key] = {
+                ...(get && { get: this.function(get, at) }),
+                ...(set && { set: this.function(set, at) }),
+              };
+            } else {
+              entries[key] = this.surface(value[key], at, inRuntime);
+            }
           }
         },
       );

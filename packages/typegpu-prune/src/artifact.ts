@@ -22,6 +22,8 @@ export interface Codec {
   readonly align: number;
   readonly write?: Writer | undefined;
   readonly read?: Reader | undefined;
+  /** Of arrays, as on their schemas */
+  readonly elementCount?: number | undefined;
 }
 
 /** Scalars an array codec can hold */
@@ -108,6 +110,8 @@ export interface ComputePipelineArtifact extends PipelineInputs {
   readonly shader: number;
   readonly entryPoint?: string | undefined;
   readonly groups: (GroupArtifact | null)[];
+  /** The pipeline this one is derived from with `.with()`, which it shares its GPU pipeline with */
+  readonly base?: number | undefined;
 }
 
 export interface GuardedPipelineArtifact {
@@ -120,6 +124,8 @@ export interface GuardedPipelineArtifact {
 export interface RenderPipelineArtifact extends PipelineInputs {
   readonly shader: number;
   readonly groups: (GroupArtifact | null)[];
+  /** As in compute pipelines */
+  readonly base?: number | undefined;
   /** Vertex layout of each vertex buffer slot */
   readonly vertexSlots: number[];
   /** Vertex buffers bound at build time, as [vertex layout, buffer] */
@@ -176,7 +182,12 @@ export type SchemaArtifact = SerializedDataSchema & SchemaLayout;
 
 /** The value a `precompile()` arrow returned, with GPU objects as references into the tables */
 export type SurfaceNode =
-  | { readonly kind: 'object'; readonly entries: Record<string, SurfaceNode> }
+  | {
+      readonly kind: 'object';
+      readonly entries: Record<string, SurfaceNode>;
+      /** Getters and setters that run at runtime, as indices into `functions` */
+      readonly accessors?: Record<string, { get?: number; set?: number }>;
+    }
   | { readonly kind: 'array'; readonly items: SurfaceNode[] }
   | { readonly kind: 'value'; readonly value: unknown }
   | { readonly kind: 'number'; readonly value: 'NaN' | 'Infinity' | '-Infinity' }
@@ -202,6 +213,7 @@ export type SurfaceNode =
   | { readonly kind: 'set'; readonly items: SurfaceNode[] }
   /** The root the result gets attached to */
   | { readonly kind: 'root' }
+  | { readonly kind: 'device' }
   /** An object that's referenced more than once, as an index into `heap` */
   | { readonly kind: 'heap'; readonly id: number }
   /** A `runtime()` function */
