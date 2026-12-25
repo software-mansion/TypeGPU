@@ -35,6 +35,41 @@ describe('closures', async () => {
   });
 });
 
+describe('a runtime function called at build time and at runtime', async () => {
+  const { dev, pruned } = await runBoth('runtime/plan/index.ts');
+
+  it('gives the same result, and does the same work', () => {
+    expect(pruned.code).not.toContain('typegpu/src');
+    expect(pruned.result).toStrictEqual([
+      { count: 4, warm: ['warm'], runs: 2, scale: 3 },
+      { count: 8, warm: ['warm'], runs: 2, scale: 3 },
+    ]);
+    expect(pruned.result).toStrictEqual(dev.result);
+    expect(pruned.work).toStrictEqual(dev.work);
+    expect(pruned.writes).toStrictEqual(dev.writes);
+  });
+
+  it('keeps one GPU pipeline for all the ones derived from it', () => {
+    const pipelines = (run: typeof dev) =>
+      run.log.filter(({ kind }) => kind === 'computePipeline').length;
+    expect(pipelines(dev)).toBe(1);
+    expect(pipelines(pruned)).toBe(1);
+  });
+});
+
+describe('module-level state', async () => {
+  const { dev, pruned } = await runBoth('runtime/moduleState/index.ts');
+
+  it('is shared by everything on full TypeGPU', () => {
+    expect(dev.result).toStrictEqual({ ids: [1, 2, 3], hits: [1, 2, 3], calls: [1, 2, 3] });
+  });
+
+  // Each precompile() is evaluated on its own, so there is nothing to share between them
+  it('is shared only within one precompile() once pruned', () => {
+    expect(pruned.result).toStrictEqual({ ids: [1, 2, 1], hits: [1, 2, 1], calls: [1, 2, 1] });
+  });
+});
+
 describe('diagnostics', () => {
   const filename = fileURLToPath(new URL('./fixtures/inline.ts', import.meta.url));
   const transform = (body: string) =>

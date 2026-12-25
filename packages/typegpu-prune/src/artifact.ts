@@ -6,6 +6,56 @@
 import type { SerializedDataSchema } from 'typegpu/~internal';
 import type { Func } from './ir/nodes.ts';
 
+export type Writer = (
+  output: DataView,
+  offset: number,
+  value: unknown,
+  littleEndian?: boolean,
+  endOffset?: number,
+) => void;
+
+export type Reader = (input: DataView, offset: number, littleEndian?: boolean) => unknown;
+
+/** A schema, reduced to what the CPU needs to move its values in and out of buffers */
+export interface Codec {
+  readonly size: number;
+  readonly align: number;
+  readonly write?: Writer | undefined;
+  readonly read?: Reader | undefined;
+  /** Of arrays, as on their schemas */
+  readonly elementCount?: number | undefined;
+}
+
+/** Scalars an array codec can hold */
+export type ScalarKind = 'f32' | 'f16' | 'u32' | 'i32';
+
+/**
+ * A codec of an array of scalars, emitted as data. Arrays that differ only in their length
+ * would otherwise each get a generated writer and reader of their own
+ */
+export interface ArrayCodecArtifact {
+  readonly size: number;
+  readonly align: number;
+  readonly array: { readonly element: ScalarKind; readonly count: number; readonly stride: number };
+}
+
+/**
+ * A codec of a runtime-sized array, emitted as data. Called with a length at runtime,
+ * as `d.arrayOf(T)` is in TypeGPU, it gives the codec of an array of that many elements
+ */
+export interface RuntimeArrayCodecArtifact {
+  readonly size: 0;
+  readonly align: number;
+  readonly runtimeArray: {
+    /** A scalar, read and written as array codecs do, or the codec of one element */
+    readonly element: ScalarKind | Codec | ArrayCodecArtifact;
+    readonly stride: number;
+  };
+}
+
+/** Any codec as emitted */
+export type CodecArtifact = Codec | ArrayCodecArtifact | RuntimeArrayCodecArtifact;
+
 export type ResourceRef =
   | { readonly buffer: number; readonly offset?: number; readonly size?: number }
   | { readonly sampler: number }
@@ -64,6 +114,8 @@ export interface ComputePipelineArtifact extends PipelineInputs {
   readonly shader: number;
   readonly entryPoint?: string | undefined;
   readonly groups: (GroupArtifact | null)[];
+  /** The pipeline this one is derived from with `.with()`, which it shares its GPU pipeline with */
+  readonly base?: number | undefined;
 }
 
 export interface GuardedPipelineArtifact {
@@ -76,6 +128,8 @@ export interface GuardedPipelineArtifact {
 export interface RenderPipelineArtifact extends PipelineInputs {
   readonly shader: number;
   readonly groups: (GroupArtifact | null)[];
+  /** As in compute pipelines */
+  readonly base?: number | undefined;
   /** Vertex layout of each vertex buffer slot */
   readonly vertexSlots: number[];
   /** Vertex buffers bound at build time, as [vertex layout, buffer] */
@@ -142,7 +196,12 @@ type AnnotatedField<T> = T extends SerializedDataSchema
 
 /** The value a `precompile()` arrow returned, with GPU objects as references into the tables */
 export type SurfaceNode =
-  | { readonly kind: 'object'; readonly entries: Record<string, SurfaceNode> }
+  | {
+      readonly kind: 'object';
+      readonly entries: Record<string, SurfaceNode>;
+      /** Getters and setters that run at runtime, as indices into `functions` */
+      readonly accessors?: Record<string, { get?: number; set?: number }>;
+    }
   | { readonly kind: 'array'; readonly items: SurfaceNode[] }
   | { readonly kind: 'value'; readonly value: unknown }
   | { readonly kind: 'number'; readonly value: 'NaN' | 'Infinity' | '-Infinity' }
@@ -173,6 +232,7 @@ export type SurfaceNode =
   | { readonly kind: 'set'; readonly items: SurfaceNode[] }
   /** The root the result gets attached to */
   | { readonly kind: 'root' }
+  | { readonly kind: 'device' }
   /** An object that's referenced more than once, as an index into `heap` */
   | { readonly kind: 'heap'; readonly id: number }
   /** A `runtime()` function */
