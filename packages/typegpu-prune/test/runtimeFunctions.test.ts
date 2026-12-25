@@ -78,6 +78,6 @@ ${body}
     const result = await transform(`
       const T = d.struct({ a: d.vec3f });
       return { make: runtime((n: number) => [d.arrayOf(T, 4), d.arrayOf(T, n), d.sizeOf(T)]) };`);
-    expect(result?.code).toContain('return [__r0, __r1(n), 16]'.replace('return ', ''));
+    expect(result?.code).toMatch(/\[__s0, __r0\(n\), 16\]/);
   });
 });

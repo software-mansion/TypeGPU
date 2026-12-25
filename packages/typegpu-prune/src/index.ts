@@ -1,4 +1,5 @@
 import { tgpu, type TgpuRoot } from 'typegpu';
+import { collectInits } from './runtimeFunction.ts';
 
 export { runtime, type RuntimeMarker } from './runtimeFunction.ts';
 
@@ -53,7 +54,22 @@ export function precompile<TResult>(
   return (root) => {
     let result = results.get(root);
     if (result === undefined) {
-      result = fn(root);
+      // As in a precompiled build, these run once the arrow is done
+      const { inits, stop } = collectInits();
+      try {
+        result = fn(root);
+      } finally {
+        stop();
+      }
+      const run = () => inits.forEach((init) => init());
+      if (result instanceof Promise) {
+        result = result.then((value: unknown) => {
+          run();
+          return value;
+        }) as TResult;
+      } else {
+        run();
+      }
       results.set(root, result);
     }
     return result;

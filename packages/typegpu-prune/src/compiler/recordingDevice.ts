@@ -255,10 +255,19 @@ export function installRecordingNavigator(wgslLanguageFeatures: Iterable<string>
   Object.defineProperty(globalThis, 'navigator', {
     configurable: true,
     writable: true,
-    // Keeps whatever else the environment's navigator offers
-    value: Object.create((globalThis as { navigator?: object }).navigator ?? Object.prototype, {
-      gpu: { value: gpu, enumerable: true },
-    }),
+    value: new Proxy(
+      { gpu },
+      {
+        get(target, name) {
+          if (name === 'gpu' || typeof name === 'symbol') {
+            return Reflect.get(target, name) as unknown;
+          }
+          throw new Error(
+            `[@typegpu/prune] navigator.${name} was read at build time, when there is no browser to know it. Read it in a runtime() function.`,
+          );
+        },
+      },
+    ),
   });
 
   return {

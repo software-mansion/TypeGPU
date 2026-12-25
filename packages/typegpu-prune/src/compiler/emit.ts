@@ -4,6 +4,8 @@ import type {
   Artifact,
   CaptureNode,
   ComputePipelineArtifact,
+  FunctionArtifact,
+  NumberArtifact,
   RenderPipelineArtifact,
   ScalarKind,
   SchemaArtifact,
@@ -11,13 +13,28 @@ import type {
 } from '../artifact.ts';
 import { NodeTypeCatalog as N } from 'tinyest';
 import { type Func, JsNodeTypeCatalog as J } from '../ir/nodes.ts';
-import { PrunedRoot } from '../runtime/root.ts';
+import {
+  PrunedBindGroup,
+  PrunedBuffer,
+  PrunedLayout,
+  PrunedRoot,
+  PrunedTexture,
+  PrunedTextureView,
+  PrunedVertexLayout,
+} from '../runtime/root.ts';
+import {
+  PrunedComputePipeline,
+  PrunedGuardedComputePipeline,
+  PrunedRenderPipeline,
+} from '../runtime/pipelines.ts';
 import { printFunction } from '../ir/print.ts';
 import { PrecompileError } from './capture.ts';
 import { packShaders } from './shaderChunks.ts';
 
 export interface EmitOptions {
   async: boolean;
+  /** Names that mean something else where the code goes, so globals can't be reached by them */
+  reserved?: readonly string[] | undefined;
 }
 
 function literal(value: unknown): string {
@@ -104,7 +121,6 @@ export function emit(artifact: Artifact, options: EmitOptions): string {
 
 /** Objects in the tables, which functions refer to by a variable instead of looking them up on each call */
 const RESOURCES: readonly string[] = [
-  'schema',
   'arrayOf',
   'buffer',
   'sampler',
@@ -132,28 +148,62 @@ function hash(text: string): string {
   return value.toString(36);
 }
 
-/** Reports members of the root that the pruned one doesn't have, instead of leaving it for runtime */
-function checkRootUse(ir: unknown, captures: Record<string, CaptureNode>, location: string): void {
-  if (!Array.isArray(ir)) {
-    if (typeof ir === 'object' && ir !== null) {
-      Object.values(ir).forEach((item) => checkRootUse(item, captures, location));
+/** What pruned resources have, by the kind of what is captured. Schemas have nothing left to read */
+const MEMBERS: Partial<Record<CaptureNode['kind'], { prototype?: object; fields: string[] }>> = {
+  root: { prototype: PrunedRoot.prototype, fields: ['device'] },
+  buffer: { prototype: PrunedBuffer.prototype, fields: ['root', 'dataType'] },
+  layout: { prototype: PrunedLayout.prototype, fields: [] },
+  vertexLayout: { prototype: PrunedVertexLayout.prototype, fields: ['stride', 'stepMode'] },
+  bindGroup: { prototype: PrunedBindGroup.prototype, fields: ['layout'] },
+  texture: {
+    prototype: PrunedTexture.prototype,
+    fields: ['resourceType', 'props', 'usableAsSampled', 'usableAsStorage', 'usableAsRender'],
+  },
+  textureView: { prototype: PrunedTextureView.prototype, fields: ['resourceType', 'descriptor'] },
+  computePipeline: { prototype: PrunedComputePipeline.prototype, fields: [] },
+  guardedPipeline: { prototype: PrunedGuardedComputePipeline.prototype, fields: [] },
+  renderPipeline: { prototype: PrunedRenderPipeline.prototype, fields: [] },
+  schema: { fields: [] },
+  arrayOf: { fields: [] },
+};
+
+/** Calls `visit` with every node of an IR */
+function walk(ir: unknown, visit: (node: readonly unknown[]) => void): void {
+  if (Array.isArray(ir)) {
+    visit(ir);
+    ir.forEach((item) => walk(item, visit));
+  } else if (typeof ir === 'object' && ir !== null) {
+    Object.values(ir).forEach((item) => walk(item, visit));
+  }
+}
+
+const capturedName = (node: unknown): string | undefined =>
+  Array.isArray(node) && node[0] === J.captured ? (node[1] as string) : undefined;
+
+/** Reports members that what is captured doesn't have once pruned, instead of leaving it for runtime */
+function checkMembers({ ir, captures, location }: FunctionArtifact): void {
+  walk(ir, (node) => {
+    const [object, member] =
+      node[0] === N.memberAccess
+        ? [node[1], node[2]]
+        : node[0] === J.chain && node[1] === 'm'
+          ? [node[2], node[4]]
+          : [];
+    const name = capturedName(object);
+    const members = name !== undefined ? MEMBERS[captures[name]?.kind ?? 'value'] : undefined;
+    if (
+      members &&
+      typeof member === 'string' &&
+      !(members.prototype && member in members.prototype) &&
+      !members.fields.includes(member)
+    ) {
+      throw new PrecompileError(
+        `${location}: ${name}.${member} isn't available at runtime. ${
+          captures[name as string]?.kind === 'root' ? 'Call' : 'Read'
+        } it outside of the runtime function.`,
+      );
     }
-    return;
-  }
-  const [type, object, member] = ir as [unknown, unknown, unknown];
-  if (
-    type === N.memberAccess &&
-    Array.isArray(object) &&
-    object[0] === J.captured &&
-    captures[object[1] as string]?.kind === 'root' &&
-    !((member as string) in PrunedRoot.prototype) &&
-    member !== 'device'
-  ) {
-    throw new PrecompileError(
-      `${location}: root.${String(member)} isn't available at runtime. Call it outside of the runtime function.`,
-    );
-  }
-  ir.forEach((item) => checkRootUse(item, captures, location));
+  });
 }
 
 export function emitWithImports(
@@ -180,12 +230,81 @@ export function emitWithImports(
   };
 
   const { functions = [], cells = [], heap = [], inits = [] } = artifact;
+  /** What generated names start with: anything that no function has a name like */
+  let prefix = '__';
+  const names = JSON.stringify(functions.map(({ ir }) => ir));
+  while (new RegExp(`"${prefix}(?:c|[fhrsv]\\d+)"`).test(names)) {
+    prefix += '_';
+  }
+  const ctx = functions.length > 0 ? `${prefix}c` : 'c';
+  const reserved = new Set(options.reserved);
+  const globalName = (name: string) => (reserved.has(name) ? `globalThis.${name}` : name);
+  const numbers = (values: readonly NumberArtifact[]) => `[${values.join(', ')}]`;
+  const items = (
+    nodes: readonly SurfaceNode[],
+    print: (node: SurfaceNode, idx: number) => string,
+  ) =>
+    // A comma after the last element adds nothing, so a hole there needs one more
+    `[${nodes.map((node, idx) => (node.kind === 'hole' ? '' : print(node, idx))).join(', ')}${
+      nodes.at(-1)?.kind === 'hole' ? ',' : ''
+    }]`;
+  const props = (
+    { entries, bare }: SurfaceNode & { kind: 'object' },
+    print: (node: SurfaceNode, key: string) => string,
+  ) =>
+    `{ ${[
+      ...(bare ? ['__proto__: null'] : []),
+      ...Object.entries(entries).map(
+        ([key, item]) => `${JSON.stringify(key)}: ${print(item, key)}`,
+      ),
+    ].join(', ')} }`;
+
+  /** Variables of schemas, one for each, for them to be the same object everywhere */
+  const schemas = new Map<number, string>();
+  /** Schemas called at runtime, or that may be since they are in an object */
+  const called = new Set<number>();
+  for (const { ir, captures } of functions) {
+    walk(ir, (node) => {
+      const callee = node[0] === N.call ? captures[capturedName(node[1]) ?? ''] : undefined;
+      if (callee?.kind === 'schema') {
+        called.add(callee.id);
+      }
+    });
+  }
+  /** Code of what calling a schema does */
+  const make = (described: SchemaArtifact): string => {
+    switch (described.type) {
+      case 'd':
+        return /^(?:vec\d|[fiu]\d\d$|bool$)/.test(described.key)
+          ? `${ctx}.make(${JSON.stringify(described.key)})`
+          : `() => { throw new ${globalName('Error')}("[@typegpu/prune] d.${described.key} can't be called at runtime."); }`;
+      case 'struct':
+        return `(value) => ({ ${described.props
+          .map(([key, prop]) => {
+            const name = JSON.stringify(key);
+            return `${name}: (${make(prop as SchemaArtifact)})(value?.[${name}])`;
+          })
+          .join(', ')} })`;
+      case 'array':
+        return `${ctx}.makeArray(${described.count}, ${make(described.element as SchemaArtifact)})`;
+      default:
+        // The rest can't be called in TypeGPU either, and values of them are left as they are
+        return '(value) => value';
+    }
+  };
+  const schemaName = (id: number): string => {
+    const name = schemas.get(id) ?? `${prefix}s${schemas.size}`;
+    schemas.set(id, name);
+    return name;
+  };
   const imports = new Map<string, KeptImport>();
   /** Heap objects in the order they can be created in */
   const heapCode: string[] = [];
   const heapState = new Map<number, 'pending' | 'done'>();
   /** Assignments that close cycles between heap objects */
   const patches: string[] = [];
+  /** Freezing waits until everything is filled in */
+  const freezes: string[] = [];
 
   const heapObject = (id: number, path: string): boolean => {
     const state = heapState.get(id);
@@ -198,26 +317,24 @@ export function emitWithImports(
     const describe = (item: SurfaceNode, at: string): string => {
       if (item.kind === 'heap') {
         if (heapObject(item.id, path)) {
-          return `__h${item.id}`;
+          return `${prefix}h${item.id}`;
         }
-        patches.push(`__h${id}${at} = __h${item.id};`);
+        patches.push(`${prefix}h${id}${at} = ${prefix}h${item.id};`);
         return 'undefined';
       }
+      if ((item.kind === 'object' || item.kind === 'array') && item.frozen) {
+        freezes.push(`${globalName('Object')}.freeze(${prefix}h${id}${at});`);
+      }
       if (item.kind === 'object') {
-        return `{ ${Object.entries(item.entries)
-          .map(([key, value]) => {
-            const name = JSON.stringify(key);
-            return `${name}: ${describe(value, `${at}[${name}]`)}`;
-          })
-          .join(', ')} }`;
+        return props(item, (value, key) => describe(value, `${at}[${JSON.stringify(key)}]`));
       }
       if (item.kind === 'array') {
-        return `[${item.items.map((value, idx) => describe(value, `${at}[${idx}]`)).join(', ')}]`;
+        return items(item.items, (value, idx) => describe(value, `${at}[${idx}]`));
       }
       return expression(item, path);
     };
     const code = describe(node, '');
-    heapCode.push(`const __h${id} = ${code};`);
+    heapCode.push(`const ${prefix}h${id} = ${code};`);
     heapState.set(id, 'done');
     return true;
   };
@@ -225,34 +342,40 @@ export function emitWithImports(
   const expression = (node: SurfaceNode, path: string): string => {
     switch (node.kind) {
       case 'root':
-        return 'c.root';
+        return `${ctx}.root`;
+      case 'device':
+        return `${ctx}.root.device${node.member ? `.${node.member}` : ''}`;
       case 'function':
-        return `__f${node.id}`;
+        return `${prefix}f${node.id}`;
       case 'heap':
         if (!heapObject(node.id, path)) {
           throw new PrecompileError(
             `${path}: objects that contain themselves are not supported here.`,
           );
         }
-        return `__h${node.id}`;
+        return `${prefix}h${node.id}`;
       case 'texture':
-        return `c.texture(${node.id})`;
+        return `${ctx}.texture(${node.id})`;
       case 'textureView':
-        return `c.textureView(${node.id})`;
+        return `${ctx}.textureView(${node.id})`;
       case 'vector':
-        return `c.vector(${JSON.stringify(node.type)}, ${JSON.stringify(node.values)})`;
+        return `${ctx}.vector(${JSON.stringify(node.type)}, ${numbers(node.values)})`;
       case 'map':
-        return `new Map([${node.entries
+        return `new ${globalName('Map')}([${node.entries
           .map(([key, item]) => `[${expression(key, path)}, ${expression(item, path)}]`)
           .join(', ')}])`;
       case 'set':
-        return `new Set([${node.items.map((item) => expression(item, path)).join(', ')}])`;
-      case 'object':
-        return `{ ${Object.entries(node.entries)
-          .map(([key, item]) => `${JSON.stringify(key)}: ${expression(item, `${path}.${key}`)}`)
-          .join(', ')} }`;
-      case 'array':
-        return `[${node.items.map((item, idx) => expression(item, `${path}[${idx}]`)).join(', ')}]`;
+        return `new ${globalName('Set')}([${node.items.map((item) => expression(item, path)).join(', ')}])`;
+      case 'object': {
+        const code = props(node, (item, key) => expression(item, `${path}.${key}`));
+        return node.frozen ? `${globalName('Object')}.freeze(${code})` : code;
+      }
+      case 'array': {
+        const code = items(node.items, (item, idx) => expression(item, `${path}[${idx}]`));
+        return node.frozen ? `${globalName('Object')}.freeze(${code})` : code;
+      }
+      case 'hole':
+        throw new PrecompileError(`${path}: internal: an element that isn't there was used.`);
       case 'value':
         return literal(node.value);
       case 'number':
@@ -262,89 +385,98 @@ export function emitWithImports(
       case 'bigint':
         return `${node.value}n`;
       case 'typedArray':
-        return `new ${node.type}(${JSON.stringify(node.values)})`;
+        return `new ${globalName(node.type)}(${numbers(node.values)})`;
       case 'schema':
-        return `c.codec(${codecOf(node.id)})`;
+        if (functions.length === 0) {
+          return `c.codec(${codecOf(node.id)})`;
+        }
+        if (!path.startsWith('result')) {
+          called.add(node.id);
+        }
+        return schemaName(node.id);
       case 'arrayOf':
-        return `c.arrayOf(${codecOf(node.id)})`;
+        return `${ctx}.arrayOf(${codecOf(node.id)})`;
       case 'buffer':
-        return `c.buffer(${node.id})`;
+        return `${ctx}.buffer(${node.id})`;
       case 'sampler':
-        return `c.sampler(${node.id})`;
+        return `${ctx}.sampler(${node.id})`;
       case 'layout':
-        return `c.layout(${node.id})`;
+        return `${ctx}.layout(${node.id})`;
       case 'bindGroup':
-        return `c.bindGroup(${node.id})`;
+        return `${ctx}.bindGroup(${node.id})`;
       case 'vertexLayout':
-        return `c.vertexLayout(${node.id})`;
+        return `${ctx}.vertexLayout(${node.id})`;
       case 'computePipeline':
         rejectImmediate(artifact.computePipelines[node.id], path);
-        return `c.compute(${node.id})`;
+        return `${ctx}.compute(${node.id})`;
       case 'guardedPipeline':
         rejectImmediate(
           artifact.computePipelines[artifact.guardedPipelines[node.id]?.pipeline ?? -1],
           path,
         );
-        return `c.guarded(${node.id})`;
+        return `${ctx}.guarded(${node.id})`;
       case 'renderPipeline':
         rejectImmediate(artifact.renderPipelines[node.id], path);
-        return `c.render(${node.id})`;
+        return `${ctx}.render(${node.id})`;
     }
   };
   const resources = new Map<string, string>();
   const captured = (node: CaptureNode, path: string): string => {
     if (node.kind === 'cell') {
-      return `__v${node.id}`;
+      return `${prefix}v${node.id}`;
     }
     if (node.kind === 'import') {
       const local = `__tgpuImport_${hash(`${node.source}:${node.name}`)}`;
       imports.set(local, { local, source: node.source, name: node.name });
       return local;
     }
-    if (node.kind === 'root') {
-      return 'c.root';
+    if (node.kind === 'global') {
+      return globalName(node.name);
+    }
+    if (node.kind === 'schema') {
+      return schemaName(node.id);
     }
     if (!RESOURCES.includes(node.kind)) {
       const text = expression(node, path);
       return text.startsWith('-') ? `(${text})` : text;
     }
-    let code: string;
-    if (node.kind === 'schema') {
-      const described = artifact.schemas[node.id] as SchemaArtifact;
-      const key = described.type === 'd' ? described.key : described.type;
-      code = `c.schema(${codecOf(node.id)}, ${JSON.stringify(key)})`;
-    } else {
-      code = expression(node, path);
-    }
+    const code = expression(node, path);
     // Objects in the tables are the same one each time, while others belong to the one function
     const unique = 'id' in node ? code : `${resources.size}:${code}`;
-    const name = resources.get(unique) ?? `__r${resources.size}`;
+    const name = resources.get(unique) ?? `${prefix}r${resources.size}`;
     resources.set(unique, name);
     return name;
   };
 
-  const functionCode = functions.map(({ ir, captures, location }, id) => {
+  const functionCode = functions.map((fn, id) => {
+    const { ir, captures, location } = fn;
     const names = new Map(
       Object.entries(captures).map(([name, node]) => [
         name,
         captured(node, `${location}: '${name}'`),
       ]),
     );
-    checkRootUse(ir, captures, location);
-    return `const __f${id} = ${printFunction(ir as Func, (name) => names.get(name) ?? name)};`;
+    checkMembers(fn);
+    return `const ${prefix}f${id} = ${printFunction(ir as Func, (name) => names.get(name) ?? name)};`;
   });
   const cellCode = cells.map(
     (cell, id) =>
-      `${cell.mutable ? 'let' : 'const'} __v${id} = ${expression(cell.value, cell.name)};`,
+      `${cell.mutable ? 'let' : 'const'} ${prefix}v${id} = ${expression(cell.value, cell.name)};`,
   );
   const surface = expression(artifact.surface, 'result');
+  const schemaCode = Array.from(schemas, ([id, name]) => {
+    const making = called.has(id) ? `, ${make(artifact.schemas[id] as SchemaArtifact)}` : '';
+    return `const ${name} = ${ctx}.schema(${codecOf(id)}${making});`;
+  });
   const setup = [
+    ...schemaCode,
     ...functionCode,
     ...heapCode,
     ...patches,
+    ...freezes,
     ...Array.from(resources, ([key, name]) => `const ${name} = ${key.replace(/^\d+:/, '')};`),
     ...cellCode,
-    ...inits.map((id) => `__f${id}();`),
+    ...inits.map((id) => `${prefix}f${id}();`),
   ];
   const value = setup.length > 0 ? `{\n${setup.join('\n')}\nreturn ${surface};\n}` : `(${surface})`;
 
@@ -368,7 +500,7 @@ export function emitWithImports(
   }
 }`;
   return {
-    code: `__tgpuPruneAttach(${tables}, (c) => ${value}, ${options.async})`,
+    code: `__tgpuPruneAttach(${tables}, (${ctx}) => ${value}, ${options.async})`,
     imports: [...imports.values()],
   };
 }

@@ -1,6 +1,6 @@
 import type { AttachContext, Codec, ResourceRef, ShaderChunks, Tables } from '../artifact.ts';
 import { hydrateCodec, type RuntimeArrayCodec } from './codecs.ts';
-import { callableSchema, vector } from './vectors.ts';
+import { callableSchema, construct, constructArray, vector } from './vectors.ts';
 import {
   PrunedComputePipeline,
   PrunedGuardedComputePipeline,
@@ -118,7 +118,9 @@ function createContext(tables: RuntimeTables, shared: Shared, root: PrunedRoot):
   return {
     root,
     codec: (id) => at(tables.codecs, id),
-    schema: (id, key) => callableSchema(at(tables.codecs, id), key),
+    schema: (id, make) => callableSchema(at(tables.codecs, id), make),
+    make: construct,
+    makeArray: constructArray,
     vector,
     texture,
     textureView,

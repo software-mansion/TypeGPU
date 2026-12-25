@@ -69,7 +69,7 @@ export function functionToIR(
     const arrow = t.isArrowFunctionExpression(node);
     const name = 'id' in node ? (node.id?.name ?? null) : null;
     owners += arrow ? 0 : 1;
-    const result: Func = [
+    const parts: Func = [
       J.func,
       name,
       // A parameter named `this` is only a type
@@ -78,10 +78,11 @@ export function functionToIR(
         .map((param) => pattern(param)),
       t.isBlockStatement(node.body) ? (stmt(node.body) as never) : expr(node.body),
       (arrow ? FuncFlag.arrow : 0) | (node.async ? FuncFlag.async : 0),
-      ...(directives.length > 0 ? [directives.map(({ value }) => value.value)] : []),
     ];
     owners -= arrow ? 0 : 1;
-    return result;
+    return directives.length > 0
+      ? ([...parts, directives.map(({ value }) => value.value)] as unknown as Func)
+      : parts;
   };
 
   const identifier = (node: t.Identifier): Expr => {

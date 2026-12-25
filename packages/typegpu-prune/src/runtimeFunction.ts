@@ -14,6 +14,10 @@ export interface CaptureSource {
   writes?: boolean;
   /** Where the value was imported from, with `source` resolved to a path */
   import?: { source: string; name: string };
+  /** Not declared anywhere, so looked up by its name wherever the function runs */
+  global?: boolean;
+  /** Set for variables of the module that the function changes, or changes what they hold */
+  moduleState?: boolean;
 }
 
 export interface RuntimeFunctionMeta {
@@ -33,6 +37,10 @@ interface Registry {
   __TYPEGPU_PRUNE_INIT__?: (() => void)[] | undefined;
 }
 const registry = globalThis as Registry;
+
+/** What `runtime()` was given, when it wasn't instrumented itself */
+const UNKNOWN_SOURCE =
+  'runtime() needs a function written in a module that imports runtime(). Wrap others in an arrow function: runtime((...args) => fn(...args))';
 
 export function metaOf(fn: object): RuntimeFunctionMeta | undefined {
   return registry.__TYPEGPU_PRUNE_FUNCTIONS__?.get(fn);
@@ -69,7 +77,21 @@ export interface RuntimeMarker {
   init(fn: () => void): void;
 }
 
-export const runtime: RuntimeMarker = /*#__PURE__*/ Object.assign(<T>(fn: T): T => fn, {
+function mark<T extends AnyFunction>(fn: T): T {
+  // Only there while a build evaluates an arrow
+  const functions = registry.__TYPEGPU_PRUNE_FUNCTIONS__;
+  if (functions) {
+    const meta = functions.get(fn);
+    if (meta) {
+      meta.explicit = true;
+    } else {
+      functions.set(fn, { location: '', explicit: true, error: UNKNOWN_SOURCE, captures: {} });
+    }
+  }
+  return fn;
+}
+
+export const runtime: RuntimeMarker = /*#__PURE__*/ Object.assign(mark, {
   init(fn: () => void) {
     const inits = registry.__TYPEGPU_PRUNE_INIT__;
     if (inits) {
