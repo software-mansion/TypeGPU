@@ -1,5 +1,5 @@
-export { create, createRadianceCascades } from './runner.ts';
-export type { RadianceCascadesExecutor } from './runner.ts';
+export { create, createRadianceCascades, prepare } from './runner.ts';
+export type { RadianceCascadesExecutor, SizedOptions } from './runner.ts';
 export {
   emissionSlot,
   defaultRayMarch,

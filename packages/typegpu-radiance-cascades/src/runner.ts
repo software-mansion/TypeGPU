@@ -38,7 +38,15 @@ type OutputResource =
   | TgpuTextureView<d.WgslStorageTexture2d<'rgba16float', 'write-only'>>;
 type OutputSize = { width: number; height: number };
 
-type CascadesOptions = {
+/** What cascades of the same pipelines can differ in */
+export type SizedOptions = {
+  sdfResolution: { width: number; height: number };
+  output?: OutputResource;
+  size?: OutputSize;
+  renderAspect?: number;
+};
+
+type PipelineOptions = {
   root: TgpuRoot;
 
   /** Signed distance in scene units: the shorter side measures 1. */
@@ -46,7 +54,6 @@ type CascadesOptions = {
 
   /** Emitted linear RGB; zero for an obstacle that does not emit light. */
   emission: (uv: d.v2f) => d.v3f;
-  sdfResolution: { width: number; height: number };
 
   rayMarch?: (
     probePos: d.v2f,
@@ -57,10 +64,6 @@ type CascadesOptions = {
     minStep: number,
     bias: number,
   ) => d.InferGPU<typeof RayMarchResult>;
-
-  output?: OutputResource;
-  size?: OutputSize;
-  renderAspect?: number;
 
   /** Distances ending in Probes use the finest lighting-sample spacing as their unit. */
   erodeBiasProbes?: number;
@@ -77,6 +80,8 @@ type CascadesOptions = {
   /** 'bilinear-fix' adds visibility checks to reduce light leaking at a higher tracing cost. */
   mergeMode?: MergeMode;
 };
+
+type CascadesOptions = PipelineOptions & SizedOptions;
 
 export type RadianceCascadesExecutor<
   TOutput extends OutputResource = RadianceTexture & SampledFlag,
@@ -100,21 +105,24 @@ export function create<TOutput extends OutputResource>(
   options: CascadesOptions & { output: TOutput },
 ): RadianceCascadesExecutor<TOutput>;
 export function create(options: CascadesOptions): RadianceCascadesExecutor<OutputResource> {
-  const { root, sdf, emission, sdfResolution, output, size, rayMarch } = options;
+  return prepare(options)(options);
+}
 
-  const outputSize = output ? (isTexture(output) ? output.props.size : output.size) : undefined;
-  const [outputWidth, outputHeight] = outputSize ?? [size?.width, size?.height];
-  if (!outputWidth || !outputHeight) {
-    throw new Error('Size could not be inferred from output, pass explicit size in options.');
-  }
-  if (!(sdfResolution.width > 0) || !(sdfResolution.height > 0)) {
-    throw new Error('sdfResolution must be positive.');
-  }
-
+/**
+ * Creates the pipelines of `create()`, and returns a function that creates executors of them
+ * for a given size. Within `precompile()`, that size can be one known only at runtime.
+ */
+export function prepare(options: PipelineOptions): {
+  (sized: SizedOptions & { output?: undefined; size: OutputSize }): RadianceCascadesExecutor;
+  <TOutput extends OutputResource>(
+    sized: SizedOptions & { output: TOutput },
+  ): RadianceCascadesExecutor<TOutput>;
+  (sized: SizedOptions): RadianceCascadesExecutor<OutputResource>;
+} {
+  const { root, sdf, emission, rayMarch } = options;
   const {
     mergeMode = 'hardware',
     baseStoredRayDim = 1,
-    renderAspect = outputWidth / outputHeight,
     erodeBiasProbes = 1,
     epsProbes = 0.25,
     minStepProbes = 0.125,
@@ -131,71 +139,6 @@ export function create(options: CascadesOptions): RadianceCascadesExecutor<Outpu
   if (erodeBiasProbes < 0 || epsProbes < 0 || minStepProbes < 0) {
     throw new Error('Probe distances must be non-negative.');
   }
-
-  const { baseProbes, cascadeDim, cascadeCount, layers } = getCascadeInfo(
-    outputWidth,
-    outputHeight,
-    { baseStoredRayDim, renderAspect },
-  );
-  const cascadeProbesMin = Math.min(...baseProbes);
-  const sdfTexelSizeMin = 1 / Math.min(sdfResolution.width, sdfResolution.height);
-  const eps = Math.max(sdfTexelSizeMin, epsProbes / cascadeProbesMin);
-  const minStep = Math.max(sdfTexelSizeMin * 0.5, minStepProbes / cascadeProbesMin);
-
-  const dst =
-    output ??
-    root
-      .createTexture({
-        size: [outputWidth, outputHeight],
-        format: 'rgba16float',
-      })
-      .$usage('storage', 'sampled');
-
-  const cascadeTextureA = root
-    .createTexture({ size: cascadeDim, format: 'rgba16float' })
-    .$usage('storage', 'sampled');
-  const cascadeTextureB = root
-    .createTexture({ size: cascadeDim, format: 'rgba16float' })
-    .$usage('storage', 'sampled');
-
-  const cascadeSampler = root.createSampler({
-    magFilter: 'linear',
-    minFilter: 'linear',
-  });
-
-  const cascadePasses = layers.map((layerInfo) => {
-    const { layer, validDim } = layerInfo;
-    const isTopCascade = layer === cascadeCount - 1;
-
-    const writeToA = (cascadeCount - 1 - layer) % 2 === 0;
-    const dstTexture = writeToA ? cascadeTextureA : cascadeTextureB;
-    const srcTexture = writeToA ? cascadeTextureB : cascadeTextureA;
-
-    const layerParams = root.createUniform(CascadeLayerParams, {
-      probes: layerInfo.probes,
-      probesU: layerInfo.probesU,
-      validDim: layerInfo.validDim,
-      raysDimStored: layerInfo.raysDimStored,
-      startT: layerInfo.startT,
-      endT: layerInfo.endT,
-      aspect: renderAspect,
-      eps,
-      minStep,
-      hitBias: erodeBiasProbes / cascadeProbesMin,
-    });
-
-    return {
-      layerParams,
-      bindGroup: root.createBindGroup(cascadePassBGL, {
-        layerParams,
-        upper: srcTexture,
-        upperSampler: cascadeSampler,
-        dst: dstTexture,
-      }),
-      workgroups: [Math.ceil(validDim[0] / 8), Math.ceil(validDim[1] / 8)] as const,
-      isTopCascade,
-    };
-  });
 
   const cascadePipelineBase = root
     .with(sdfSlot, sdf)
@@ -223,90 +166,169 @@ export function create(options: CascadesOptions): RadianceCascadesExecutor<Outpu
       compute: buildRadianceFieldCompute,
     });
 
-  const buildRadianceFieldParams = root.createUniform(BuildRadianceFieldParams, {
-    probes: baseProbes,
-  });
+  const cascadeSampler = root.createSampler({ magFilter: 'linear', minFilter: 'linear' });
 
-  const cascade0InA = (cascadeCount - 1) % 2 === 0;
-  const srcCascadeTexture = cascade0InA ? cascadeTextureA : cascadeTextureB;
+  const forSize = (sized: SizedOptions): RadianceCascadesExecutor<OutputResource> => {
+    const { sdfResolution, output, size } = sized;
 
-  const buildRadianceFieldBG = root.createBindGroup(buildRadianceFieldBGL, {
-    params: buildRadianceFieldParams,
-    src: srcCascadeTexture,
-    srcSampler: cascadeSampler,
-    dst,
-  });
-
-  const outputWorkgroupsX = Math.ceil(outputWidth / 8);
-  const outputWorkgroupsY = Math.ceil(outputHeight / 8);
-
-  function destroy() {
-    cascadeTextureA.destroy();
-    cascadeTextureB.destroy();
-    buildRadianceFieldParams.buffer.destroy();
-
-    for (const { layerParams } of cascadePasses) {
-      layerParams.buffer.destroy();
+    const outputSize = output ? (isTexture(output) ? output.props.size : output.size) : undefined;
+    const [outputWidth, outputHeight] = outputSize ?? [size?.width, size?.height];
+    if (!outputWidth || !outputHeight) {
+      throw new Error('Size could not be inferred from output, pass explicit size in options.');
     }
-
-    if (!output && isTexture(dst)) {
-      dst.destroy();
+    if (!(sdfResolution.width > 0) || !(sdfResolution.height > 0)) {
+      throw new Error('sdfResolution must be positive.');
     }
-  }
+    const { renderAspect = outputWidth / outputHeight } = sized;
 
-  function createExecutor(
-    additionalBindGroups: TgpuBindGroup[] = [],
-  ): RadianceCascadesExecutor<OutputResource> {
-    const prebuiltCascadePasses = cascadePasses.map(({ bindGroup, workgroups, isTopCascade }) => {
-      const cascadePassPipeline = isTopCascade ? topCascadePipeline : mergeCascadePipeline;
-      let pipeline = cascadePassPipeline.with(bindGroup);
-      for (const addBg of additionalBindGroups) {
-        pipeline = pipeline.with(addBg);
-      }
+    const { baseProbes, cascadeDim, cascadeCount, layers } = getCascadeInfo(
+      outputWidth,
+      outputHeight,
+      { baseStoredRayDim, renderAspect },
+    );
+    const cascadeProbesMin = Math.min(...baseProbes);
+    const sdfTexelSizeMin = 1 / Math.min(sdfResolution.width, sdfResolution.height);
+    const eps = Math.max(sdfTexelSizeMin, epsProbes / cascadeProbesMin);
+    const minStep = Math.max(sdfTexelSizeMin * 0.5, minStepProbes / cascadeProbesMin);
 
-      return { pipeline, workgroups };
+    const dst =
+      output ??
+      root
+        .createTexture({
+          size: [outputWidth, outputHeight],
+          format: 'rgba16float',
+        })
+        .$usage('storage', 'sampled');
+
+    const cascadeTextureA = root
+      .createTexture({ size: cascadeDim, format: 'rgba16float' })
+      .$usage('storage', 'sampled');
+    const cascadeTextureB = root
+      .createTexture({ size: cascadeDim, format: 'rgba16float' })
+      .$usage('storage', 'sampled');
+
+    const cascadePasses = layers.map((layerInfo) => {
+      const { layer, validDim } = layerInfo;
+      const isTopCascade = layer === cascadeCount - 1;
+
+      const writeToA = (cascadeCount - 1 - layer) % 2 === 0;
+      const dstTexture = writeToA ? cascadeTextureA : cascadeTextureB;
+      const srcTexture = writeToA ? cascadeTextureB : cascadeTextureA;
+
+      const layerParams = root.createUniform(CascadeLayerParams, {
+        probes: layerInfo.probes,
+        probesU: layerInfo.probesU,
+        validDim: layerInfo.validDim,
+        raysDimStored: layerInfo.raysDimStored,
+        startT: layerInfo.startT,
+        endT: layerInfo.endT,
+        aspect: renderAspect,
+        eps,
+        minStep,
+        hitBias: erodeBiasProbes / cascadeProbesMin,
+      });
+
+      return {
+        layerParams,
+        bindGroup: root.createBindGroup(cascadePassBGL, {
+          layerParams,
+          upper: srcTexture,
+          upperSampler: cascadeSampler,
+          dst: dstTexture,
+        }),
+        workgroups: [Math.ceil(validDim[0] / 8), Math.ceil(validDim[1] / 8)] as const,
+        isTopCascade,
+      };
     });
-    prebuiltCascadePasses.reverse();
 
-    let prebuiltRadiancePipeline = buildRadianceFieldPipeline.with(buildRadianceFieldBG);
-    for (const bg of additionalBindGroups) {
-      prebuiltRadiancePipeline = prebuiltRadiancePipeline.with(bg);
-    }
+    const buildRadianceFieldParams = root.createUniform(BuildRadianceFieldParams, {
+      probes: baseProbes,
+    });
 
-    function run(commandEncoder?: TgpuCommandEncoder) {
-      const encoder = commandEncoder ?? root.createCommandEncoder();
-      const pass = encoder.beginComputePass();
+    const cascade0InA = (cascadeCount - 1) % 2 === 0;
+    const srcCascadeTexture = cascade0InA ? cascadeTextureA : cascadeTextureB;
 
-      for (const { pipeline, workgroups } of prebuiltCascadePasses) {
-        pipeline.with(pass).dispatchWorkgroups(...workgroups);
+    const buildRadianceFieldBG = root.createBindGroup(buildRadianceFieldBGL, {
+      params: buildRadianceFieldParams,
+      src: srcCascadeTexture,
+      srcSampler: cascadeSampler,
+      dst,
+    });
+
+    const outputWorkgroupsX = Math.ceil(outputWidth / 8);
+    const outputWorkgroupsY = Math.ceil(outputHeight / 8);
+
+    function destroy() {
+      cascadeTextureA.destroy();
+      cascadeTextureB.destroy();
+      buildRadianceFieldParams.buffer.destroy();
+
+      for (const { layerParams } of cascadePasses) {
+        layerParams.buffer.destroy();
       }
 
-      prebuiltRadiancePipeline.with(pass).dispatchWorkgroups(outputWorkgroupsX, outputWorkgroupsY);
-      pass.end();
-
-      if (!commandEncoder) {
-        encoder.submit();
+      if (!output && isTexture(dst)) {
+        dst.destroy();
       }
     }
 
-    const pipelines = [
-      ...prebuiltCascadePasses.map(({ pipeline }) => pipeline),
-      prebuiltRadiancePipeline,
-    ];
+    function createExecutor(
+      additionalBindGroups: TgpuBindGroup[] = [],
+    ): RadianceCascadesExecutor<OutputResource> {
+      const prebuiltCascadePasses = cascadePasses.map(({ bindGroup, workgroups, isTopCascade }) => {
+        const cascadePassPipeline = isTopCascade ? topCascadePipeline : mergeCascadePipeline;
+        let pipeline = cascadePassPipeline.with(bindGroup);
+        for (const addBg of additionalBindGroups) {
+          pipeline = pipeline.with(addBg);
+        }
 
-    return {
-      run: runtime(run),
-      with: runtime((bg) => createExecutor([...additionalBindGroups, bg])),
-      destroy: runtime(destroy),
-      output: dst,
-      initSync: runtime(() => pipelines.forEach((pipeline) => pipeline.initSync())),
-      initAsync: runtime(() =>
-        Promise.all(pipelines.map((pipeline) => pipeline.initAsync())).then(() => {}),
-      ),
-    };
-  }
+        return { pipeline, workgroups };
+      });
+      prebuiltCascadePasses.reverse();
 
-  return createExecutor();
+      let prebuiltRadiancePipeline = buildRadianceFieldPipeline.with(buildRadianceFieldBG);
+      for (const bg of additionalBindGroups) {
+        prebuiltRadiancePipeline = prebuiltRadiancePipeline.with(bg);
+      }
+
+      function run(commandEncoder?: TgpuCommandEncoder) {
+        const encoder = commandEncoder ?? root.createCommandEncoder();
+        const pass = encoder.beginComputePass();
+
+        for (const { pipeline, workgroups } of prebuiltCascadePasses) {
+          pipeline.with(pass).dispatchWorkgroups(...workgroups);
+        }
+
+        prebuiltRadiancePipeline
+          .with(pass)
+          .dispatchWorkgroups(outputWorkgroupsX, outputWorkgroupsY);
+        pass.end();
+
+        if (!commandEncoder) {
+          encoder.submit();
+        }
+      }
+
+      const pipelines = [
+        ...prebuiltCascadePasses.map(({ pipeline }) => pipeline),
+        prebuiltRadiancePipeline,
+      ];
+
+      return {
+        run,
+        with: (bg) => createExecutor([...additionalBindGroups, bg]),
+        destroy,
+        output: dst,
+        initSync: () => pipelines.forEach((pipeline) => pipeline.initSync()),
+        initAsync: () =>
+          Promise.all(pipelines.map((pipeline) => pipeline.initAsync())).then(() => {}),
+      };
+    }
+
+    return createExecutor();
+  };
+
+  return runtime(forSize) as ReturnType<typeof prepare>;
 }
 
 /** @deprecated Use `create` */
