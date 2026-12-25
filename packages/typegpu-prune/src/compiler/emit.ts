@@ -280,8 +280,13 @@ export function emitWithImports(
         return `${node.value}n`;
       case 'typedArray':
         return `new ${node.type}(${JSON.stringify(node.values)})`;
-      case 'schema':
-        return `c.codec(${codecOf(node.id)})`;
+      case 'schema': {
+        // Vectors and scalars are functions too, which make values
+        const { type, key } = artifact.schemas[node.id] as SchemaArtifact & { key?: string };
+        return type === 'd' && /^(vec\d|[fiu]\d+$)/.test(key ?? '')
+          ? `c.schema(${codecOf(node.id)}, ${JSON.stringify(key)})`
+          : `c.codec(${codecOf(node.id)})`;
+      }
       case 'arrayOf':
         return `c.arrayOf(${codecOf(node.id)})`;
       case 'buffer':

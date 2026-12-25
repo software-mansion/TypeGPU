@@ -26,6 +26,7 @@ const app = precompile((root) => {
 
   return {
     cache2,
+    vec2u: d.vec2u,
     createCache: runtime((x: number, y: number, z: number) => makeCache3(d.vec3u(x, y, z))),
     resize: runtime((x: number, y: number) => {
       cache2.size = d.vec2u(x, y);
@@ -38,7 +39,7 @@ const app = precompile((root) => {
 
 // Pruned shaders are always minified, so full TypeGPU has to do the same to compare them
 const root = await init({ unstable_minify: true });
-const { cache2, createCache, resize, createSamples, sample, layout } = app(root);
+const { cache2, vec2u, createCache, resize, createSamples, sample, layout } = app(root);
 
 const cache3 = createCache(4, 5, 6);
 const other = createCache(2, 2, 2);
@@ -52,7 +53,7 @@ const run = (samples: ReturnType<typeof createSamples>, cache: typeof cache3) =>
 const sizes = [Array.from(cache2.size)];
 const before = run(createSamples(), cache3);
 resize(8, 4);
-resize(5, 7);
+cache2.size = vec2u(5, 7);
 sizes.push(Array.from(cache2.size), Array.from(other.size));
 const after = run(createSamples(), cache3);
 const small = run(createSamples(), other);
