@@ -1,76 +1,48 @@
 import type { Codec } from '../artifact.ts';
 
-type Component = number | boolean;
-type ComponentKind = 'f' | 'h' | 'i' | 'u' | 'b';
-
-/** How TypeGPU's scalar schemas convert when called, by the letter vectors of them end with */
-function cast(kind: ComponentKind, value: unknown): Component {
-  if (kind === 'b') {
-    return typeof value === 'number' ? finite(value) !== 0 : !!value;
-  }
-  const number = finite(
-    typeof value === 'number' ? value : value === undefined ? 0 : Number(value),
-  );
-  switch (kind) {
-    case 'u':
-      // Integers keep their bits, and others are clamped
-      return Number.isInteger(number)
-        ? number >>> 0
-        : Math.min(Math.max(Math.trunc(number), 0), 0xffffffff);
-    case 'i':
-      return number | 0;
-    case 'h':
-      // Not in every lib yet
-      return (Math as unknown as { f16round(x: number): number }).f16round(Math.fround(number));
-    default:
-      return Math.fround(number);
-  }
-}
-
-function finite(value: number): number {
-  if (!Number.isFinite(value)) {
-    throw new Error(
-      `Cannot convert value '${value}' to a scalar because of the Finite Math Assumption (see: https://www.w3.org/TR/WGSL/#finite-math-assumption)`,
-    );
-  }
-  return value;
-}
-
-/**
- * The CPU side of TypeGPU's vectors: conversion on every write, swizzles and operators.
- * As in TypeGPU, components are kept apart from the elements of the array, for writes to
- * go through the accessors of the prototype.
- */
-abstract class PrunedVector extends Array<Component> {
-  declare readonly kind: string;
-  declare readonly components: Component[];
-
+/** The part of TypeGPU's vectors that CPU code of modules needs: components, swizzles, and being an array */
+class PrunedVector extends Array<number> {
   // Array methods such as `map` give plain arrays
   static get [Symbol.species]() {
     return Array;
   }
+}
+for (const components of ['xyzw', 'rgba']) {
+  const define = (name: string): void => {
+    if (name) {
+      const picked = Array.from(name, (component) => components.indexOf(component));
+      Object.defineProperty(PrunedVector.prototype, name, {
+        get(this: number[] & { kind: string }) {
+          return picked.some((idx) => idx >= this.length)
+            ? undefined
+            : name.length === 1
+              ? this[picked[0] as number]
+              : vector(
+                  `vec${name.length}${this.kind.slice(4)}`,
+                  picked.map((idx) => this[idx] as number),
+                );
+        },
+        ...(name.length === 1 && {
+          set(this: number[], value: number) {
+            this[picked[0] as number] = value;
+          },
+        }),
+      });
+    }
+    if (name.length < 4) {
+      Array.from(components, (component) => define(name + component));
+    }
+  };
+  define('');
+}
 
   override toString(): string {
     return `${this.kind}(${this.join(', ')})`;
   }
 }
 
-type VectorClass = new (values: Component[]) => PrunedVector;
-type Operand = number | PrunedVector;
-
-const OPERATORS: Record<string, (a: number, b: number) => number> = {
-  add: (a, b) => a + b,
-  sub: (a, b) => a - b,
-  mul: (a, b) => a * b,
-  div: (a, b) => a / b,
-  mod: (a, b) => a % b,
-  bitShiftLeft: (a, b) => a << b,
-  bitShiftRight: (a, b) => a >> b,
-};
-
-const classes = new Map<string, VectorClass>();
-
-function classOf(type: string): VectorClass {
+export function vector(type: string, values: number[]): number[] {
+  const result = Object.defineProperty(new PrunedVector(), 'kind', { value: type });
   const size = Number(type[3]);
   const element = (type[4] === '<' ? 'b' : type[4]) as ComponentKind;
   const kind = element === 'b' ? `vec${size}<bool>` : type;

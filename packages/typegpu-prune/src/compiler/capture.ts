@@ -749,30 +749,10 @@ class Capturer {
         () => ({
           kind: 'vector',
           type: (value as unknown as { kind: string }).kind,
-          values: Array.from(value as ArrayLike<number | boolean>, numberArtifact),
+          values: Array.from(value as ArrayLike<number | boolean>, Number),
         }),
         () => {},
       );
-    }
-    const lost =
-      Array.isArray(value) || isPlainObject(value) ? lostWithin(value as object) : undefined;
-    // Resources of TypeGPU are told apart further down
-    if (lost !== undefined && (value as { resourceType?: string }).resourceType === undefined) {
-      throw new PrecompileError(
-        `${path}: ${lost} can't be kept for runtime.${
-          lost.startsWith('getters')
-            ? ' They would be read once, at build time. Use a runtime() function instead.'
-            : ''
-        }`,
-      );
-    }
-    const frozen = Object.isFrozen(value) && { frozen: true as const };
-    if (
-      (Array.isArray(value) && Object.getPrototypeOf(value) !== Array.prototype) ||
-      (value instanceof Map && Object.getPrototypeOf(value) !== Map.prototype) ||
-      (value instanceof Set && Object.getPrototypeOf(value) !== Set.prototype)
-    ) {
-      throw new PrecompileError(`${path}: ${describeInstance(value)} can't be kept for runtime.`);
     }
     if (Array.isArray(value)) {
       const items: SurfaceNode[] = [];
@@ -876,6 +856,14 @@ class Capturer {
     }
 
     if (isPlainObject(value)) {
+      const accessor = Object.entries(Object.getOwnPropertyDescriptors(value)).find(
+        ([, property]) => property.get || property.set,
+      );
+      if (accessor && inRuntime) {
+        throw new PrecompileError(
+          `${path}.${accessor[0]}: getters and setters of objects used at runtime are not supported yet. Use a method instead.`,
+        );
+      }
       const entries: Record<string, SurfaceNode> = {};
       const accessors: Record<string, { get?: number; set?: number }> = {};
       const props = Object.entries(Object.getOwnPropertyDescriptors(value)).filter(
