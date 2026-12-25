@@ -8,10 +8,10 @@ import type {
   CaptureNode,
   ComputePipelineArtifact,
   FunctionArtifact,
-  NumberArtifact,
   RenderPipelineArtifact,
   SchemaArtifact,
   SurfaceNode,
+  TemplateEntries,
 } from '../artifact.ts';
 import { NodeTypeCatalog as N } from 'tinyest';
 import { type Func, JsNodeTypeCatalog as J } from '../ir/nodes.ts';
@@ -396,49 +396,46 @@ function walk(ir: unknown, visit: (node: readonly unknown[]) => void): void {
   }
 }
 
-const capturedName = (node: unknown): string | undefined =>
-  Array.isArray(node) && node[0] === J.captured ? (node[1] as string) : undefined;
+/** The ids of matching items of a table */
+const where = <T>(table: readonly T[] | undefined, test: (item: T) => boolean) =>
+  (table ?? []).flatMap((item, id) => (test(item) ? [id] : []));
 
-/** Reports members that what is captured doesn't have once pruned, instead of leaving it for runtime */
-function checkMembers({ ir, captures, location }: FunctionArtifact): void {
-  walk(ir, (node) => {
-    const [object, member] =
-      node[0] === N.memberAccess
-        ? [node[1], node[2]]
-        : node[0] === J.chain && node[1] === 'm'
-          ? [node[2], node[4]]
-          : [];
-    const name = capturedName(object);
-    const members = name !== undefined ? MEMBERS[captures[name]?.kind ?? 'value'] : undefined;
-    if (
-      members &&
-      typeof member === 'string' &&
-      !(members.prototype && member in members.prototype) &&
-      !members.fields.includes(member)
-    ) {
-      throw new PrecompileError(
-        `${location}: ${name}.${member} isn't available at runtime. ${
-          captures[name as string]?.kind === 'root' ? 'Call' : 'Read'
-        } it outside of the runtime function.`,
-      );
-    }
-  });
+/** Everything that refers to buffers and textures of a template, directly or not */
+function templateEntries(
+  artifact: Artifact,
+  { buffers, textures }: NonNullable<FunctionArtifact['template']>,
+): TemplateEntries {
+  const textureView = where(artifact.textureViews, ({ texture }) => textures.includes(texture));
+  const bindGroup = where(artifact.bindGroups, ({ entries }) =>
+    entries.some(
+      (ref) =>
+        ref !== null &&
+        ('buffer' in ref
+          ? buffers.includes(ref.buffer)
+          : 'textureView' in ref && textureView.includes(ref.textureView)),
+    ),
+  );
+  const isBound = ({ groups }: Pick<ComputePipelineArtifact, 'groups'>) =>
+    groups.some((group) => group?.bindGroup !== undefined && bindGroup.includes(group.bindGroup));
+  const compute = where(artifact.computePipelines, isBound);
+  return {
+    buffer: buffers,
+    binding: buffers,
+    texture: textures,
+    textureView,
+    bindGroup,
+    compute,
+    guarded: where(
+      artifact.guardedPipelines,
+      ({ pipeline, sizeBuffer }) => compute.includes(pipeline) || buffers.includes(sizeBuffer),
+    ),
+    render: where(
+      artifact.renderPipelines,
+      (pipeline) =>
+        isBound(pipeline) || pipeline.vertexBuffers.some(([, buffer]) => buffers.includes(buffer)),
+    ),
+  };
 }
-
-const numbers = (values: readonly NumberArtifact[]) => `[${values.join(', ')}]`;
-const items = (nodes: readonly SurfaceNode[], print: (node: SurfaceNode, idx: number) => string) =>
-  // A comma after the last element adds nothing, so a hole there needs one more
-  `[${nodes.map((node, idx) => (node.kind === 'hole' ? '' : print(node, idx))).join(', ')}${
-    nodes.at(-1)?.kind === 'hole' ? ',' : ''
-  }]`;
-const props = (
-  { entries, bare }: SurfaceNode & { kind: 'object' },
-  print: (node: SurfaceNode, key: string) => string,
-) =>
-  `{ ${[
-    ...(bare ? ['__proto__: null'] : []),
-    ...Object.entries(entries).map(([key, item]) => `${JSON.stringify(key)}: ${print(item, key)}`),
-  ].join(', ')} }`;
 
 export function emitWithImports(
   artifact: Artifact,
@@ -663,16 +660,32 @@ export function emitWithImports(
     return name;
   };
 
-  const functionCode = functions.map((fn, id) => {
-    const { ir, captures, location } = fn;
+  const functionCode = functions.map(({ ir, captures, location, template }, id) => {
+    const entries = template && templateEntries(artifact, template);
+    let usesTemplate = false;
     const names = new Map(
-      Object.entries(captures).map(([name, node]) => [
-        name,
-        captured(node, `${location}: '${name}'`),
-      ]),
+      Object.entries(captures).map(([name, node]) => {
+        const path = `${location}: '${name}'`;
+        const getter = /^c(\.(\w+)\((\d+)\))$/.exec(
+          entries && 'id' in node && RESOURCES.includes(node.kind)
+            ? expression(node as SurfaceNode, path)
+            : '',
+        );
+        const [, access, kind, entry] = getter ?? [];
+        if (entries?.[kind as keyof TemplateEntries]?.includes(Number(entry))) {
+          usesTemplate = true;
+          return [name, `__own${access}`];
+        }
+        return [name, captured(node, path)];
+      }),
     );
-    checkMembers(fn);
-    return `const ${prefix}f${id} = ${printFunction(ir as Func, (name) => names.get(name) ?? name)};`;
+    checkRootUse(ir, captures, location);
+    const code = printFunction(ir as Func, (name) => names.get(name) ?? name);
+    return `const __f${id} = ${
+      usesTemplate
+        ? code.replace('{\n', `{\nconst __own = c.fork(${JSON.stringify(entries)});\n`)
+        : code
+    };`;
   });
   const cellCode = cells.map(
     (cell, id) =>
