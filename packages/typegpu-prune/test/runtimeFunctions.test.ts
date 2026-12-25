@@ -81,3 +81,16 @@ ${body}
     expect(result?.code).toContain('return [__r0, __r1(n), 16]'.replace('return ', ''));
   });
 });
+
+describe('a module with its instance in the same function', async () => {
+  const { dev, pruned } = await runBoth('runtime/module/index.ts');
+  const split = await runBoth('module/index.ts');
+
+  it('does the same work as a definition with an instance does', () => {
+    expect(pruned.code).not.toContain('typegpu/src');
+    expect(pruned.work).toStrictEqual(dev.work);
+    expect(pruned.writes).toStrictEqual(dev.writes);
+    expect(pruned.work).toStrictEqual(split.pruned.work);
+    expect(pruned.writes).toStrictEqual(split.pruned.writes);
+  });
+});
