@@ -124,6 +124,19 @@ const RESOURCES: readonly string[] = [
   'set',
 ] satisfies SurfaceNode['kind'][];
 
+/** Accessors as members of an object literal, calling the functions they were made from */
+function printAccessors(
+  accessors: Record<string, { get?: number; set?: number }> | undefined,
+): string[] {
+  return Object.entries(accessors ?? {}).flatMap(([key, { get, set }]) => {
+    const name = JSON.stringify(key);
+    return [
+      ...(get !== undefined ? [`get ${name}() { return __f${get}.call(this); }`] : []),
+      ...(set !== undefined ? [`set ${name}(value) { __f${set}.call(this, value); }`] : []),
+    ];
+  });
+}
+
 function hash(text: string): string {
   let value = 5381;
   for (let i = 0; i < text.length; i++) {
@@ -204,12 +217,11 @@ export function emitWithImports(
         return 'undefined';
       }
       if (item.kind === 'object') {
-        return `{ ${Object.entries(item.entries)
-          .map(([key, value]) => {
-            const name = JSON.stringify(key);
-            return `${name}: ${describe(value, `${at}[${name}]`)}`;
-          })
-          .join(', ')} }`;
+        const entries = Object.entries(item.entries).map(([key, value]) => {
+          const name = JSON.stringify(key);
+          return `${name}: ${describe(value, `${at}[${name}]`)}`;
+        });
+        return `{ ${[...entries, ...printAccessors(item.accessors)].join(', ')} }`;
       }
       if (item.kind === 'array') {
         return `[${item.items.map((value, idx) => describe(value, `${at}[${idx}]`)).join(', ')}]`;
@@ -226,6 +238,8 @@ export function emitWithImports(
     switch (node.kind) {
       case 'root':
         return 'c.root';
+      case 'device':
+        return 'c.root.device';
       case 'function':
         return `__f${node.id}`;
       case 'heap':
@@ -248,9 +262,12 @@ export function emitWithImports(
       case 'set':
         return `new Set([${node.items.map((item) => expression(item, path)).join(', ')}])`;
       case 'object':
-        return `{ ${Object.entries(node.entries)
-          .map(([key, item]) => `${JSON.stringify(key)}: ${expression(item, `${path}.${key}`)}`)
-          .join(', ')} }`;
+        return `{ ${[
+          ...Object.entries(node.entries).map(
+            ([key, item]) => `${JSON.stringify(key)}: ${expression(item, `${path}.${key}`)}`,
+          ),
+          ...printAccessors(node.accessors),
+        ].join(', ')} }`;
       case 'array':
         return `[${node.items.map((item, idx) => expression(item, `${path}[${idx}]`)).join(', ')}]`;
       case 'value':
@@ -263,8 +280,13 @@ export function emitWithImports(
         return `${node.value}n`;
       case 'typedArray':
         return `new ${node.type}(${JSON.stringify(node.values)})`;
-      case 'schema':
-        return `c.codec(${codecOf(node.id)})`;
+      case 'schema': {
+        // Vectors and scalars are functions too, which make values
+        const { type, key } = artifact.schemas[node.id] as SchemaArtifact & { key?: string };
+        return type === 'd' && /^(vec\d|[fiu]\d+$)/.test(key ?? '')
+          ? `c.schema(${codecOf(node.id)}, ${JSON.stringify(key)})`
+          : `c.codec(${codecOf(node.id)})`;
+      }
       case 'arrayOf':
         return `c.arrayOf(${codecOf(node.id)})`;
       case 'buffer':

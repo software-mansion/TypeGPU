@@ -9,7 +9,7 @@ import {
   type UniformFlag,
 } from 'typegpu';
 import * as d from 'typegpu/data';
-import { allEq } from 'typegpu/std';
+import { runtime } from '@typegpu/prune';
 import type { PrefixKeys, Prettify } from '../utils.ts';
 import { computeJunctionGradient, getJunctionGradientSlot } from './algorithm.ts';
 
@@ -56,6 +56,11 @@ export interface DynamicPerlin3DCacheConfig<Prefix extends string> {
   readonly getJunctionGradient: TgpuFn<(pos: d.Vec3i) => d.Vec3f>;
 
   instance(root: TgpuRoot, initialSize: d.v3u): DynamicPerlin3DCache<Prefix>;
+  /**
+   * Without a size, returns a function that makes a cache of a given one. It can be returned from
+   * `precompile()`, for caches made at runtime.
+   */
+  instance(root: TgpuRoot): (initialSize: d.v3u) => DynamicPerlin3DCache<Prefix>;
 
   inject(layoutValue: LayoutValue<Prefix>): (cfg: Configurable) => Configurable;
 }
@@ -159,63 +164,71 @@ export function dynamicCacheConfig<Prefix extends string>(options?: {
     computeLayout.$.memory[idx] = computeJunctionGradient(d.vec3i(x, y, z));
   };
 
-  const instance = (root: TgpuRoot, initialSize: d.v3u): DynamicPerlin3DCache<Prefix> => {
-    let dirty = false;
-    let size = d.vec4u(initialSize, 0);
-
-    const sizeBuffer = root.createBuffer(d.vec4u, size).$usage('uniform');
-
+  function instance(root: TgpuRoot, initialSize: d.v3u): DynamicPerlin3DCache<Prefix>;
+  function instance(root: TgpuRoot): (initialSize: d.v3u) => DynamicPerlin3DCache<Prefix>;
+  function instance(root: TgpuRoot, knownSize?: d.v3u) {
     const computePipeline = root.createGuardedComputePipeline(mainCompute);
 
-    const createMemory = () => {
-      const memory = root
-        .createBuffer(d.arrayOf(d.vec3f, size.x * size.y * size.z))
-        .$usage('storage');
+    const create = runtime((initialSize: d.v3u): DynamicPerlin3DCache<Prefix> => {
+      let dirty = false;
+      let size = initialSize;
+      // A vec4u, as a workaround for vec3u uniforms breaking on Safari
+      const sizeBuffer = root.createBuffer(d.vec4u, d.vec4u(size, 0)).$usage('uniform');
 
-      const computeBindGroup = root.createBindGroup(computeLayout, {
-        size: sizeBuffer,
-        memory,
+      const createMemory = () => {
+        const memory = root
+          .createBuffer(d.arrayOf(d.vec3f, size.x * size.y * size.z))
+          .$usage('storage');
+
+        const computeBindGroup = root.createBindGroup(computeLayout, {
+          size: sizeBuffer,
+          memory,
+        });
+
+        computePipeline.with(computeBindGroup).dispatchThreads(size.x, size.y, size.z);
+
+        return memory;
+      };
+
+      let memoryBuffer!: ReturnType<typeof createMemory>;
+      runtime.init(() => {
+        memoryBuffer = createMemory();
       });
 
-      computePipeline.with(computeBindGroup).dispatchThreads(size.x, size.y, size.z);
+      return {
+        get size() {
+          return size;
+        },
+        get bindings() {
+          if (dirty) {
+            memoryBuffer.destroy();
+            memoryBuffer = createMemory();
+            dirty = false;
+          }
 
-      return memory;
-    };
-
-    let memoryBuffer = createMemory();
-
-    return {
-      get size() {
-        return size.xyz;
-      },
-      get bindings() {
-        if (dirty) {
+          return {
+            [`${prefix}size` as const]: sizeBuffer,
+            [`${prefix}memory` as const]: memoryBuffer,
+          } as Bindings<Prefix>;
+        },
+        set size(value: d.v3u) {
+          if (value.x === size.x && value.y === size.y && value.z === size.z) {
+            // Nothing to update
+            return;
+          }
+          size = value;
+          sizeBuffer.write(d.vec4u(size, 0));
+          dirty = true;
+        },
+        destroy() {
+          sizeBuffer.destroy();
           memoryBuffer.destroy();
-          memoryBuffer = createMemory();
-          dirty = false;
-        }
+        },
+      };
+    });
 
-        return {
-          [`${prefix}size` as const]: sizeBuffer,
-          [`${prefix}memory` as const]: memoryBuffer,
-        } as Bindings<Prefix>;
-      },
-      set size(_value: d.v3u) {
-        const value = d.vec4u(_value, 0); // temporary workaround because of vec3u uniform breaking on Safari
-        if (allEq(size, value)) {
-          // Nothing to update
-          return;
-        }
-        size = value;
-        sizeBuffer.write(size);
-        dirty = true;
-      },
-      destroy() {
-        sizeBuffer.destroy();
-        memoryBuffer.destroy();
-      },
-    };
-  };
+    return knownSize ? create(knownSize) : create;
+  }
 
   return {
     layout: {

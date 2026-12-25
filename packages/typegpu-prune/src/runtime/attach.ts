@@ -5,6 +5,7 @@ import {
   PrunedComputePipeline,
   PrunedGuardedComputePipeline,
   PrunedRenderPipeline,
+  type PipelineCache,
   type PipelineHost,
 } from './pipelines.ts';
 import {
@@ -113,7 +114,13 @@ function createContext(tables: RuntimeTables, shared: Shared, root: PrunedRoot):
     vertexLayout: (id) => at(shared.vertexLayouts, id),
   };
 
-  const compute = memo((id) => new PrunedComputePipeline(host, at(tables.computePipelines, id)));
+  // GPU pipelines, shared by the ones that differ only in what's bound to them
+  const computeCache = memo((_id): PipelineCache<GPUComputePipeline> => ({}));
+  const renderCache = memo((_id): PipelineCache<GPURenderPipeline> => ({}));
+  const compute = memo((id) => {
+    const art = at(tables.computePipelines, id);
+    return new PrunedComputePipeline(host, art, undefined, computeCache(art.base ?? id));
+  });
 
   return {
     root,
@@ -145,7 +152,10 @@ function createContext(tables: RuntimeTables, shared: Shared, root: PrunedRoot):
         art.workgroupSize,
       );
     }),
-    render: memo((id) => new PrunedRenderPipeline(host, at(tables.renderPipelines, id))),
+    render: memo((id) => {
+      const art = at(tables.renderPipelines, id);
+      return new PrunedRenderPipeline(host, art, undefined, renderCache(art.base ?? id));
+    }),
   };
 }
 

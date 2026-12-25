@@ -1,4 +1,5 @@
 import type { TgpuComputePass, TgpuComputePipeline } from 'typegpu';
+import { runtime } from '@typegpu/prune';
 import type { RunOptions } from './types.ts';
 
 export type RunPass = GPUComputePassEncoder | TgpuComputePass;
@@ -56,7 +57,7 @@ export function beginRunPass(device: GPUDevice, options?: RunOptions): RunRecord
   };
 }
 
-export function stepRunner(device: GPUDevice, steps: DispatchStep[]) {
+export const stepRunner = runtime((device: GPUDevice, steps: DispatchStep[]) => {
   return {
     initSync(): void {
       for (const step of steps) {
@@ -76,4 +77,4 @@ export function stepRunner(device: GPUDevice, steps: DispatchStep[]) {
       recording.finish();
     },
   };
-}
+});
