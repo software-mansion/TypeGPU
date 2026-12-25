@@ -6,11 +6,13 @@
 import { build, type Plugin } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, extname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createTypegpuTransform } from 'unplugin-typegpu';
 import typegpuPlugin from 'unplugin-typegpu/esbuild';
+import { markRuntimeFunctions, usesRuntime } from './markRuntime.ts';
 import type { SerializeResult } from './serialize.ts';
 import type { Options as TypegpuOptions } from 'unplugin-typegpu';
 
@@ -46,6 +48,44 @@ function resolveFromUserFile(arrowFile: string, userDir: string): Plugin {
           return { errors: result.errors };
         }
         return { path: result.path, external: result.external, namespace: result.namespace };
+      });
+    },
+  };
+}
+
+/** Instruments modules with `runtime()` functions. Takes over from unplugin-typegpu in those, so it runs that too */
+export function runtimeFunctions(typegpuOptions?: TypegpuOptions): Plugin {
+  const transform = createTypegpuTransform(typegpuOptions);
+  return {
+    name: 'typegpu-prune:runtime-functions',
+    setup(ctx) {
+      ctx.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (args) => {
+        const code = await readFile(args.path, 'utf8');
+        if (!usesRuntime(code)) {
+          return undefined;
+        }
+        const marked = await markRuntimeFunctions(code, args.path, {
+          async resolve(source) {
+            if (/^typegpu(\/.*)?$/.test(source)) {
+              return undefined;
+            }
+            const result = await ctx.resolve(source, {
+              kind: 'import-statement',
+              importer: args.path,
+              resolveDir: dirname(args.path),
+            });
+            return result.errors.length > 0 || result.external ? undefined : result.path;
+          },
+        });
+        if (!marked) {
+          return undefined;
+        }
+        const extension = extname(args.path).replace(/^\.[cm]?/, '');
+        return {
+          contents: transform(marked.code, args.path)?.code ?? marked.code,
+          loader: extension as 'js' | 'jsx' | 'ts' | 'tsx',
+          resolveDir: dirname(args.path),
+        };
       });
     },
   };
@@ -97,6 +137,7 @@ export default () => serializePrecompiled(fn, options);
       logLevel: 'silent',
       plugins: [
         resolveFromUserFile(arrowFile, dirname(options.filename)),
+        runtimeFunctions(options.typegpuOptions),
         typegpuPlugin(options.typegpuOptions ?? {}),
       ],
     });

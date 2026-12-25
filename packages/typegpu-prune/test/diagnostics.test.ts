@@ -70,15 +70,14 @@ describe('precompile() diagnostics', () => {
     expect(result?.code).toContain('c.arrayOf(1)');
   });
 
-  it('rejects textures, which are created at runtime', async () => {
-    await expect(
-      transform(`
-        import { precompile } from '@typegpu/prune';
-        export const gpu = precompile((root) => ({
-          texture: root.createTexture({ size: [4, 4], format: 'rgba8unorm' }),
-        }));
-      `),
-    ).rejects.toThrow(/result\.texture: 'texture' can't be precompiled/);
+  it('records textures, to create them again at runtime', async () => {
+    const result = await transform(`
+      import { precompile } from '@typegpu/prune';
+      export const gpu = precompile((root) => ({
+        texture: root.createTexture({ size: [4, 4], format: 'rgba8unorm' }),
+      }));
+    `);
+    expect(result?.code).toContain('c.texture(0)');
   });
 
   it('rejects runtime values passed into the arrow', async () => {

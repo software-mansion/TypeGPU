@@ -22,6 +22,8 @@ export {
   PrunedRenderPipeline,
 } from './pipelines.ts';
 
+export { runtime } from '../runtimeFunction.ts';
+
 export function precompile(): never {
   throw new Error(
     '[@typegpu/prune] A precompile() call reached the pruned runtime without being precompiled. ' +

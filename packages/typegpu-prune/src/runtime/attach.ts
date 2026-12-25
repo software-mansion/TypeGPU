@@ -1,5 +1,6 @@
 import type { AttachContext, Codec, ResourceRef, ShaderChunks, Tables } from '../artifact.ts';
 import { hydrateCodec, type RuntimeArrayCodec } from './codecs.ts';
+import { callableSchema, vector } from './vectors.ts';
 import {
   PrunedComputePipeline,
   PrunedGuardedComputePipeline,
@@ -11,6 +12,8 @@ import {
   PrunedBuffer,
   PrunedLayout,
   type PrunedRoot,
+  PrunedTexture,
+  PrunedTextureView,
   PrunedVertexLayout,
 } from './root.ts';
 
@@ -73,8 +76,22 @@ function createContext(tables: RuntimeTables, shared: Shared, root: PrunedRoot):
 
   const sampler = memo((id) => device.createSampler(tables.samplers[id]));
 
+  const texture = memo((id) => {
+    const { usage, size, ...props } = at(tables.textures ?? [], id);
+    return new PrunedTexture(root, { ...props, size: size as number[] } as never, usage);
+  });
+
+  const textureView = memo((id) => {
+    const art = at(tables.textureViews ?? [], id);
+    return new PrunedTextureView(texture(art.texture), art.descriptor);
+  });
+
   const toResource = (ref: ResourceRef): GPUBindingResource =>
-    'sampler' in ref ? sampler(ref.sampler) : { ...ref, buffer: buffer(ref.buffer).unwrap() };
+    'sampler' in ref
+      ? sampler(ref.sampler)
+      : 'textureView' in ref
+        ? textureView(ref.textureView).unwrap()
+        : { ...ref, buffer: buffer(ref.buffer).unwrap() };
 
   const bindGroup = memo((id) => {
     const art = at(tables.bindGroups, id);
@@ -99,7 +116,12 @@ function createContext(tables: RuntimeTables, shared: Shared, root: PrunedRoot):
   const compute = memo((id) => new PrunedComputePipeline(host, at(tables.computePipelines, id)));
 
   return {
+    root,
     codec: (id) => at(tables.codecs, id),
+    schema: (id, key) => callableSchema(at(tables.codecs, id), key),
+    vector,
+    texture,
+    textureView,
     arrayOf: (id) => {
       const codec = at(tables.codecs, id) as Partial<RuntimeArrayCodec>;
       if (!codec.ofLength) {

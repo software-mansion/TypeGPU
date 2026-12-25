@@ -7,6 +7,7 @@ import * as parser from '@babel/parser';
 import _traverse, { type NodePath, type Binding } from '@babel/traverse';
 import * as t from '@babel/types';
 import MagicString from 'magic-string';
+import type { KeptImport } from './emit.ts';
 import { evaluatePrecompile } from './evaluate.ts';
 import type { Options as TypegpuOptions } from 'unplugin-typegpu';
 
@@ -249,6 +250,7 @@ export async function transformPrecompile(
 
   const s = new MagicString(code);
   const warnings: string[] = [];
+  const keptImports = new Map<string, KeptImport>();
 
   for (const call of calls) {
     let result;
@@ -267,6 +269,9 @@ export async function transformPrecompile(
     warnings.push(
       ...result.warnings.map((warning) => `${location(filename, call.node)}: ${warning}`),
     );
+    for (const kept of result.imports) {
+      keptImports.set(kept.local, kept);
+    }
     s.overwrite(call.node.start ?? 0, call.node.end ?? 0, result.code);
   }
 
@@ -319,6 +324,10 @@ export async function transformPrecompile(
 
   if (calls.length > 0) {
     s.prepend(`import { ${ATTACH} } from ${JSON.stringify(RUNTIME_ENTRY)};\n`);
+    for (const { local, source, name } of keptImports.values()) {
+      const clause = name === '*' ? `* as ${local}` : `{ ${name} as ${local} }`;
+      s.prepend(`import ${clause} from ${JSON.stringify(source)};\n`);
+    }
   }
 
   return {

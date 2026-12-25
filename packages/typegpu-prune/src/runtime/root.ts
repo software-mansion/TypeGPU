@@ -218,13 +218,14 @@ export class PrunedTexture {
   usableAsSampled = false;
   usableAsStorage = false;
   usableAsRender = false;
-  #flags = TEXTURE_COPY_SRC_DST;
+  #flags: number;
   #raw: GPUTexture | undefined;
   #destroyed = false;
 
-  constructor(root: PrunedRoot, props: PrunedTextureProps) {
+  constructor(root: PrunedRoot, props: PrunedTextureProps, flags = TEXTURE_COPY_SRC_DST) {
     this.root = root;
     this.props = props;
+    this.#flags = flags;
   }
 
   get destroyed(): boolean {

@@ -6,7 +6,7 @@
 
 import type { TgpuRoot } from 'typegpu';
 import { capture, type CaptureOptions } from './capture.ts';
-import { emit } from './emit.ts';
+import { emitWithImports, type KeptImport } from './emit.ts';
 
 export { PrecompileError } from './capture.ts';
 
@@ -17,6 +17,8 @@ export interface SerializeOptions {
 export interface SerializeResult {
   /** An expression calling `__tgpuPruneAttach`, to replace the `precompile()` call with */
   code: string;
+  /** Imports the code needs, for functions left as such */
+  imports: KeptImport[];
   warnings: string[];
 }
 
@@ -28,5 +30,5 @@ export async function serializePrecompiled(
   const { artifact, async, warnings } = await capture((root) => fn(root), {
     features: options.features,
   });
-  return { code: emit(artifact, { async }), warnings };
+  return { ...emitWithImports(artifact, { async }), warnings };
 }

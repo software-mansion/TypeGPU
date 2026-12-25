@@ -11,7 +11,10 @@ import {
   ARTIFACT_VERSION,
   type BindGroupArtifact,
   type BufferArtifact,
+  type CaptureNode,
+  type CellArtifact,
   type ComputePipelineArtifact,
+  type FunctionArtifact,
   type GroupArtifact,
   type GuardedPipelineArtifact,
   type LayoutArtifact,
@@ -21,8 +24,10 @@ import {
   type ResourceRef,
   type SchemaArtifact,
   type SurfaceNode,
+  type TextureViewArtifact,
   type VertexLayoutArtifact,
 } from '../artifact.ts';
+import { type CaptureSource, collectInits, metaOf } from '../runtimeFunction.ts';
 import {
   createRecordingDevice,
   installRecordingNavigator,
@@ -134,6 +139,15 @@ class Capturer {
   readonly computePipelines: ComputePipelineArtifact[] = [];
   readonly guardedPipelines: GuardedPipelineArtifact[] = [];
   readonly renderPipelines: RenderPipelineArtifact[] = [];
+  readonly textures: GPUTextureDescriptor[] = [];
+  readonly textureViews: TextureViewArtifact[] = [];
+  readonly functions: FunctionArtifact[] = [];
+  readonly cells: CellArtifact[] = [];
+  readonly heap: SurfaceNode[] = [];
+  readonly inits: number[] = [];
+  readonly #mutable = new Set<object>();
+  /** Where each object was first described, for the second reference to move it to the heap */
+  readonly #objects = new Map<object, SurfaceNode>();
 
   readonly #ids = new Map<unknown, number>();
 
@@ -255,6 +269,9 @@ class Capturer {
     if (kind === 'sampler') {
       return { sampler: this.rawSampler(resource) };
     }
+    if (kind === 'textureView') {
+      return { textureView: this.rawTextureView(resource) };
+    }
     if (typeof resource === 'object' && resource !== null && 'buffer' in resource) {
       const { buffer, offset, size } = resource as GPUBufferBinding;
       return {
@@ -263,9 +280,105 @@ class Capturer {
         ...(size !== undefined && { size }),
       };
     }
-    throw new PrecompileError(
-      'Only buffers and samplers can be bound at build time. Bind textures from the code that uses the result.',
-    );
+    throw new PrecompileError('Only buffers, samplers and textures can be bound at build time.');
+  }
+
+  #described<TDesc>(raw: unknown): TDesc {
+    const found = recordOf<TDesc>(raw);
+    if (!found) {
+      throw new PrecompileError('Internal: expected a recorded GPU object.');
+    }
+    return found.desc;
+  }
+
+  rawTexture(raw: unknown): number {
+    return this.#memo(raw, this.textures, () => {
+      const { label: _label, ...desc } = this.#described<GPUTextureDescriptor>(raw);
+      return desc;
+    });
+  }
+
+  rawTextureView(raw: unknown): number {
+    return this.#memo(raw, this.textureViews, () => {
+      const { texture, desc } = this.#described<{
+        texture: object;
+        desc: GPUTextureViewDescriptor;
+      }>(raw);
+      const { label: _label, ...descriptor } = desc;
+      return { texture: this.rawTexture(texture), descriptor };
+    });
+  }
+
+  /** A function and everything it captures. Functions it calls come along with it */
+  function(fn: Function, path: string): number {
+    return this.#memo(fn, this.functions, () => {
+      const meta = metaOf(fn);
+      if (!meta) {
+        throw new PrecompileError(`${path}: there is no IR of this function.`);
+      }
+      if (!meta.ir) {
+        throw new PrecompileError(`${meta.location}: ${meta.error}.`);
+      }
+      return {
+        location: meta.location,
+        ir: meta.ir,
+        captures: Object.fromEntries(
+          Object.entries(meta.captures).map(([name, source]) => [
+            name,
+            this.#capture(source, `${meta.location}: '${name}'`, name),
+          ]),
+        ),
+      };
+    });
+  }
+
+  #capture(source: CaptureSource, path: string, name: string): CaptureNode {
+    const key = source.cell?.();
+    if (key) {
+      if (source.writes) {
+        this.#mutable.add(key);
+      }
+      const id = this.#memo(key, this.cells, () => ({
+        name,
+        value: this.surface(source.value(), path, true),
+        mutable: this.#mutable.has(key),
+      }));
+      if (source.writes && this.cells[id]) {
+        this.cells[id] = { ...(this.cells[id] as CellArtifact), mutable: true };
+      }
+      return { kind: 'cell', id };
+    }
+    const value = source.value();
+    if (
+      typeof value === 'function' &&
+      source.import &&
+      !/^typegpu(\/|$)/.test(source.import.source) &&
+      !metaOf(value) &&
+      !d.isData(value)
+    ) {
+      return { kind: 'import', ...source.import };
+    }
+    return this.surface(value, path, true);
+  }
+
+  /** Describes an object once, and refers to it everywhere, so that it's one object at runtime too */
+  #shared(value: object, describe: () => SurfaceNode, fill: () => void): SurfaceNode {
+    const first = this.#objects.get(value);
+    if (!first) {
+      const node = describe();
+      this.#objects.set(value, node);
+      fill();
+      return node;
+    }
+    if (first.kind !== 'heap') {
+      const id = this.heap.length;
+      this.heap.push({ ...first });
+      for (const key of Object.keys(first)) {
+        delete (first as unknown as Record<string, unknown>)[key];
+      }
+      Object.assign(first, { kind: 'heap', id });
+    }
+    return { ...first };
   }
 
   bindGroup(bindGroup: unknown): number {
@@ -455,7 +568,11 @@ class Capturer {
     });
   }
 
-  surface(value: unknown, path: string): SurfaceNode {
+  /** `inRuntime` is whether a runtime function leads to the value, so that functions in it needn't be marked */
+  surface(value: unknown, path: string, inRuntime = false): SurfaceNode {
+    if (value === this.root) {
+      return { kind: 'root' };
+    }
     if (value === undefined) {
       return { kind: 'undefined' };
     }
@@ -472,29 +589,79 @@ class Capturer {
       return { kind: 'schema', id: this.schema(value as d.BaseData) };
     }
     if (typeof value === 'function') {
+      const meta = metaOf(value);
+      if (meta && (meta.explicit || inRuntime)) {
+        return { kind: 'function', id: this.function(value, path) };
+      }
       const sized = runtimeSizedArray(value);
       if (sized) {
         return { kind: 'arrayOf', id: this.schema(sized) };
       }
       throw new PrecompileError(
-        `${path}: functions can't be returned from precompile(). Return pipelines built from them instead.`,
+        inRuntime
+          ? `${path}: this function can't be used at runtime. Mark it with runtime(), or import it from a module that doesn't use TypeGPU.`
+          : `${path}: functions can't be returned from precompile() unless they are marked with runtime(). For GPU functions, return pipelines built from them instead.`,
       );
     }
     if (value === null || typeof value !== 'object') {
       return { kind: 'value', value };
     }
-    if (Array.isArray(value)) {
+    if (Array.isArray(value) && typeof (value as { kind?: unknown }).kind === 'string') {
       return {
-        kind: 'array',
-        items: value.map((item, idx) => this.surface(item, `${path}[${idx}]`)),
+        kind: 'vector',
+        type: (value as unknown as { kind: string }).kind,
+        values: Array.from(value as ArrayLike<number | boolean>, Number),
       };
     }
+    if (Array.isArray(value)) {
+      const items: SurfaceNode[] = [];
+      return this.#shared(
+        value,
+        () => ({ kind: 'array', items }),
+        () => {
+          for (const [idx, item] of value.entries()) {
+            items.push(this.surface(item, `${path}[${idx}]`, inRuntime));
+          }
+        },
+      );
+    }
+    if (value instanceof Map) {
+      const entries: [SurfaceNode, SurfaceNode][] = [];
+      return this.#shared(
+        value,
+        () => ({ kind: 'map', entries }),
+        () => {
+          for (const [key, item] of value) {
+            entries.push([
+              this.surface(key, `${path} key`, inRuntime),
+              this.surface(item, `${path} value`, inRuntime),
+            ]);
+          }
+        },
+      );
+    }
+    if (value instanceof Set) {
+      const items: SurfaceNode[] = [];
+      return this.#shared(
+        value,
+        () => ({ kind: 'set', items }),
+        () => {
+          for (const item of value) {
+            items.push(this.surface(item, `${path} item`, inRuntime));
+          }
+        },
+      );
+    }
     if (ArrayBuffer.isView(value) && !(value instanceof DataView)) {
-      return {
-        kind: 'typedArray',
-        type: value.constructor.name,
-        values: Array.from(value as unknown as ArrayLike<number>),
-      };
+      return this.#shared(
+        value,
+        () => ({
+          kind: 'typedArray',
+          type: value.constructor.name,
+          values: Array.from(value as unknown as ArrayLike<number>),
+        }),
+        () => {},
+      );
     }
 
     if (recordOf(value)?.kind === 'bindGroup') {
@@ -523,6 +690,10 @@ class Capturer {
         return { kind: 'guardedPipeline', id: this.guardedPipeline(value) };
       case 'render-pipeline':
         return { kind: 'renderPipeline', id: this.renderPipeline(value, path) };
+      case 'texture':
+        return { kind: 'texture', id: this.rawTexture(this.root.unwrap(value as never)) };
+      case 'texture-view':
+        return { kind: 'textureView', id: this.rawTextureView(this.root.unwrap(value as never)) };
       case undefined:
         break;
       default:
@@ -530,12 +701,16 @@ class Capturer {
     }
 
     if (isPlainObject(value)) {
-      return {
-        kind: 'object',
-        entries: Object.fromEntries(
-          Object.entries(value).map(([key, item]) => [key, this.surface(item, `${path}.${key}`)]),
-        ),
-      };
+      const entries: Record<string, SurfaceNode> = {};
+      return this.#shared(
+        value,
+        () => ({ kind: 'object', entries }),
+        () => {
+          for (const [key, item] of Object.entries(value)) {
+            entries[key] = this.surface(item, `${path}.${key}`, inRuntime);
+          }
+        },
+      );
     }
 
     throw new PrecompileError(
@@ -557,6 +732,16 @@ class Capturer {
       computePipelines: this.computePipelines,
       guardedPipelines: this.guardedPipelines,
       renderPipelines: this.renderPipelines,
+      ...(this.textures.length > 0 && {
+        textures: this.textures,
+        textureViews: this.textureViews,
+      }),
+      ...(this.functions.length > 0 && {
+        functions: this.functions,
+        cells: this.cells,
+        inits: this.inits,
+      }),
+      ...(this.heap.length > 0 && { heap: this.heap }),
     });
   }
 }
@@ -665,6 +850,7 @@ export async function capture(
   installWebGPUGlobals();
 
   const recordingNavigator = installRecordingNavigator(options.wgslLanguageFeatures);
+  const collected = collectInits();
   try {
     const features = new Set<string>(options.features);
     const root = tgpu.initFromDevice({
@@ -698,7 +884,11 @@ export async function capture(
     // Pipelines are created lazily, so TypeGPU picks the default format of their targets only now
     recordingNavigator.allowPreferredFormat();
     const capturer = new Capturer(root);
-    const artifact = capturer.artifact(capturer.surface(result, 'result'));
+    const surface = capturer.surface(result, 'result');
+    for (const init of collected.inits) {
+      capturer.inits.push(capturer.function(init, 'runtime.init()'));
+    }
+    const artifact = capturer.artifact(surface);
     if (JSON.stringify(artifact).includes(PREFERRED_FORMAT)) {
       throw new PrecompileError(
         'Internal: the preferred canvas format was used outside of render pipeline targets.',
@@ -706,6 +896,7 @@ export async function capture(
     }
     return { artifact, async: isAsync, warnings: capturer.warnings };
   } finally {
+    collected.stop();
     recordingNavigator.restore();
   }
 }

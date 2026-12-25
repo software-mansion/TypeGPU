@@ -213,6 +213,7 @@ export function installMockGpu(options: { frames?: number } = {}): LogEntry[] {
               desc: { offset: 0, bytes: bytesOf(mapped) },
             });
           }
+          (buffer as unknown as { mapState: GPUBufferMapState }).mapState = 'unmapped';
         },
         destroy() {},
         mapAsync: async () => {},

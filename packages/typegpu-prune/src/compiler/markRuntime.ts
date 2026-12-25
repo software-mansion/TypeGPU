@@ -1,0 +1,369 @@
+/**
+ * Instruments modules that use `runtime()` before they are evaluated at build time: functions
+ * get their IR and a way to read what they capture, for `capture()` to find.
+ */
+
+import * as parser from '@babel/parser';
+import _traverse, { type Binding, type NodePath, type Scope } from '@babel/traverse';
+import * as t from '@babel/types';
+import MagicString from 'magic-string';
+import { functionToIR, UnsupportedSyntaxError } from '../ir/fromJs.ts';
+import type { Func } from '../ir/nodes.ts';
+
+let traverse = _traverse;
+if (typeof (traverse as unknown as { default: typeof traverse }).default === 'function') {
+  traverse = (traverse as unknown as { default: typeof traverse }).default;
+}
+
+type FunctionPath = NodePath<
+  t.ArrowFunctionExpression | t.FunctionExpression | t.FunctionDeclaration
+>;
+
+const PRUNE = /^@typegpu\/prune$/;
+const PRELUDE =
+  'const __tgpuMark = (fn, meta) => ((globalThis.__TYPEGPU_PRUNE_FUNCTIONS__ ??= new WeakMap()).set(fn, meta), fn);';
+/** The namespaces of `typegpu`. Captured one member at a time, as they'd never fit in a bundle whole */
+const TYPEGPU_NAMESPACES = new Set(['d', 'std', 'tgpu', 'common']);
+
+export function usesRuntime(code: string): boolean {
+  return code.includes('@typegpu/prune') && /\bruntime\b/.test(code);
+}
+
+function isWithin(scope: Scope | undefined, ancestor: Scope): boolean {
+  for (let current = scope; current; current = current.parent) {
+    if (current === ancestor) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function importOf(binding: Binding): { source: string; name: string } | undefined {
+  const spec = binding.path.node;
+  const decl = binding.path.parent;
+  if (binding.kind !== 'module' || !t.isImportDeclaration(decl)) {
+    return undefined;
+  }
+  const name = t.isImportSpecifier(spec)
+    ? t.isIdentifier(spec.imported)
+      ? spec.imported.name
+      : spec.imported.value
+    : t.isImportDefaultSpecifier(spec)
+      ? 'default'
+      : '*';
+  return { source: decl.source.value, name };
+}
+
+function isGpuFunction(path: FunctionPath): boolean {
+  const { body } = path.node;
+  if (t.isBlockStatement(body) && body.directives.some((item) => item.value.value === 'use gpu')) {
+    return true;
+  }
+  // The implementation of a shell, `tgpu.fn(...)(impl)`, which unplugin-typegpu looks for by its shape
+  const { parent } = path;
+  return t.isCallExpression(parent) && t.isCallExpression(parent.callee);
+}
+
+export interface MarkOptions {
+  /** Resolves an import of this module to a path, for imports runtime functions keep */
+  resolve?: ((source: string) => Promise<string | undefined>) | undefined;
+}
+
+export async function markRuntimeFunctions(
+  code: string,
+  filename: string,
+  options: MarkOptions = {},
+): Promise<{ code: string; map: ReturnType<MagicString['generateMap']> } | undefined> {
+  if (!usesRuntime(code)) {
+    return undefined;
+  }
+  const ast = parser.parse(code, {
+    sourceType: 'module',
+    sourceFilename: filename,
+    plugins: /\.[cm]?tsx?$/.test(filename)
+      ? filename.endsWith('x')
+        ? ['typescript', 'jsx']
+        : ['typescript']
+      : ['jsx'],
+  });
+
+  const s = new MagicString(code);
+  const locate = (node: t.Node) =>
+    `${filename}:${node.loc?.start.line ?? 0}:${(node.loc?.start.column ?? 0) + 1}`;
+  const isMarker = (scope: Scope, node: t.Node | null | undefined): boolean => {
+    if (!t.isIdentifier(node)) {
+      return false;
+    }
+    const binding = scope.getBinding(node.name);
+    const from = binding && importOf(binding);
+    return !!from && PRUNE.test(from.source) && from.name === 'runtime';
+  };
+  const isMarkerCall = (scope: Scope, node: t.Node | null | undefined): boolean =>
+    t.isCallExpression(node) &&
+    (isMarker(scope, node.callee) ||
+      (t.isMemberExpression(node.callee) && isMarker(scope, node.callee.object)));
+
+  const sources = new Map<string, string>();
+  const functions: { path: FunctionPath; explicit: boolean }[] = [];
+  let markers = 0;
+  traverse(ast, {
+    ImportDeclaration(path) {
+      sources.set(path.node.source.value, path.node.source.value);
+    },
+    Function(path) {
+      if (
+        !path.isArrowFunctionExpression() &&
+        !path.isFunctionExpression() &&
+        !path.isFunctionDeclaration()
+      ) {
+        return;
+      }
+      if (isGpuFunction(path) || (path.isFunctionDeclaration() && !path.node.id)) {
+        return;
+      }
+      const explicit = isMarkerCall(path.scope, path.parent);
+      functions.push({ path, explicit });
+      if (explicit) {
+        markers++;
+        // What it has inside is a part of its own IR
+        path.skip();
+      }
+    },
+  });
+  if (markers === 0 && !functions.some(({ explicit }) => explicit)) {
+    return undefined;
+  }
+  await Promise.all(
+    [...sources.keys()].map(async (source) => {
+      const resolved = await options.resolve?.(source);
+      if (resolved !== undefined) {
+        sources.set(source, resolved);
+      }
+    }),
+  );
+
+  /** The variables that tell apart what changing bindings hold, by binding */
+  const cells = new Map<Binding, string | { error: string }>();
+  const cellOf = (binding: Binding): string | { error: string } => {
+    const existing = cells.get(binding);
+    if (existing) {
+      return existing;
+    }
+    const name = `__tgpuCell${cells.size}_${binding.identifier.name}`;
+    const { path } = binding;
+    let result: string | { error: string } = name;
+    if (path.isVariableDeclarator()) {
+      const statement = path.parentPath;
+      const container = statement?.parentPath;
+      if (statement && (container?.isBlockStatement() || container?.isProgram())) {
+        s.appendLeft(statement.node.end ?? 0, `;const ${name} = {};`);
+      } else if (statement && container?.isExportNamedDeclaration()) {
+        s.appendLeft(container.node.end ?? 0, `;const ${name} = {};`);
+      } else {
+        result = { error: `'${binding.identifier.name}' changes, and is declared in a loop` };
+      }
+    } else if (binding.kind === 'param') {
+      const fn = binding.scope.path as FunctionPath;
+      if (t.isBlockStatement(fn.node.body)) {
+        s.appendLeft((fn.node.body.start ?? 0) + 1, `const ${name} = {};`);
+      } else {
+        result = { error: `'${binding.identifier.name}' is a parameter that changes` };
+      }
+    } else {
+      result = { error: `'${binding.identifier.name}' changes` };
+    }
+    cells.set(binding, result);
+    return result;
+  };
+
+  const instrument = (path: FunctionPath, explicit: boolean): string => {
+    const captures = new Map<string, string>();
+    let error: string | undefined;
+
+    const outside = (scope: Scope, name: string): Binding | undefined => {
+      const binding = scope.getBinding(name);
+      return binding && !isWithin(binding.scope, path.scope) ? binding : undefined;
+    };
+    // Babel nodes know nothing of their scope, so it's worked out ahead
+    const scopes = new Map<t.Node, Scope>();
+    path.traverse({
+      enter(inner) {
+        scopes.set(inner.node, inner.scope);
+      },
+    });
+    const scopeOf = (node: t.Node) => scopes.get(node) ?? path.scope;
+
+    const add = (key: string, access: string, binding: Binding) => {
+      if (captures.has(key)) {
+        return;
+      }
+      const parts = [`value: () => ${access}`];
+      const from = importOf(binding);
+      if (from) {
+        const source = sources.get(from.source) ?? from.source;
+        parts.push(`import: ${JSON.stringify({ source, name: from.name })}`);
+      } else if (binding.constantViolations.length > 0) {
+        const cell = cellOf(binding);
+        if (typeof cell === 'object') {
+          error ??= cell.error;
+        } else {
+          const writes = binding.constantViolations.some((violation) =>
+            isWithin(violation.scope, path.scope),
+          );
+          parts.push(`cell: () => ${cell}`, `writes: ${writes}`);
+        }
+      }
+      captures.set(key, `{ ${parts.join(', ')} }`);
+    };
+
+    /**
+     * Whether an expression has the same value each time, known at build time: literals, and
+     * variables from outside of the function that never change
+     */
+    const isStatic = (node: t.Node): boolean => {
+      if (t.isTSAsExpression(node) || t.isTSNonNullExpression(node)) {
+        return isStatic(node.expression);
+      }
+      if (t.isIdentifier(node)) {
+        const binding = outside(scopeOf(node), node.name);
+        return !!binding && binding.constantViolations.length === 0;
+      }
+      if (t.isMemberExpression(node)) {
+        return typegpuData(node) !== undefined;
+      }
+      if (t.isObjectExpression(node)) {
+        return node.properties.every(
+          (prop) => t.isObjectProperty(prop) && !prop.computed && isStatic(prop.value),
+        );
+      }
+      if (t.isArrayExpression(node)) {
+        return node.elements.every((item) => item !== null && isStatic(item));
+      }
+      return t.isCallExpression(node)
+        ? isFoldable(node)
+        : t.isLiteral(node) && !t.isTemplateLiteral(node);
+    };
+    /** The name of a member of the `d` namespace of TypeGPU */
+    const typegpuData = (node: t.Node): string | undefined => {
+      if (
+        !t.isMemberExpression(node) ||
+        node.computed ||
+        !t.isIdentifier(node.object) ||
+        !t.isIdentifier(node.property)
+      ) {
+        return undefined;
+      }
+      const binding = outside(scopeOf(node.object), node.object.name);
+      const from = binding && importOf(binding);
+      const isData =
+        (from?.source === 'typegpu' && from.name === 'd') ||
+        (from?.source === 'typegpu/data' && from.name === '*');
+      return isData ? node.property.name : undefined;
+    };
+    /** Schemas of vectors, matrices and scalars make values, which can be changed, so they are called at runtime */
+    const isFoldable = (node: t.CallExpression): boolean => {
+      const name = typegpuData(node.callee);
+      return (
+        name !== undefined &&
+        !/^(vec|mat|bool|[fiu]\d)/.test(name) &&
+        node.arguments.every((arg) => isStatic(arg))
+      );
+    };
+    const folds: string[] = [];
+
+    let ir: Func | undefined;
+    try {
+      ir = functionToIR(path.node, {
+        captured(node) {
+          const binding = outside(scopeOf(node), node.name);
+          if (!binding) {
+            return undefined;
+          }
+          add(node.name, node.name, binding);
+          return node.name;
+        },
+        capturedMember(node) {
+          if (node.computed || !t.isIdentifier(node.object) || !t.isIdentifier(node.property)) {
+            return undefined;
+          }
+          const binding = outside(scopeOf(node.object), node.object.name);
+          const from = binding && importOf(binding);
+          const isNamespace =
+            from?.name === '*' || (from?.source === 'typegpu' && TYPEGPU_NAMESPACES.has(from.name));
+          if (!binding || !isNamespace) {
+            return undefined;
+          }
+          const chain = `${node.object.name}.${node.property.name}`;
+          add(chain, chain, binding);
+          return chain;
+        },
+        fold(node) {
+          const [first, count] = node.arguments;
+          const whole = isFoldable(node);
+          // `d.arrayOf(T, n)` is `d.arrayOf(T)(n)`, so a length known only at runtime can wait
+          const partial =
+            !whole &&
+            /^(dis)?arrayOf$/.test(typegpuData(node.callee) ?? '') &&
+            node.arguments.length === 2 &&
+            isStatic(first as t.Node) &&
+            t.isExpression(count);
+          if (!whole && !partial) {
+            return undefined;
+          }
+          const slice = (from: t.Node, to: t.Node) => code.slice(from.start ?? 0, to.end ?? 0);
+          const text = whole ? slice(node, node) : `${slice(node.callee, first as t.Node)})`;
+          const name = `#${folds.length}`;
+          folds.push(text);
+          captures.set(name, `{ value: () => ${text} }`);
+          return { captured: name, ...(partial && { rest: count as t.Expression }) };
+        },
+        unwrapCall(node) {
+          return isMarker(scopeOf(node), node.callee)
+            ? (node.arguments[0] as t.Expression)
+            : undefined;
+        },
+      });
+    } catch (cause) {
+      if (!(cause instanceof UnsupportedSyntaxError)) {
+        throw cause;
+      }
+      error = `${cause.message} can't be used in runtime functions (${locate(cause.node)})`;
+    }
+
+    const parts = [
+      `location: ${JSON.stringify(locate(path.node))}`,
+      `explicit: ${explicit}`,
+      error !== undefined
+        ? `error: ${JSON.stringify(error)}, captures: {}`
+        : `ir: ${JSON.stringify(ir)}, captures: { ${Array.from(
+            captures,
+            ([key, item]) => `${JSON.stringify(key)}: ${item}`,
+          ).join(', ')} }`,
+    ];
+    return `{ ${parts.join(', ')} }`;
+  };
+
+  for (const { path, explicit } of functions) {
+    const meta = instrument(path, explicit);
+    const { node } = path;
+    if (path.isFunctionDeclaration()) {
+      // Hoisted, so it can be marked before anything in its scope runs
+      const parent = path.parentPath?.isExportDeclaration() ? path.parentPath : path;
+      const container = parent.parentPath;
+      if (container?.isBlockStatement()) {
+        s.appendLeft(
+          (container.node.start ?? 0) + 1,
+          `__tgpuMark(${path.node.id?.name}, ${meta});`,
+        );
+      } else if (container?.isProgram()) {
+        s.append(`\n;__tgpuMark(${path.node.id?.name}, ${meta});`);
+      }
+      continue;
+    }
+    s.appendLeft(node.start ?? 0, '__tgpuMark(');
+    s.prependRight(node.end ?? 0, `, ${meta})`);
+  }
+  s.prepend(`${PRELUDE}\n`);
+
+  return { code: s.toString(), map: s.generateMap({ source: filename, hires: true }) };
+}

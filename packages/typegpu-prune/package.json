@@ -82,6 +82,7 @@
     "@jridgewell/remapping": "^2.3.5",
     "esbuild": "^0.25.11",
     "magic-string": "^0.30.21",
+    "tinyest": "workspace:~",
     "unplugin": "^3.0.0",
     "unplugin-typegpu": "workspace:^"
   },

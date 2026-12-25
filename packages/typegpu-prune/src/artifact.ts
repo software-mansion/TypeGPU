@@ -4,6 +4,7 @@
  */
 
 import type { SerializedDataSchema } from 'typegpu/~internal';
+import type { Func } from './ir/nodes.ts';
 
 export type Writer = (
   output: DataView,
@@ -55,7 +56,8 @@ export type CodecArtifact = Codec | ArrayCodecArtifact | RuntimeArrayCodecArtifa
 
 export type ResourceRef =
   | { readonly buffer: number; readonly offset?: number; readonly size?: number }
-  | { readonly sampler: number };
+  | { readonly sampler: number }
+  | { readonly textureView: number };
 
 export interface BufferArtifact {
   readonly size: number;
@@ -191,11 +193,58 @@ export type SurfaceNode =
   | { readonly kind: 'vertexLayout'; readonly id: number }
   | { readonly kind: 'computePipeline'; readonly id: number }
   | { readonly kind: 'guardedPipeline'; readonly id: number }
-  | { readonly kind: 'renderPipeline'; readonly id: number };
+  | { readonly kind: 'renderPipeline'; readonly id: number }
+  | { readonly kind: 'texture'; readonly id: number }
+  | { readonly kind: 'textureView'; readonly id: number }
+  /** A vector instance, such as `d.vec3f(1, 2, 3)` */
+  | { readonly kind: 'vector'; readonly type: string; readonly values: number[] }
+  | { readonly kind: 'map'; readonly entries: [SurfaceNode, SurfaceNode][] }
+  | { readonly kind: 'set'; readonly items: SurfaceNode[] }
+  /** The root the result gets attached to */
+  | { readonly kind: 'root' }
+  /** An object that's referenced more than once, as an index into `heap` */
+  | { readonly kind: 'heap'; readonly id: number }
+  /** A `runtime()` function */
+  | { readonly kind: 'function'; readonly id: number };
+
+/** What a runtime function reads from the outside */
+export type CaptureNode =
+  | SurfaceNode
+  /** A variable that changes, shared by every function that captures it */
+  | { readonly kind: 'cell'; readonly id: number }
+  /** Left as an import. Only a JS host can do that */
+  | { readonly kind: 'import'; readonly source: string; readonly name: string };
+
+export interface FunctionArtifact {
+  readonly location: string;
+  readonly ir: Func;
+  readonly captures: Record<string, CaptureNode>;
+}
+
+export interface CellArtifact {
+  readonly name: string;
+  readonly value: SurfaceNode;
+  /** Whether any runtime function assigns it */
+  readonly mutable: boolean;
+}
+
+/** What `runtime()` functions add to an artifact */
+export interface RuntimeTables {
+  readonly functions?: FunctionArtifact[] | undefined;
+  readonly cells?: CellArtifact[] | undefined;
+  readonly heap?: SurfaceNode[] | undefined;
+  /** Functions to call once attached, in order */
+  readonly inits?: number[] | undefined;
+}
+
+export interface TextureViewArtifact {
+  readonly texture: number;
+  readonly descriptor: GPUTextureViewDescriptor;
+}
 
 export const ARTIFACT_VERSION = 1;
 
-export interface Artifact extends Omit<Tables, 'codecs' | 'shaders'> {
+export interface Artifact extends Omit<Tables, 'codecs' | 'shaders'>, RuntimeTables {
   readonly version: typeof ARTIFACT_VERSION;
   readonly shaders: string[];
   readonly schemas: SchemaArtifact[];
@@ -223,11 +272,19 @@ export interface Tables {
   readonly computePipelines: ComputePipelineArtifact[];
   readonly guardedPipelines: GuardedPipelineArtifact[];
   readonly renderPipelines: RenderPipelineArtifact[];
+  readonly textures?: GPUTextureDescriptor[] | undefined;
+  readonly textureViews?: TextureViewArtifact[] | undefined;
 }
 
 /** Looks up runtime objects for table entries, used by the generated code that rebuilds the returned value */
 export interface AttachContext {
   codec(id: number): Codec;
+  /** A codec that can be called as its schema can, for the schema type `key` */
+  schema(id: number, key: string): Codec;
+  vector(type: string, values: number[]): unknown;
+  readonly root: unknown;
+  texture(id: number): unknown;
+  textureView(id: number): unknown;
   /** The codec of `length` elements of a runtime-sized array codec, as `d.arrayOf(T)(length)` */
   arrayOf(id: number): (length: number) => Codec;
   buffer(id: number): unknown;

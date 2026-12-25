@@ -202,7 +202,16 @@ export function createRecordingDevice(features: Set<string> = new Set()): GPUDev
     },
     createSampler: (desc: GPUSamplerDescriptor = {}) =>
       record('sampler', desc, { label: desc.label ?? '' }),
-    createTexture: () => notAtBuildTime('Creating textures'),
+    createTexture: (desc: GPUTextureDescriptor) => {
+      const texture: object = record('texture', desc, {
+        label: desc.label ?? '',
+        format: desc.format,
+        createView: (viewDesc: GPUTextureViewDescriptor = {}) =>
+          record('textureView', { texture, desc: viewDesc }, { label: viewDesc.label ?? '' }),
+        destroy() {},
+      });
+      return texture;
+    },
     createQuerySet: () => notAtBuildTime('Creating query sets'),
     createCommandEncoder: () => notAtBuildTime('Encoding GPU commands'),
     createRenderBundleEncoder: () => notAtBuildTime('Encoding render bundles'),

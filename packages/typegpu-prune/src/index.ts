@@ -1,5 +1,7 @@
 import { tgpu, type TgpuRoot } from 'typegpu';
 
+export { runtime, type RuntimeMarker } from './runtimeFunction.ts';
+
 export interface PrecompileOptions {
   /**
    * GPU features the build-time root reports as enabled. Shaders get an `enable` directive
