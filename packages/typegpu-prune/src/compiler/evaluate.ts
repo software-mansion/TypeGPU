@@ -12,7 +12,7 @@ import { dirname, extname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createTypegpuTransform } from 'unplugin-typegpu';
 import typegpuPlugin from 'unplugin-typegpu/esbuild';
-import { markRuntimeFunctions, usesRuntime } from './markRuntime.ts';
+import { markRuntimeFunctions, mayHaveRuntimeFunctions, usesTypegpu } from './markRuntime.ts';
 import type { SerializeResult } from './serialize.ts';
 import type { Options as TypegpuOptions } from 'unplugin-typegpu';
 
@@ -56,15 +56,21 @@ function resolveFromUserFile(arrowFile: string, userDir: string): Plugin {
 /** Instruments modules with `runtime()` functions. Takes over from unplugin-typegpu in those, so it runs that too */
 export function runtimeFunctions(typegpuOptions?: TypegpuOptions): Plugin {
   const transform = createTypegpuTransform(typegpuOptions);
+  const usage = new Map<string, Promise<boolean>>();
   return {
     name: 'typegpu-prune:runtime-functions',
     setup(ctx) {
       ctx.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (args) => {
         const code = await readFile(args.path, 'utf8');
-        if (!usesRuntime(code)) {
+        if (!mayHaveRuntimeFunctions(code)) {
           return undefined;
         }
         const marked = await markRuntimeFunctions(code, args.path, {
+          usesTypegpu(path) {
+            const known = usage.get(path) ?? readFile(path, 'utf8').then(usesTypegpu, () => false);
+            usage.set(path, known);
+            return known;
+          },
           async resolve(source) {
             if (/^typegpu(\/.*)?$/.test(source)) {
               return undefined;

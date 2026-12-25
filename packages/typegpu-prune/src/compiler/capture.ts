@@ -361,10 +361,11 @@ class Capturer {
       typeof value === 'function' &&
       source.import &&
       !/^typegpu(\/|$)/.test(source.import.source) &&
+      !source.import.gpu &&
       !metaOf(value) &&
       !d.isData(value)
     ) {
-      return { kind: 'import', ...source.import };
+      return { kind: 'import', source: source.import.source, name: source.import.name };
     }
     return this.surface(value, path, true);
   }

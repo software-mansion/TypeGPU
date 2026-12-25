@@ -62,6 +62,22 @@ ${body}
     ).rejects.toThrow(/root\.createComputePipeline isn't available at runtime/);
   });
 
+  it("rejects 'this' of the function around, which isn't there at runtime", async () => {
+    await expect(
+      transform(`function make(this: { x: number }) { return runtime(() => this.x); }
+        return { run: make.call({ x: 1 }) };`),
+    ).rejects.toThrow(/'this' of the function around it can't be used in runtime functions/);
+    const own = 'return { run: runtime(() => ({ a: 1, b() { return (() => this.a)(); } })) };';
+    await expect(transform(own)).resolves.toBeDefined();
+  });
+
+  it('lets runtime functions be called at build time too', async () => {
+    const result = await transform(`
+      const double = (n: number) => ({ get: () => n * 2 });
+      return { double: runtime(double), four: runtime(double)(4) };`);
+    expect(result?.code).toContain('() => (4 * (2))');
+  });
+
   it('rejects syntax without an IR, pointing at it', async () => {
     await expect(transform('return { run: runtime(function* () { yield 1; }) };')).rejects.toThrow(
       /Generators can't be used in runtime functions/,

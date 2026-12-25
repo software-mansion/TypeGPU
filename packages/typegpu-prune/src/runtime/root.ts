@@ -336,6 +336,10 @@ export class PrunedTextureView {
     this.descriptor = descriptor;
   }
 
+  get size(): readonly number[] {
+    return this.texture.props.size;
+  }
+
   $name(_label: string): this {
     return this;
   }
