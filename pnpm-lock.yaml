@@ -747,6 +747,10 @@ importers:
     publishDirectory: dist
 
   packages/typegpu-algorithm:
+    dependencies:
+      '@typegpu/prune':
+        specifier: workspace:^
+        version: link:../typegpu-prune
     devDependencies:
       '@typegpu/tgpu-dev-cli':
         specifier: workspace:*
@@ -897,6 +901,10 @@ importers:
     publishDirectory: dist
 
   packages/typegpu-noise:
+    dependencies:
+      '@typegpu/prune':
+        specifier: workspace:^
+        version: link:../typegpu-prune
     devDependencies:
       '@typegpu/tgpu-dev-cli':
         specifier: workspace:*
@@ -948,6 +956,12 @@ importers:
         specifier: workspace:^
         version: link:../unplugin-typegpu
     devDependencies:
+      '@typegpu/algorithm':
+        specifier: workspace:*
+        version: link:../typegpu-algorithm
+      '@typegpu/noise':
+        specifier: workspace:*
+        version: link:../typegpu-noise
       '@typegpu/tgpu-dev-cli':
         specifier: workspace:*
         version: link:../tgpu-dev-cli
@@ -966,6 +980,9 @@ importers:
       typegpu:
         specifier: workspace:*
         version: link:../typegpu
+      typegpu-testing-utility:
+        specifier: workspace:*
+        version: link:../typegpu-testing-utility
       typescript:
         specifier: npm:tsover@^6.0.2
         version: tsover@6.0.2

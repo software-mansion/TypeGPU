@@ -37,6 +37,9 @@
     "test:gpu": "vitest run --config vitest.gpu.config.mts",
     "prepublishOnly": "tgpu-dev-cli prepack"
   },
+  "dependencies": {
+    "@typegpu/prune": "workspace:^"
+  },
   "devDependencies": {
     "@typegpu/tgpu-dev-cli": "workspace:*",
     "@webgpu/types": "catalog:types",

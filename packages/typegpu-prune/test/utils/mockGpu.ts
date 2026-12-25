@@ -35,6 +35,7 @@ const limits = {
   maxComputeWorkgroupSizeY: 256,
   maxComputeWorkgroupSizeZ: 64,
   maxComputeInvocationsPerWorkgroup: 256,
+  maxComputeWorkgroupStorageSize: 16384,
   maxSampledTexturesPerShaderStage: 16,
   maxSamplersPerShaderStage: 16,
   maxStorageTexturesPerShaderStage: 4,

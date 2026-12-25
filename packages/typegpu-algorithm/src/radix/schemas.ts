@@ -19,6 +19,12 @@ export const shiftLayout = tgpu.bindGroupLayout({
 
 export const wgHist = tgpu.workgroupVar(d.arrayOf(d.atomic(d.u32), RADIX_SIZE));
 
+/** The number of tiles, worked out from the histogram, which has `RADIX_SIZE` counters for each */
+export function tileCount(): number {
+  'use gpu';
+  return histLayout.$.hist.length >>> RADIX_BITS;
+}
+
 export function makeDigitFn(key: (v: number) => number) {
   return function digit(v: number, shift: number): number {
     'use gpu';

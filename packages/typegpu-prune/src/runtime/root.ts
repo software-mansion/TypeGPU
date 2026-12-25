@@ -73,9 +73,10 @@ export class PrunedBuffer {
       this.#raw = this.root.device.createBuffer({
         size: this.dataType.size,
         usage: this.#flags,
-        mappedAtCreation: initial !== undefined,
+        // As in TypeGPU, there's nothing to write for a zero, which buffers start with
+        mappedAtCreation: !!initial,
       });
-      if (initial !== undefined) {
+      if (initial) {
         const mapped = this.#raw.getMappedRange();
         if (isBufferSource(initial)) {
           new Uint8Array(mapped).set(toBytes(initial));

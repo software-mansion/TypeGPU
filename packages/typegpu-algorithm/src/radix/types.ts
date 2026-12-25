@@ -1,10 +1,7 @@
 import type { d, StorageFlag, TgpuBuffer } from 'typegpu';
 import type { RadixKeyType, SortDirection } from './schemas.ts';
 
-export interface RadixSorterOptions<
-  TKey extends RadixKeyType = RadixKeyType,
-  TValue extends d.AnyWgslData = d.AnyWgslData,
-> {
+interface RadixSortOrder {
   /** Sort order. Defaults to `'ascending'` */
   direction?: SortDirection;
   /**
@@ -25,17 +22,40 @@ export interface RadixSorterOptions<
    * map of the key type. Composes with `direction` and `keyBits`
    */
   key?: (key: number) => number;
+}
+
+/** The buffers of a sorter other than the one with keys */
+export interface RadixSorterBuffers<
+  TKey extends RadixKeyType = RadixKeyType,
+  TValue extends d.AnyWgslData = d.AnyWgslData,
+> {
   /**
    * Payload buffer reordered alongside the keys, e.g. indices into another data structure.
    * Must have the same element count as the key buffer.
    */
-  values?: TgpuBuffer<d.WgslArray<TValue>> & StorageFlag;
+  values?: (TgpuBuffer<d.WgslArray<TValue>> & StorageFlag) | undefined;
   /**
    * Buffers receiving the sorted keys and values, leaving the inputs untouched. Defaults
    * to sorting in place. `values` requires `out.values` and vice versa.
    */
-  out?: {
-    keys: TgpuBuffer<d.WgslArray<TKey>> & StorageFlag;
-    values?: TgpuBuffer<d.WgslArray<TValue>> & StorageFlag;
-  };
+  out?:
+    | {
+        keys: TgpuBuffer<d.WgslArray<TKey>> & StorageFlag;
+        values?: (TgpuBuffer<d.WgslArray<TValue>> & StorageFlag) | undefined;
+      }
+    | undefined;
+}
+
+export interface RadixSorterOptions<
+  TKey extends RadixKeyType = RadixKeyType,
+  TValue extends d.AnyWgslData = d.AnyWgslData,
+>
+  extends RadixSortOrder, RadixSorterBuffers<TKey, TValue> {}
+
+/** What a sorter is made for before there are any buffers */
+export interface RadixSorterShape<
+  TValue extends d.AnyWgslData = d.AnyWgslData,
+> extends RadixSortOrder {
+  /** Type of the payload elements, when there are any */
+  values?: TValue | undefined;
 }
