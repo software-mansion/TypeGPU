@@ -137,6 +137,29 @@ prefixScan(root, buffer, { operation: std.add, identityElement: 0 }); // in plac
 const total = reduce(root, buffer, { operation: std.max, identityElement: -1e30 }); // caller owns
 ```
 
+## Sizes known only at runtime, and precompiling
+
+Everything above takes a type wherever it takes a buffer, and then returns a function that takes
+the buffers. Shaders are made once, for buffers of any size:
+
+```ts
+const createSorter = createRadixSorter(root, d.u32, { values: d.vec2f, keyBits: 16 });
+const sorter = createSorter(keys, { values });
+
+const sum = reduce(root, d.f32, { operation: std.add, identityElement: 0 });
+const total = sum(buffer);
+```
+
+Such functions, as well as sorters and plans of buffers created in the arrow, can be returned from
+`precompile()` of `@typegpu/prune`:
+
+```ts
+const gpu = precompile((root) => {
+  const keys = root.createBuffer(d.arrayOf(d.u32, 4096)).$usage('storage');
+  return { keys, sorter: createRadixSorter(root, keys) };
+});
+```
+
 ## Composing with your own passes
 
 Every `run()`, on sorters and scan plans alike, accepts an `encoder` or `pass`

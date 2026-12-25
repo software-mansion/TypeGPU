@@ -41,9 +41,31 @@ const blur = createBlur({ root, radius: 4 });                       // the same 
 - Functions imported from modules that don't use TypeGPU stay imports.
 - Textures and texture views can be created in the arrow, and are created again at runtime.
 
+- A runtime function can be called in the arrow too. It runs at build time then, and the functions,
+  getters and setters it makes are ones for runtime, as if each was marked.
+- Module-level state is shared within one `precompile()` only, and per root.
+
+## What porting `@typegpu/algorithm` and `@typegpu/noise` showed
+
+- When all arguments are known in the arrow, signatures don't change. Methods are wrapped in
+  `runtime()`, and first dispatches in `runtime.init()`.
+- When a buffer or a size is known only at runtime, something has to be called at build time without
+  it. There, passing a type in place of a buffer returns `runtime((buffer) => ...)`. That's
+  currying, and the one part of the split that stays.
+- What such a function gets can't be baked into WGSL. Sizes are read with `arrayLength()`, and yes/no
+  choices become a pipeline each.
+- Whatever is called in the arrow decides at build time. Limits of the device are the defaults of
+  the spec then, so a choice based on them can differ from what full TypeGPU would do.
+- Runtime functions capture whole variables. Take the layouts out of an object that also has GPU
+  functions before using them, and call `d.arrayOf(T)` outside when `T` may be `undefined`.
+
 ## Trying it out
 
 Fixtures are in `test/fixtures/runtime/`. `runBoth()` (`test/utils/runBoth.ts`) runs an app on full
 TypeGPU and precompiled on a mock GPU, to compare the work both do.
 
     npx vitest run --project '*prune*' packages/typegpu-prune/test/runtimeFunctions.test.ts
+
+Ecosystem packages are compared the same way in `test/ecosystem.test.ts`, and on a real GPU with
+
+    pnpm --filter @typegpu/prune test:gpu
