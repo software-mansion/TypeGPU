@@ -29,7 +29,7 @@ export interface PipelineHost {
 type BindGroupLike = PrunedBindGroup | GPUBindGroup;
 
 /** A raw pipeline shared by every pipeline derived with `.with()`, and its pending async creation */
-interface PipelineCache<T> {
+export interface PipelineCache<T> {
   raw?: T;
   pending?: Promise<void> | undefined;
 }

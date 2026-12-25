@@ -135,6 +135,31 @@ export class PrunedBuffer {
   }
 }
 
+/** What `root.createUniform()` and the like return: a buffer to be used in one way */
+export class PrunedBufferBinding {
+  readonly buffer: PrunedBuffer;
+
+  constructor(buffer: PrunedBuffer) {
+    this.buffer = buffer;
+  }
+
+  $name(_label: string): this {
+    return this;
+  }
+
+  unwrap(): GPUBuffer {
+    return this.buffer.unwrap();
+  }
+
+  write(data: unknown): void {
+    this.buffer.write(data);
+  }
+
+  read(): Promise<unknown> {
+    return this.buffer.read();
+  }
+}
+
 function toBytes(data: ArrayBuffer | ArrayBufferView): Uint8Array {
   return data instanceof ArrayBuffer
     ? new Uint8Array(data)
@@ -294,6 +319,11 @@ export class PrunedTexture {
   }
 }
 
+/** As `isTexture` of `typegpu`, which runtime functions importing it get instead */
+export function isTexture(value: unknown): value is PrunedTexture {
+  return value instanceof PrunedTexture;
+}
+
 /** A view of a `PrunedTexture`, created once it is first bound or attached */
 export class PrunedTextureView {
   readonly resourceType = 'texture-view';
@@ -331,7 +361,7 @@ function textureEntryView(texture: PrunedTexture, entry: GPUBindGroupLayoutEntry
 }
 
 function toResource(value: unknown, entry?: GPUBindGroupLayoutEntry): GPUBindingResource {
-  if (value instanceof PrunedBuffer) {
+  if (value instanceof PrunedBuffer || value instanceof PrunedBufferBinding) {
     return { buffer: value.unwrap() };
   }
   if (isGPUBuffer(value)) {
@@ -552,16 +582,16 @@ export class PrunedRoot {
     return new PrunedBuffer(this, dataType, initial);
   }
 
-  createUniform(dataType: Codec, initial?: unknown): PrunedBuffer {
-    return this.createBuffer(dataType, initial).$usage('uniform');
+  createUniform(dataType: Codec, initial?: unknown): PrunedBufferBinding {
+    return new PrunedBufferBinding(this.createBuffer(dataType, initial).$usage('uniform'));
   }
 
-  createMutable(dataType: Codec, initial?: unknown): PrunedBuffer {
-    return this.createBuffer(dataType, initial).$usage('storage');
+  createMutable(dataType: Codec, initial?: unknown): PrunedBufferBinding {
+    return new PrunedBufferBinding(this.createBuffer(dataType, initial).$usage('storage'));
   }
 
-  createReadonly(dataType: Codec, initial?: unknown): PrunedBuffer {
-    return this.createBuffer(dataType, initial).$usage('storage');
+  createReadonly(dataType: Codec, initial?: unknown): PrunedBufferBinding {
+    return new PrunedBufferBinding(this.createBuffer(dataType, initial).$usage('storage'));
   }
 
   /** As `root.createTexture()` in TypeGPU */

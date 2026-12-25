@@ -39,7 +39,8 @@ export function describeGpuWork(log: LogEntry[]) {
       case 'buffer':
         return `buffer(${desc.size}, ${desc.usage}, ${hash((contents.get(entry.id) ?? []).join(','))})`;
       case 'shaderModule':
-        return `shader(${hash((desc.code as string).replace(/\s+/g, ''))})`;
+        // Comments and whitespace are what minifying shaders drops
+        return `shader(${hash((desc.code as string).replace(/\/\/.*$/gm, '').replace(/\s+/g, ''))})`;
       case 'bindGroupLayout':
         return `layout(${JSON.stringify(desc.entries)})`;
       case 'pipelineLayout':

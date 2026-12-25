@@ -69,7 +69,16 @@ export interface RuntimeMarker {
   init(fn: () => void): void;
 }
 
-export const runtime: RuntimeMarker = /*#__PURE__*/ Object.assign(<T>(fn: T): T => fn, {
+function mark<T extends AnyFunction>(fn: T): T {
+  // Functions declared elsewhere, as in `runtime(run)`, weren't known to be marked
+  const meta = metaOf(fn);
+  if (meta) {
+    meta.explicit = true;
+  }
+  return fn;
+}
+
+export const runtime: RuntimeMarker = /*#__PURE__*/ Object.assign(mark, {
   init(fn: () => void) {
     const inits = registry.__TYPEGPU_PRUNE_INIT__;
     if (inits) {
