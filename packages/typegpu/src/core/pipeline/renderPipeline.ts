@@ -843,9 +843,10 @@ class RenderPipelineCore implements SelfResolvable {
     this.#latestAutoVertexIn = undefined;
     this.#latestAutoFragmentOut = undefined;
 
+    const fragmentIn = (fragment as TgpuFragmentFn | undefined)?.shell?.in;
     const locations = matchUpVaryingLocations(
       (vertex as TgpuVertexFn | undefined)?.shell?.out,
-      (fragment as TgpuFragmentFn | undefined)?.shell?.in,
+      fragmentIn,
       getName(vertex) ?? '<unnamed>',
       getName(fragment) ?? '<unnamed>',
     );
@@ -860,7 +861,7 @@ class RenderPipelineCore implements SelfResolvable {
               formatToWGSLType[value.format],
             ]),
           );
-          const autoFn = new AutoVertexFn(vertex, defaultAttribData, locations);
+          const autoFn = new AutoVertexFn(vertex, defaultAttribData, locations, fragmentIn);
           ctx.resolve(autoFn);
           this.#latestAutoVertexIn = autoFn.autoIn.completeStruct.propTypes;
           vertexOut = autoFn.autoOut.completeStruct;

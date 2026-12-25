@@ -1066,7 +1066,52 @@ describe('root.createRenderPipeline', () => {
     });
 
     expectTypeOf(pipeline).toEqualTypeOf<TgpuRenderPipeline<d.Vec4f>>();
-    expect(tgpu.resolve([pipeline]).match(/@location\(0\) roughness: f32/g)).toHaveLength(2);
+    const resolved = tgpu.resolve([pipeline]);
+    expect(resolved.match(/@location\(0\) roughness: f32/g)).toHaveLength(2);
+    expect(resolved).toMatchInlineSnapshot(`
+      "struct VertexOut {
+        @builtin(position) position: vec4f,
+        @location(0) roughness: f32,
+      }
+
+      struct VertexIn {
+        @location(0) position: vec3f,
+        @location(1) roughness: f32,
+      }
+
+      @vertex fn vertex(_arg_0: VertexIn) -> VertexOut {
+        return VertexOut(vec4f(_arg_0.position, 1f), _arg_0.roughness);
+      }
+
+      struct fragment_Input {
+        @location(0) roughness: f32,
+      }
+
+      @fragment fn fragment(_arg_0: fragment_Input) -> @location(0) vec4f {
+        return vec4f(_arg_0.roughness, 0f, 0f, 1f);
+      }"
+    `);
+  });
+
+  it('uses the shelled fragment input type for a scalar vertex literal', ({ root }) => {
+    const fragment = tgpu.fragmentFn({ in: { roughness: d.f32 }, out: d.vec4f })(({
+      roughness,
+    }) => {
+      'use gpu';
+      return d.vec4f(roughness);
+    });
+
+    const pipeline = root.createRenderPipeline({
+      vertex: () => {
+        'use gpu';
+        return { $position: d.vec4f(), roughness: 0 };
+      },
+      fragment,
+      targets: { format: 'rgba8unorm' },
+    });
+
+    const resolved = tgpu.resolve([pipeline]);
+    expect(resolved.match(/@location\(0\) roughness: f32/g)).toHaveLength(2);
   });
 
   it('requires a matching scalar output for a shelled fragment input', ({ root }) => {
