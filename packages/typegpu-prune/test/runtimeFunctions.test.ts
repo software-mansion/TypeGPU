@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import { fileURLToPath } from 'node:url';
+import { transformPrecompile } from '../src/compiler/transform.ts';
+import { runBoth } from './utils/runBoth.ts';
+
+describe('a module that is a single function', async () => {
+  const { dev, pruned } = await runBoth('runtime/blur/index.ts');
+
+  it('drops TypeGPU from the bundle', () => {
+    expect(pruned.code).not.toContain('typegpu/src');
+  });
+
+  it('gives the same result, and does the same work', () => {
+    expect(pruned.result).toStrictEqual({
+      stats: { warm: true, sizes: [100, 1000] },
+      radius: 8,
+      results: [1, 2, 3],
+    });
+    expect(pruned.result).toStrictEqual(dev.result);
+    expect(pruned.work).toStrictEqual(dev.work);
+    expect(pruned.writes).toStrictEqual(dev.writes);
+  });
+});
+
+describe('closures', async () => {
+  const { dev, pruned } = await runBoth('runtime/semantics/index.ts');
+
+  it('behave as they do without precompiling', () => {
+    expect(pruned.code).not.toContain('typegpu/src');
+    expect(pruned.result).toStrictEqual(dev.result);
+  });
+
+  it('keep variables of each scope apart, and shared ones shared', () => {
+    expect(pruned.result).toMatchObject({ counters: [12, 21], log: ['a', 'b'] });
+  });
+});
+
+describe('diagnostics', () => {
+  const filename = fileURLToPath(new URL('./fixtures/inline.ts', import.meta.url));
+  const transform = (body: string) =>
+    transformPrecompile(
+      `import { d, std, tgpu } from 'typegpu';
+import { precompile, runtime } from '@typegpu/prune';
+export const gpu = precompile((root) => {
+${body}
+});`,
+      filename,
+    );
+
+  it('names what a function captures that has no place at runtime', async () => {
+    await expect(
+      transform('const f = tgpu.fn([], d.f32)(() => 1); return { run: runtime(() => f()) };'),
+    ).rejects.toThrow(/'f': this function can't be used at runtime/);
+    await expect(transform('return { run: runtime(() => std.max(1, 2)) };')).rejects.toThrow(
+      /'std\.max': this function can't be used at runtime/,
+    );
+  });
+
+  it('rejects creating pipelines at runtime', async () => {
+    await expect(
+      transform('return { run: runtime(() => root.createComputePipeline({} as never)) };'),
+    ).rejects.toThrow(/root\.createComputePipeline isn't available at runtime/);
+  });
+
+  it('rejects syntax without an IR, pointing at it', async () => {
+    await expect(transform('return { run: runtime(function* () { yield 1; }) };')).rejects.toThrow(
+      /Generators can't be used in runtime functions/,
+    );
+  });
+
+  it('rejects returning functions that are not marked', async () => {
+    await expect(transform('runtime(() => {}); return { run: () => 1 };')).rejects.toThrow(
+      /result\.run: functions can't be returned from precompile\(\) unless they are marked/,
+    );
+  });
+
+  it('evaluates schemas at build time, but for lengths known at runtime', async () => {
+    const result = await transform(`
+      const T = d.struct({ a: d.vec3f });
+      return { make: runtime((n: number) => [d.arrayOf(T, 4), d.arrayOf(T, n), d.sizeOf(T)]) };`);
+    expect(result?.code).toContain('return [__r0, __r1(n), 16]'.replace('return ', ''));
+  });
+});

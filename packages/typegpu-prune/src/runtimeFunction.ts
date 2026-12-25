@@ -1,0 +1,81 @@
+/**
+ * `runtime()` marks functions that `precompile()` leaves for runtime. When a build evaluates an
+ * arrow, the functions it is called with were given their IR and captures by `markRuntime.ts`.
+ */
+
+import type { Func } from './ir/nodes.ts';
+
+export interface CaptureSource {
+  /** Reads the value the variable has now */
+  value(): unknown;
+  /** An object unique to the variable, for variables that change. Tells apart scopes entered many times */
+  cell?(): object;
+  /** Whether the function assigns the variable */
+  writes?: boolean;
+  /** Where the value was imported from, with `source` resolved to a path */
+  import?: { source: string; name: string };
+}
+
+export interface RuntimeFunctionMeta {
+  location: string;
+  /** Marked with `runtime()`, not just instrumented since a runtime function may call it */
+  explicit: boolean;
+  ir?: Func;
+  /** Why there is no IR */
+  error?: string;
+  captures: Record<string, CaptureSource>;
+}
+
+/** On `globalThis`, as instrumented code and what captures it can come from different bundles */
+interface Registry {
+  __TYPEGPU_PRUNE_FUNCTIONS__?: WeakMap<object, RuntimeFunctionMeta> | undefined;
+  /** Functions given to `runtime.init()` while capturing */
+  __TYPEGPU_PRUNE_INIT__?: (() => void)[] | undefined;
+}
+const registry = globalThis as Registry;
+
+export function metaOf(fn: object): RuntimeFunctionMeta | undefined {
+  return registry.__TYPEGPU_PRUNE_FUNCTIONS__?.get(fn);
+}
+
+/** Collects what `runtime.init()` is given instead of running it, until `stop()` is called */
+export function collectInits(): { inits: (() => void)[]; stop(): void } {
+  const previous = registry.__TYPEGPU_PRUNE_INIT__;
+  const inits: (() => void)[] = [];
+  registry.__TYPEGPU_PRUNE_INIT__ = inits;
+  return {
+    inits,
+    stop() {
+      registry.__TYPEGPU_PRUNE_INIT__ = previous;
+    },
+  };
+}
+
+// oxlint-disable-next-line typescript/no-explicit-any -- any function can be marked
+type AnyFunction = (...args: any[]) => any;
+
+export interface RuntimeMarker {
+  /**
+   * Marks a function that runs at runtime. Everything it uses from the outside is worked out at
+   * build time when called within `precompile()`, and shipped along with it: plain values,
+   * objects, pipelines, buffers, schemas and other such functions. Anywhere else, it returns
+   * the function as it is.
+   */
+  <T extends AnyFunction>(fn: T): T;
+  /**
+   * Runs a function once the resources around it exist: when a precompiled result is attached
+   * to a root, or right away outside of `precompile()`.
+   */
+  init(fn: () => void): void;
+}
+
+export const runtime: RuntimeMarker = /*#__PURE__*/ Object.assign(<T>(fn: T): T => fn, {
+  init(fn: () => void) {
+    const inits = registry.__TYPEGPU_PRUNE_INIT__;
+    if (inits) {
+      inits.push(fn);
+    } else {
+      fn();
+    }
+  },
+});
