@@ -1,23 +1,39 @@
 import type { Codec } from '../artifact.ts';
 
-const COMPONENTS = ['x', 'y', 'z', 'w'];
-
-/** The part of TypeGPU's vectors that CPU code of modules needs: components, and being an array */
+/** The part of TypeGPU's vectors that CPU code of modules needs: components, swizzles, and being an array */
 class PrunedVector extends Array<number> {
   // Array methods such as `map` give plain arrays
   static get [Symbol.species]() {
     return Array;
   }
 }
-for (const [idx, name] of COMPONENTS.entries()) {
-  Object.defineProperty(PrunedVector.prototype, name, {
-    get(this: number[]) {
-      return this[idx];
-    },
-    set(this: number[], value: number) {
-      this[idx] = value;
-    },
-  });
+for (const components of ['xyzw', 'rgba']) {
+  const define = (name: string): void => {
+    if (name) {
+      const picked = Array.from(name, (component) => components.indexOf(component));
+      Object.defineProperty(PrunedVector.prototype, name, {
+        get(this: number[] & { kind: string }) {
+          return picked.some((idx) => idx >= this.length)
+            ? undefined
+            : name.length === 1
+              ? this[picked[0] as number]
+              : vector(
+                  `vec${name.length}${this.kind.slice(4)}`,
+                  picked.map((idx) => this[idx] as number),
+                );
+        },
+        ...(name.length === 1 && {
+          set(this: number[], value: number) {
+            this[picked[0] as number] = value;
+          },
+        }),
+      });
+    }
+    if (name.length < 4) {
+      Array.from(components, (component) => define(name + component));
+    }
+  };
+  define('');
 }
 
 function cast(type: string, value: number): number {
@@ -37,7 +53,7 @@ function cast(type: string, value: number): number {
 }
 
 export function vector(type: string, values: number[]): number[] {
-  const result = new PrunedVector();
+  const result = Object.defineProperty(new PrunedVector(), 'kind', { value: type });
   const size = Number(type[3]);
   for (let i = 0; i < size; i++) {
     // No values make zeros, and a single one fills the vector

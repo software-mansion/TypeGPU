@@ -20,6 +20,8 @@ export type Reader = (input: DataView, offset: number, littleEndian?: boolean) =
 export interface Codec {
   readonly size: number;
   readonly align: number;
+  /** For arrays of `u16`, as index buffers are told apart by it */
+  readonly u16?: boolean | undefined;
   readonly write?: Writer | undefined;
   readonly read?: Reader | undefined;
 }

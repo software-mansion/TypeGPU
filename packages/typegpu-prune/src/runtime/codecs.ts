@@ -94,7 +94,8 @@ function elementsCodec(element: Codec, count: number, stride: number, align: num
       Array.from({ length: count }, (_, i) =>
         readElement(input, offset + i * stride, littleEndian),
       ));
-  return { size: count * stride, align, write, read };
+  // Of what is 2 bytes apart, only `u16` can be in an index buffer
+  return { size: count * stride, align, write, read, ...(stride === 2 && { u16: true }) };
 }
 
 function runtimeArrayCodec({ align, runtimeArray }: RuntimeArrayCodecArtifact): RuntimeArrayCodec {

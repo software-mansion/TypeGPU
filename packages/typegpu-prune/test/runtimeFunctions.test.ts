@@ -31,7 +31,12 @@ describe('closures', async () => {
   });
 
   it('keep variables of each scope apart, and shared ones shared', () => {
-    expect(pruned.result).toMatchObject({ counters: [12, 21], log: ['a', 'b'] });
+    expect(pruned.result).toMatchObject({
+      counters: [12, 21],
+      log: ['a', 'b'],
+      swizzled: [[9, 2], [3, 2, 9], 9, 9, 'vec3f', 'vec2f', [2, 50]],
+      destroyed: [false, true, true],
+    });
   });
 });
 
@@ -76,6 +81,14 @@ ${body}
       const double = (n: number) => ({ get: () => n * 2 });
       return { double: runtime(double), four: runtime(double)(4) };`);
     expect(result?.code).toContain('() => (4 * (2))');
+  });
+
+  it('rejects objects with getters, which would be read once', async () => {
+    await expect(
+      transform(
+        'const clock = { get now() { return 1; } }; return { run: runtime(() => clock.now) };',
+      ),
+    ).rejects.toThrow(/now: getters and setters of objects used at runtime are not supported/);
   });
 
   it('rejects syntax without an IR, pointing at it', async () => {

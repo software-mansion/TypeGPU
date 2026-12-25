@@ -87,7 +87,21 @@ const app = precompile((root) => {
     },
   );
 
+  // One vector, whichever function uses it
+  const origin = d.vec3f(1, 2, 3);
+  const move = runtime((x: number) => {
+    origin.x = x;
+  });
+  const swizzled = runtime(() => {
+    const { xy, zyx, x, r, kind } = origin;
+    const copy = origin.xy;
+    copy.x = 50;
+    return [[...xy], [...zyx], x, r, kind, xy.kind, [...copy.yx]];
+  });
+
   return {
+    move,
+    swizzled,
     first,
     second,
     push,
@@ -109,6 +123,16 @@ gpu.first.add();
 gpu.second.add();
 gpu.push('a');
 gpu.push('b');
+gpu.move(9);
+const destroyed = [gpu.buffer.destroyed];
+gpu.buffer.write(1);
+gpu.buffer.destroy();
+destroyed.push(gpu.buffer.destroyed);
+try {
+  gpu.buffer.write(2);
+} catch (error) {
+  destroyed.push((error as Error).message.length > 0);
+}
 
 (globalThis as { result?: unknown }).result = {
   counters: [gpu.first.get(), gpu.second.get()],
@@ -121,4 +145,6 @@ gpu.push('b');
   lookup: [gpu.lookup('double'), gpu.lookup('square')],
   defaults: gpu.defaults,
   halves: gpu.halves(2, 3),
+  swizzled: gpu.swizzled(),
+  destroyed,
 };

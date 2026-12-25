@@ -30,6 +30,7 @@ export class PrunedBuffer {
   #initial: unknown;
   #raw: GPUBuffer | undefined;
   #host: DataView | undefined;
+  #destroyed = false;
 
   constructor(root: PrunedRoot, dataType: Codec, initial?: unknown, flags = COPY_SRC_DST) {
     this.root = root;
@@ -37,13 +38,16 @@ export class PrunedBuffer {
     this.#flags = flags;
     if (isGPUBuffer(initial)) {
       this.#raw = initial;
-    } else {
-      this.#initial = initial;
     }
+    this.#initial = initial;
   }
 
   get size(): number {
     return this.#raw?.size ?? this.dataType.size;
+  }
+
+  get destroyed(): boolean {
+    return this.#destroyed;
   }
 
   $usage(...usages: string[]): this {
@@ -68,6 +72,9 @@ export class PrunedBuffer {
   }
 
   unwrap(): GPUBuffer {
+    if (this.#destroyed) {
+      throw new Error('This buffer has been destroyed');
+    }
     if (!this.#raw) {
       const initial = this.#initial;
       this.#raw = this.root.device.createBuffer({
@@ -122,8 +129,12 @@ export class PrunedBuffer {
   }
 
   destroy(): void {
-    this.#raw?.destroy();
-    this.#raw = undefined;
+    if (!this.#destroyed) {
+      this.#destroyed = true;
+      if (!isGPUBuffer(this.#initial)) {
+        this.#raw?.destroy();
+      }
+    }
   }
 
   #writer() {

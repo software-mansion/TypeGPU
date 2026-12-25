@@ -629,11 +629,15 @@ class Capturer {
       return { kind: 'value', value };
     }
     if (Array.isArray(value) && typeof (value as { kind?: unknown }).kind === 'string') {
-      return {
-        kind: 'vector',
-        type: (value as unknown as { kind: string }).kind,
-        values: Array.from(value as ArrayLike<number | boolean>, Number),
-      };
+      return this.#shared(
+        value,
+        () => ({
+          kind: 'vector',
+          type: (value as unknown as { kind: string }).kind,
+          values: Array.from(value as ArrayLike<number | boolean>, Number),
+        }),
+        () => {},
+      );
     }
     if (Array.isArray(value)) {
       const items: SurfaceNode[] = [];
@@ -723,6 +727,14 @@ class Capturer {
     }
 
     if (isPlainObject(value)) {
+      const accessor = Object.entries(Object.getOwnPropertyDescriptors(value)).find(
+        ([, property]) => property.get || property.set,
+      );
+      if (accessor && inRuntime) {
+        throw new PrecompileError(
+          `${path}.${accessor[0]}: getters and setters of objects used at runtime are not supported yet. Use a method instead.`,
+        );
+      }
       const entries: Record<string, SurfaceNode> = {};
       return this.#shared(
         value,

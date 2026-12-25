@@ -79,7 +79,9 @@ function codec(described: SchemaArtifact): string {
   } catch {
     // Same as above
   }
-  return `{ size: ${described.size}, align: ${described.align}, write: ${write}, read: ${read} }`;
+  const isU16 =
+    described.type === 'array' && described.element.type === 'd' && described.element.key === 'u16';
+  return `{ size: ${described.size}, align: ${described.align}, write: ${write}, read: ${read}${isU16 ? ', u16: true' : ''} }`;
 }
 
 function runtimePipeline({
