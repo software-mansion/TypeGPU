@@ -28,6 +28,8 @@ export interface RuntimeFunctionMeta {
   /** Why there is no IR */
   error?: string;
   captures: Record<string, CaptureSource>;
+  /** What to warn about when anything of the module is kept */
+  notes?: string[];
 }
 
 /** On `globalThis`, as instrumented code and what captures it can come from different bundles */

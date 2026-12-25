@@ -555,4 +555,119 @@ export const app = precompile((root) => create(root));`,
     `export const create = (root) => { const b = root.createBuffer(d.f32); return { get: runtime(() => [typeof b.patch, b.resourceType, b.usableAsUniform]) }; }`,
     `return gpu.get()`,
   ),
+
+  // Code as it comes, and combinations
+  c(
+    'minified code',
+    `export { create } from './dist.js';`,
+    `return [gpu.a(), gpu.b(1, 2), gpu.a(), gpu.c.d()]`,
+    {
+      files: {
+        'dist.js': `import{runtime as e}from"@typegpu/prune";let t=e=>e*2;function n(r){let i=0,a=()=>i++,o={s:3,d(){return t(this.s)}};return{a:e(a),b:e((...e)=>(i+=e.length,i)),c:e((()=>o)),r}}export const create=t=>{const{a:r,b:i,c:a}=n(1);return{a:r,b:i,c:{d:e(()=>a().d())}}};`,
+      },
+    },
+  ),
+  c(
+    'no semicolons',
+    `export const create = (root) => {
+  let f = () => 1
+  let o = { m() { return f() } }
+  const g = runtime(() => f() + o.m())
+  f = () => 10
+  o = { m() { return 5 } }
+  return { g, set: runtime((x) => { f = () => x }) }
+}`,
+    `const before = gpu.g(); gpu.set(7); return [before, gpu.g()]`,
+  ),
+  c(
+    'functions as keys, and compared',
+    `export const create = (root) => { const a = runtime(() => 1); const b = runtime(() => 2); const names = new Map([[a, 'a'], [b, 'b']]); return { a, again: a, b, name: runtime((f) => names.get(f)) }; }`,
+    `return [gpu.a === gpu.again, gpu.name(gpu.a), gpu.name(gpu.b)]`,
+  ),
+  c(
+    'cycles through functions, maps and frozen objects',
+    `export const create = (root) => { const node = { name: 'n' }; node.child = Object.freeze({ parent: node, me: runtime(() => node.child) }); const m = new Map([['node', node]]); node.list = [node.child, , node]; return { node, get: runtime(() => m.get('node') === node) }; }`,
+    `const { node } = gpu; return [node.child.me() === node.child, node.child.parent === node, Object.isFrozen(node.child), gpu.get(), 1 in node.list, node.list[2] === node]`,
+  ),
+  c(
+    'a map that contains itself',
+    `export const create = (root) => { const m = new Map(); m.set('me', m); return { get: runtime(() => m.get('me') === m) }; }`,
+    `return gpu.get()`,
+  ),
+  c(
+    'a parameter taken apart, that changes',
+    `const make = ({ n, ...rest }, [k] = [1]) => { n += k; return { add: runtime(() => (n += k)), rest: runtime(() => rest) }; }; export const create = (root) => make({ n: 1, z: 2 })`,
+    `gpu.add(); return [gpu.add(), gpu.rest()]`,
+  ),
+  c(
+    'a function that calls itself by its own name',
+    `export const create = (root) => ({ sum: runtime(function sum(n) { return n ? n + sum(n - 1) : 0; }) })`,
+    `return gpu.sum(4)`,
+  ),
+  c(
+    'methods with a state',
+    `export const create = (root) => { const o = { n: 1, add(by = this.n) { this.n += by; return this; } }; return { add: runtime(() => o.add().add(3).n), get: runtime(() => o.n) }; }`,
+    `gpu.add(); return [gpu.add(), gpu.get()]`,
+  ),
+  c(
+    'a method replaced by a spread',
+    `import { other } from './other.ts'; export const create = (root) => { const o = { run() { return 'own'; }, ...other }; return { run: runtime(() => o.run()) }; }`,
+    `return gpu.run()`,
+    { files: { 'other.ts': `export const other = { run: () => 'other' };` } },
+  ),
+  c(
+    'text with everything in it',
+    `export const create = (root) => { const s = '\\u2028\\ud800 </script> \${a} \\\\ \` "\\''; return { get: runtime(() => [s, '\\u2028\\ud800 </script> \${a} \\\\ \` "\\'', \`\\u2028\\ud800 \\\${a} \\\\ \\\`\`]) }; }`,
+    `return gpu.get()`,
+  ),
+  c(
+    'schemas from typegpu/data',
+    `import { vec2f, struct } from 'typegpu/data'; import * as data from 'typegpu/data'; export const create = (root) => { const { vec3f } = data; const T = struct({ v: vec2f }); return { get: runtime(() => [...vec2f(1), ...vec3f(2), ...data.vec4f(3), ...T().v, data.sizeOf(T)]) }; }`,
+    `return gpu.get()`,
+  ),
+  c(
+    'tgpu in a runtime function',
+    `export const create = (root) => ({ get: runtime(() => typeof tgpu.bindGroupLayout({ a: { uniform: d.f32 } })) })`,
+    `return gpu.get()`,
+  ),
+  c(
+    'an object of a module, changed at runtime',
+    `const cache = new Map(); export const create = (root) => ({ get: runtime((k) => { if (!cache.has(k)) cache.set(k, cache.size); return cache.get(k); }) })`,
+    `const other = app(await init()); gpu.get('a'); return [gpu.get('b'), other.get('b')]`,
+  ),
+  c(
+    'a label',
+    `export const create = (root) => ({ get: runtime(() => { outer: for (const a of [1, 2]) { for (const b of [1, 2]) { if (b === 2) continue outer; } } return 1; }) })`,
+    `return gpu.get()`,
+  ),
+  c(
+    'import.meta',
+    `export const create = (root) => ({ get: runtime(() => typeof import.meta.url) })`,
+    `return gpu.get()`,
+  ),
+  c(
+    'runtime.init() in the order given, each once',
+    `export const create = (root) => { const log = []; runtime.init(() => log.push('a')); log.push('arrow'); runtime.init(() => log.push('b')); return { log: runtime(() => log) }; }`,
+    `app(root); return gpu.log()`,
+  ),
+  c(
+    'a value changed by a swizzle of itself',
+    `export const create = (root) => { const v = d.vec3f(1, 2, 3); return { get: runtime(() => { v.xy = v.yx; v.zx = d.vec2f(7, 8); const copy = v.xyz; copy.x = 0; return [...v]; }) }; }`,
+    `return gpu.get()`,
+  ),
+  c(
+    'array methods of vectors',
+    `export const create = (root) => { const v = d.vec3f(1, 2, 3); return { get: runtime(() => { const [a, ...rest] = v; return [a, rest, v.indexOf(2), v.reduce((x, y) => x + y), [...v.map((x) => x * 2)], [...v.entries()], v.join('-'), Array.isArray(v), Math.max(...v)]; }) }; }`,
+    `return gpu.get()`,
+  ),
+  c(
+    'operators of integer vectors',
+    `export const create = (root) => { const a = d.vec2u(1, 7); const b = d.vec2i(-7, 7); return { get: runtime(() => [a.sub(2), a.mul(d.vec2u(3)), a.div(2), a.mod(4), b.div(2), b.mod(4), a.bitShiftLeft(d.vec2u(2)), b.mul(1.5)].map((v) => [...v])) }; }`,
+    `return gpu.get()`,
+  ),
+  c(
+    'a buffer of structs written at runtime',
+    `export const create = (root) => { const T = d.struct({ p: d.vec3f, n: d.arrayOf(d.u32, 2) }); return { make: runtime((n) => { const b = root.createBuffer(d.arrayOf(T, n)); b.write(Array.from({ length: n }, (_, i) => T({ p: d.vec3f(i), n: [i, 2] }))); return root.unwrap(b).size; }) }; }`,
+    `return gpu.make(3)`,
+  ),
 ];

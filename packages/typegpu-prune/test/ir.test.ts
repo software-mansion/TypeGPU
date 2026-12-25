@@ -24,6 +24,15 @@ function roundTrip(code: string): string | undefined {
 }
 
 describe('the IR of functions', () => {
+  it('prints code that survives being saved', () => {
+    const printed = printFunction(
+      toIR('() => `\\ud800 \\u2028 \u{1f600}` + "\\ud800"').ir,
+      (name) => name,
+    );
+    expect(printed.isWellFormed()).toBe(true);
+    expect((0, eval)(`(${printed})()`)).toBe('\ud800 \u2028 \u{1f600}\ud800');
+  });
+
   it.each([
     '() => [1, , 2, ,]',
     '() => [,]',
@@ -58,7 +67,7 @@ describe('the IR of functions', () => {
     ['() => this.a', "'this' of a function around"],
     ['() => () => arguments', "'arguments' of a function around"],
     ['() => eval("a")', 'eval()'],
-    ['() => { enum A { B } }', 'TSEnumDeclaration'],
+    ['() => { enum A { B } }', 'Enums declared inside'],
     ["() => { 'use gpu'; }", "Functions with the 'use gpu' directive"],
   ])('rejects %s', (code, message) => {
     expect(() => toIR(code)).toThrow(message);

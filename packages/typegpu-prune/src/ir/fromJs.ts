@@ -289,6 +289,12 @@ export function functionToIR(
         return func(node);
       case 'AwaitExpression':
         return [J.await, expr(node.argument)];
+      case 'ClassExpression':
+        return unsupported('Classes declared inside', node);
+      case 'TaggedTemplateExpression':
+        return unsupported('Tagged templates', node);
+      case 'MetaProperty':
+        return unsupported(`${node.meta.name}.${node.property.name}`, node);
       default:
         return unsupported(node.type, node);
     }
@@ -393,6 +399,12 @@ export function functionToIR(
           node.handler ? stmt(node.handler.body) : null,
           node.finalizer ? stmt(node.finalizer) : null,
         ];
+      case 'TSEnumDeclaration':
+        return unsupported('Enums declared inside', node);
+      case 'LabeledStatement':
+        return unsupported('Labels', node);
+      case 'ClassDeclaration':
+        return unsupported('Classes declared inside', node);
       default:
         return unsupported(node.type, node);
     }
