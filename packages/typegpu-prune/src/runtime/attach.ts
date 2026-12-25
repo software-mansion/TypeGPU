@@ -1,4 +1,11 @@
-import type { AttachContext, Codec, ResourceRef, ShaderChunks, Tables } from '../artifact.ts';
+import type {
+  AttachContext,
+  Codec,
+  ResourceRef,
+  ShaderChunks,
+  Tables,
+  TemplateEntries,
+} from '../artifact.ts';
 import { hydrateCodec, type RuntimeArrayCodec } from './codecs.ts';
 import { callableSchema, vector } from './vectors.ts';
 import {
@@ -61,10 +68,49 @@ interface Shared {
 /** The tables with every codec ready to read and write */
 type RuntimeTables = Omit<Tables, 'codecs'> & { readonly codecs: Codec[] };
 
-function createContext(tables: RuntimeTables, shared: Shared, root: PrunedRoot): AttachContext {
-  const device = root.device;
+/** What contexts of a root share: GPU objects that don't depend on any buffer or texture */
+interface RootShared extends Shared {
+  shaderModule(id: number): GPUShaderModule;
+  sampler(id: number): GPUSampler;
+  computeCache(id: number): PipelineCache<GPUComputePipeline>;
+  renderCache(id: number): PipelineCache<GPURenderPipeline>;
+}
 
-  const buffer = memo((id) => {
+function createContext(tables: RuntimeTables, shared: Shared, root: PrunedRoot): AttachContext {
+  const { device } = root;
+  return createFork(
+    tables,
+    {
+      ...shared,
+      shaderModule: memo((id) =>
+        device.createShaderModule({ code: shaderCode(tables.shaders, id) }),
+      ),
+      sampler: memo((id) => device.createSampler(tables.samplers[id])),
+      // Pipelines derived from one another share the GPU pipeline
+      computeCache: memo(() => ({})),
+      renderCache: memo(() => ({})),
+    },
+    root,
+  );
+}
+
+function createFork(
+  tables: RuntimeTables,
+  shared: RootShared,
+  root: PrunedRoot,
+  parent?: AttachContext,
+  entries: TemplateEntries = {},
+): AttachContext {
+  const { sampler } = shared;
+  /** Objects of this context, or of its parent for those that aren't in `entries` */
+  const own = <T>(kind: keyof AttachContext, create: (id: number) => T): ((id: number) => T) => {
+    const get = memo(create);
+    return parent
+      ? (id) => (entries[kind]?.includes(id) ? get(id) : (parent[kind] as (id: number) => T)(id))
+      : get;
+  };
+
+  const buffer = own('buffer', (id) => {
     const art = at(tables.buffers, id);
     const codec: Codec =
       art.codec !== undefined ? at(tables.codecs, art.codec) : { size: art.size, align: 4 };
@@ -76,14 +122,12 @@ function createContext(tables: RuntimeTables, shared: Shared, root: PrunedRoot):
     );
   });
 
-  const sampler = memo((id) => device.createSampler(tables.samplers[id]));
-
-  const texture = memo((id) => {
+  const texture = own('texture', (id) => {
     const { usage, size, ...props } = at(tables.textures ?? [], id);
     return new PrunedTexture(root, { ...props, size: size as number[] } as never, usage);
   });
 
-  const textureView = memo((id) => {
+  const textureView = own('textureView', (id) => {
     const art = at(tables.textureViews ?? [], id);
     return new PrunedTextureView(texture(art.texture), art.descriptor);
   });
@@ -95,36 +139,31 @@ function createContext(tables: RuntimeTables, shared: Shared, root: PrunedRoot):
         ? textureView(ref.textureView).unwrap()
         : { ...ref, buffer: buffer(ref.buffer).unwrap() };
 
-  const bindGroup = memo((id) => {
+  const bindGroup = own('bindGroup', (id) => {
     const art = at(tables.bindGroups, id);
     return new PrunedBindGroup(root, at(shared.layouts, art.layout), () =>
       art.entries.flatMap((ref, binding) => (ref ? [{ binding, resource: toResource(ref) }] : [])),
     );
   });
 
-  const shaderModule = memo((id) =>
-    device.createShaderModule({ code: shaderCode(tables.shaders, id) }),
-  );
-
   const host: PipelineHost = {
     root,
-    shaderModule,
+    shaderModule: shared.shaderModule,
     layoutObject: (id) => at(shared.layouts, id),
     bindGroup,
     buffer,
     vertexLayout: (id) => at(shared.vertexLayouts, id),
   };
 
-  // Pipelines derived from one another share the GPU pipeline
-  const computeCache = memo((): PipelineCache<GPUComputePipeline> => ({}));
-  const renderCache = memo((): PipelineCache<GPURenderPipeline> => ({}));
-  const compute = memo((id) => {
+  const compute = own('compute', (id) => {
     const art = at(tables.computePipelines, id);
-    return new PrunedComputePipeline(host, art, undefined, computeCache(art.sharedWith ?? id));
+    const cache = shared.computeCache(art.sharedWith ?? id);
+    return new PrunedComputePipeline(host, art, undefined, cache);
   });
 
-  return {
+  const context: AttachContext = {
     root,
+    fork: (forked) => createFork(tables, shared, root, context, forked),
     codec: (id) => at(tables.codecs, id),
     schema: (id, key) => callableSchema(at(tables.codecs, id), key),
     vector,
@@ -140,13 +179,13 @@ function createContext(tables: RuntimeTables, shared: Shared, root: PrunedRoot):
       return codec.ofLength;
     },
     buffer,
-    binding: memo((id) => new PrunedBufferBinding(buffer(id))),
+    binding: own('binding', (id) => new PrunedBufferBinding(buffer(id))),
     sampler,
     layout: (id) => host.layoutObject(id),
     bindGroup,
     vertexLayout: (id) => host.vertexLayout(id),
     compute,
-    guarded: memo((id) => {
+    guarded: own('guarded', (id) => {
       const art = at(tables.guardedPipelines, id);
       return new PrunedGuardedComputePipeline(
         compute(art.pipeline),
@@ -154,11 +193,13 @@ function createContext(tables: RuntimeTables, shared: Shared, root: PrunedRoot):
         art.workgroupSize,
       );
     }),
-    render: memo((id) => {
+    render: own('render', (id) => {
       const art = at(tables.renderPipelines, id);
-      return new PrunedRenderPipeline(host, art, undefined, renderCache(art.sharedWith ?? id));
+      const cache = shared.renderCache(art.sharedWith ?? id);
+      return new PrunedRenderPipeline(host, art, undefined, cache);
     }),
   };
+  return context;
 }
 
 /**

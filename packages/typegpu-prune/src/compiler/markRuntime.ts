@@ -80,6 +80,31 @@ function hasOwnThis(path: NodePath): boolean {
   return path.isFunction() && !path.isArrowFunctionExpression();
 }
 
+/** Whether a function within one with an IR is for the GPU: a directive, or a shell from TypeGPU it's given to */
+function isNestedGpuFunction(path: NodePath): path is FunctionPath {
+  if (
+    !path.isArrowFunctionExpression() &&
+    !path.isFunctionExpression() &&
+    !path.isFunctionDeclaration()
+  ) {
+    return false;
+  }
+  const { body } = path.node;
+  if (t.isBlockStatement(body) && body.directives.some((item) => item.value.value === 'use gpu')) {
+    return true;
+  }
+  const { parent } = path;
+  let callee: t.Node = t.isCallExpression(parent) ? parent.callee : path.node;
+  if (!t.isCallExpression(callee)) {
+    return false;
+  }
+  while (t.isCallExpression(callee) || t.isMemberExpression(callee)) {
+    callee = t.isCallExpression(callee) ? callee.callee : callee.object;
+  }
+  const binding = t.isIdentifier(callee) ? path.scope.getBinding(callee.name) : undefined;
+  return !!binding && importOf(binding)?.source === 'typegpu';
+}
+
 export interface MarkOptions {
   /** Resolves an import of this module to a path, for imports runtime functions keep */
   resolve?: ((source: string) => Promise<string | undefined>) | undefined;
@@ -218,9 +243,13 @@ export async function markRuntimeFunctions(
     };
     // Babel nodes know nothing of their scope, so it's worked out ahead
     const scopes = new Map<t.Node, Scope>();
+    const gpuFunctions = new Map<t.Node, FunctionPath>();
     path.traverse({
       enter(inner) {
         scopes.set(inner.node, inner.scope);
+        if (isNestedGpuFunction(inner)) {
+          gpuFunctions.set(inner.node, inner);
+        }
         if (
           (inner.isThisExpression() || inner.isIdentifier({ name: 'arguments' })) &&
           path.isArrowFunctionExpression() &&
@@ -359,9 +388,54 @@ export async function markRuntimeFunctions(
           return { captured: name, ...(partial && { rest: count as t.Expression }) };
         },
         unwrapCall(node) {
-          return isMarker(scopeOf(node), node.callee)
+          const { callee } = node;
+          const isStaged =
+            t.isMemberExpression(callee) &&
+            t.isIdentifier(callee.property, { name: 'staged' }) &&
+            isMarker(scopeOf(node), callee.object);
+          return isStaged || isMarker(scopeOf(node), callee)
             ? (node.arguments[0] as t.Expression)
             : undefined;
+        },
+        gpuFunction(node) {
+          const inner = gpuFunctions.get(node);
+          if (!inner) {
+            return undefined;
+          }
+          // Variables from around the runtime function are in scope of its captures, the rest are given
+          const uses = new Set<string>();
+          inner.traverse({
+            Identifier(id) {
+              const binding = id.isReferencedIdentifier() && id.scope.getBinding(id.node.name);
+              if (
+                binding &&
+                isWithin(binding.scope, path.scope) &&
+                !isWithin(binding.scope, inner.scope)
+              ) {
+                uses.add(id.node.name);
+              }
+            },
+          });
+          // Named as it would be in place, as that ends up in the WGSL
+          const { parent } = inner;
+          const label =
+            t.isVariableDeclarator(parent) && t.isIdentifier(parent.id)
+              ? parent.id.name
+              : t.isObjectProperty(parent) && !parent.computed && t.isIdentifier(parent.key)
+                ? parent.key.name
+                : t.isFunctionDeclaration(node)
+                  ? node.id?.name
+                  : undefined;
+          const name = `#${folds.length}`;
+          const text = code.slice(node.start ?? 0, node.end ?? 0);
+          folds.push(text);
+          captures.set(
+            name,
+            `{ value: () => (${[...uses].join(', ')}) => ${
+              label === undefined ? `[${text}][0]` : `({ ${label}: ${text} }).${label}`
+            } }`,
+          );
+          return { captured: name, uses: [...uses] };
         },
       });
     } catch (cause) {

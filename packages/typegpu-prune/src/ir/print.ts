@@ -177,6 +177,10 @@ export function printFunction(fn: Func, captured: (name: string) => string): str
         return `/${node[1]}/${node[2]}`;
       case J.this:
         return 'this';
+      case J.gpuFunction:
+        throw new Error(
+          "[@typegpu/prune] GPU functions can't be made at runtime. Define it outside of the runtime function.",
+        );
       default:
         throw new Error(`[@typegpu/prune] Can't print an IR node of type ${String(node[0])}.`);
     }

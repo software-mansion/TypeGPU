@@ -4,10 +4,12 @@ import type {
   Artifact,
   CaptureNode,
   ComputePipelineArtifact,
+  FunctionArtifact,
   RenderPipelineArtifact,
   ScalarKind,
   SchemaArtifact,
   SurfaceNode,
+  TemplateEntries,
 } from '../artifact.ts';
 import { NodeTypeCatalog as N } from 'tinyest';
 import { type Func, JsNodeTypeCatalog as J } from '../ir/nodes.ts';
@@ -156,6 +158,47 @@ function checkRootUse(ir: unknown, captures: Record<string, CaptureNode>, locati
     );
   }
   ir.forEach((item) => checkRootUse(item, captures, location));
+}
+
+/** The ids of matching items of a table */
+const where = <T>(table: readonly T[] | undefined, test: (item: T) => boolean) =>
+  (table ?? []).flatMap((item, id) => (test(item) ? [id] : []));
+
+/** Everything that refers to buffers and textures of a template, directly or not */
+function templateEntries(
+  artifact: Artifact,
+  { buffers, textures }: NonNullable<FunctionArtifact['template']>,
+): TemplateEntries {
+  const textureView = where(artifact.textureViews, ({ texture }) => textures.includes(texture));
+  const bindGroup = where(artifact.bindGroups, ({ entries }) =>
+    entries.some(
+      (ref) =>
+        ref !== null &&
+        ('buffer' in ref
+          ? buffers.includes(ref.buffer)
+          : 'textureView' in ref && textureView.includes(ref.textureView)),
+    ),
+  );
+  const isBound = ({ groups }: Pick<ComputePipelineArtifact, 'groups'>) =>
+    groups.some((group) => group?.bindGroup !== undefined && bindGroup.includes(group.bindGroup));
+  const compute = where(artifact.computePipelines, isBound);
+  return {
+    buffer: buffers,
+    binding: buffers,
+    texture: textures,
+    textureView,
+    bindGroup,
+    compute,
+    guarded: where(
+      artifact.guardedPipelines,
+      ({ pipeline, sizeBuffer }) => compute.includes(pipeline) || buffers.includes(sizeBuffer),
+    ),
+    render: where(
+      artifact.renderPipelines,
+      (pipeline) =>
+        isBound(pipeline) || pipeline.vertexBuffers.some(([, buffer]) => buffers.includes(buffer)),
+    ),
+  };
 }
 
 export function emitWithImports(
@@ -325,15 +368,32 @@ export function emitWithImports(
     return name;
   };
 
-  const functionCode = functions.map(({ ir, captures, location }, id) => {
+  const functionCode = functions.map(({ ir, captures, location, template }, id) => {
+    const entries = template && templateEntries(artifact, template);
+    let usesTemplate = false;
     const names = new Map(
-      Object.entries(captures).map(([name, node]) => [
-        name,
-        captured(node, `${location}: '${name}'`),
-      ]),
+      Object.entries(captures).map(([name, node]) => {
+        const path = `${location}: '${name}'`;
+        const getter = /^c(\.(\w+)\((\d+)\))$/.exec(
+          entries && 'id' in node && RESOURCES.includes(node.kind)
+            ? expression(node as SurfaceNode, path)
+            : '',
+        );
+        const [, access, kind, entry] = getter ?? [];
+        if (entries?.[kind as keyof TemplateEntries]?.includes(Number(entry))) {
+          usesTemplate = true;
+          return [name, `__own${access}`];
+        }
+        return [name, captured(node, path)];
+      }),
     );
     checkRootUse(ir, captures, location);
-    return `const __f${id} = ${printFunction(ir as Func, (name) => names.get(name) ?? name)};`;
+    const code = printFunction(ir as Func, (name) => names.get(name) ?? name);
+    return `const __f${id} = ${
+      usesTemplate
+        ? code.replace('{\n', `{\nconst __own = c.fork(${JSON.stringify(entries)});\n`)
+        : code
+    };`;
   });
   const cellCode = cells.map(
     (cell, id) =>

@@ -32,6 +32,8 @@ export interface FromJsOptions {
   fold(node: t.CallExpression): { captured: string; rest?: t.Expression } | undefined;
   /** `runtime(fn)` within a runtime function is `fn` */
   unwrapCall(node: t.CallExpression): t.Expression | undefined;
+  /** For a function that runs on the GPU, what makes it at build time, and the variables that needs */
+  gpuFunction(node: t.Node): { captured: string; uses: string[] } | undefined;
 }
 
 export function functionToIR(
@@ -257,8 +259,10 @@ export function functionToIR(
       case 'ObjectExpression':
         return object(node);
       case 'ArrowFunctionExpression':
-      case 'FunctionExpression':
-        return func(node);
+      case 'FunctionExpression': {
+        const gpu = options.gpuFunction(node);
+        return gpu ? [J.gpuFunction, gpu.captured, gpu.uses] : func(node);
+      }
       case 'AwaitExpression':
         return [J.await, expr(node.argument)];
       default:
@@ -305,8 +309,12 @@ export function functionToIR(
           ),
         ];
       }
-      case 'FunctionDeclaration':
-        return func(node) as Stmt;
+      case 'FunctionDeclaration': {
+        const gpu = options.gpuFunction(node);
+        return gpu
+          ? ([N.const, node.id?.name ?? '', [J.gpuFunction, gpu.captured, gpu.uses]] as never)
+          : (func(node) as Stmt);
+      }
       case 'ForStatement':
         return [
           N.for,

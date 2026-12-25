@@ -21,6 +21,8 @@ export interface RuntimeFunctionMeta {
   /** Marked with `runtime()`, not just instrumented since a runtime function may call it */
   explicit: boolean;
   ir?: Func;
+  /** Given to `runtime.staged()` */
+  staged?: boolean;
   /** Why there is no IR */
   error?: string;
   captures: Record<string, CaptureSource>;
@@ -67,6 +69,19 @@ export interface RuntimeMarker {
    * to a root, or right away outside of `precompile()`.
    */
   init(fn: () => void): void;
+  /**
+   * Marks a function that's split between build time and runtime: what doesn't depend on its
+   * parameters, such as creating pipelines, is done at build time, and the rest at runtime.
+   * Resources it creates belong to the call, as they do without precompiling.
+   */
+  staged<T extends AnyFunction>(fn: T): T;
+}
+
+const $marker = Symbol.for('typegpu-prune:marker');
+
+/** Whether a function is `runtime()` or a member of it, even of another copy of this module */
+export function markerKind(fn: object): string | undefined {
+  return (fn as { [$marker]?: string })[$marker];
 }
 
 function mark<T extends AnyFunction>(fn: T): T {
@@ -78,7 +93,17 @@ function mark<T extends AnyFunction>(fn: T): T {
   return fn;
 }
 
+function staged<T extends AnyFunction>(fn: T): T {
+  const meta = metaOf(mark(fn));
+  if (meta) {
+    meta.staged = true;
+  }
+  return fn;
+}
+
 export const runtime: RuntimeMarker = /*#__PURE__*/ Object.assign(mark, {
+  [$marker]: 'runtime',
+  staged: /*#__PURE__*/ Object.assign(staged, { [$marker]: 'staged' }),
   init(fn: () => void) {
     const inits = registry.__TYPEGPU_PRUNE_INIT__;
     if (inits) {

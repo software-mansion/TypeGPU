@@ -224,7 +224,12 @@ export interface FunctionArtifact {
   readonly location: string;
   readonly ir: Func;
   readonly captures: Record<string, CaptureNode>;
+  /** Buffers and textures each call has its own of, as well as whatever refers to them */
+  readonly template?: { readonly buffers: number[]; readonly textures: number[] } | undefined;
 }
+
+/** Entries of the tables that belong to a call of a function, by the name of their getter */
+export type TemplateEntries = Partial<Record<keyof AttachContext, number[]>>;
 
 export interface CellArtifact {
   readonly name: string;
@@ -288,6 +293,8 @@ export interface AttachContext {
   schema(id: number, key: string): Codec;
   vector(type: string, values: number[]): unknown;
   readonly root: unknown;
+  /** A context with its own `entries`, and the rest shared */
+  fork(entries: TemplateEntries): AttachContext;
   texture(id: number): unknown;
   textureView(id: number): unknown;
   /** The codec of `length` elements of a runtime-sized array codec, as `d.arrayOf(T)(length)` */

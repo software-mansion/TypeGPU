@@ -27,7 +27,13 @@ import {
   type TextureViewArtifact,
   type VertexLayoutArtifact,
 } from '../artifact.ts';
-import { type CaptureSource, collectInits, metaOf } from '../runtimeFunction.ts';
+import {
+  type CaptureSource,
+  collectInits,
+  metaOf,
+  type RuntimeFunctionMeta,
+} from '../runtimeFunction.ts';
+import { RUNTIME_COUNTERPARTS, type StageAssumptions, StageError, Stager } from './stage.ts';
 import {
   createRecordingDevice,
   installRecordingNavigator,
@@ -77,9 +83,6 @@ export class PrecompileError extends Error {
     this.name = 'PrecompileError';
   }
 }
-
-/** What runtime functions may import from `typegpu`, as the pruned runtime has its own version of it */
-const RUNTIME_COUNTERPARTS = new Set(['isTexture']);
 
 type Layout = { entries: Record<string, unknown>; index?: number | undefined };
 type VertexLayout = {
@@ -149,6 +152,7 @@ class Capturer {
   readonly heap: SurfaceNode[] = [];
   readonly inits: number[] = [];
   readonly #mutable = new Set<object>();
+  readonly #assumed: StageAssumptions;
   /** Where each object was first described, for the second reference to move it to the heap */
   readonly #objects = new Map<object, SurfaceNode>();
 
@@ -156,8 +160,9 @@ class Capturer {
   /** The first entry of each GPU pipeline */
   readonly #rawPipelines = new Map<unknown, number>();
 
-  constructor(root: TgpuRoot) {
+  constructor(root: TgpuRoot, changing: Set<object>) {
     this.root = root;
+    this.#assumed = { read: new Map(), written: new Set(changing) };
   }
 
   #memo<T>(key: unknown, table: T[], create: () => T): number {
@@ -324,6 +329,9 @@ class Capturer {
       if (!meta.ir) {
         throw new PrecompileError(`${meta.location}: ${meta.error}.`);
       }
+      if (meta.staged) {
+        return this.#staged(fn, meta);
+      }
       return {
         location: meta.location,
         ir: meta.ir,
@@ -335,6 +343,54 @@ class Capturer {
         ),
       };
     });
+  }
+
+  /** The part of a function that's left for runtime */
+  #staged(fn: Function, meta: RuntimeFunctionMeta): FunctionArtifact {
+    let staged;
+    try {
+      staged = new Stager(this.root, this.#assumed).stage(fn);
+    } catch (error) {
+      throw error instanceof StageError ? new PrecompileError(error.message) : error;
+    }
+    const captures = Object.fromEntries(
+      Array.from(staged.captures, ([id, item]) => [
+        id,
+        'source' in item
+          ? this.#capture(item.source, `${meta.location}: '${item.name}'`, item.name)
+          : this.surface(item.value, `${meta.location}: something used at runtime`, true),
+      ]),
+    );
+    // Only what was captured above has an id
+    const { buffers, textures, guarded } = staged.resources;
+    const ids = (raws: unknown[]) =>
+      raws.flatMap((raw) => {
+        const id = this.#ids.get(raw);
+        return id === undefined ? [] : [id];
+      });
+    const template = {
+      buffers: [
+        ...ids(
+          [...buffers].map((buffer) =>
+            this.#unwrapBuffer(
+              (buffer as { resourceType: string }).resourceType === 'buffer'
+                ? buffer
+                : snapshotBuffer(buffer),
+            ),
+          ),
+        ),
+        ...ids([...guarded]).map(
+          (id) => (this.guardedPipelines[id] as GuardedPipelineArtifact).sizeBuffer,
+        ),
+      ],
+      textures: ids([...textures].map((texture) => this.root.unwrap(texture as never))),
+    };
+    return { location: meta.location, ir: staged.ir, captures, template };
+  }
+
+  /** Objects that staged functions took for constant, though something could change them at runtime */
+  wrongAssumptions(): object[] {
+    return [...this.#assumed.read.keys()].filter((object) => this.#objects.has(object));
   }
 
   #capture(source: CaptureSource, path: string, name: string): CaptureNode {
@@ -917,10 +973,22 @@ export async function capture(
 
     // Pipelines are created lazily, so TypeGPU picks the default format of their targets only now
     recordingNavigator.allowPreferredFormat();
-    const capturer = new Capturer(root);
-    const surface = capturer.surface(result, 'result');
-    for (const init of collected.inits) {
-      capturer.inits.push(capturer.function(init, 'runtime.init()'));
+    // Objects that can change at runtime are left for runtime by staged functions. Whether one can is
+    // known only once everything was captured, so it's done again when that turns out to be the case
+    const changing = new Set<object>();
+    let capturer: Capturer;
+    let surface: SurfaceNode;
+    for (;;) {
+      capturer = new Capturer(root, changing);
+      surface = capturer.surface(result, 'result');
+      for (const init of collected.inits) {
+        capturer.inits.push(capturer.function(init, 'runtime.init()'));
+      }
+      const wrong = capturer.wrongAssumptions();
+      if (wrong.length === 0) {
+        break;
+      }
+      wrong.forEach((object) => changing.add(object));
     }
     const artifact = capturer.artifact(surface);
     if (JSON.stringify(artifact).includes(PREFERRED_FORMAT)) {
