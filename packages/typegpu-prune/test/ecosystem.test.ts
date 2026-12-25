@@ -6,6 +6,8 @@ describe.each([
   ['runtime/scanStatic/index.ts'],
   ['runtime/sort/index.ts'],
   ['runtime/sortStatic/index.ts'],
+  ['runtime/perlinStatic/index.ts'],
+  ['runtime/perlinDynamic/index.ts'],
 ])('%s', async (entry) => {
   const { dev, pruned } = await runBoth(entry);
 

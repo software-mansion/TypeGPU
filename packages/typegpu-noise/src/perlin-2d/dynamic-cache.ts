@@ -9,7 +9,7 @@ import {
   type UniformFlag,
 } from 'typegpu';
 import * as d from 'typegpu/data';
-import { allEq } from 'typegpu/std';
+import { runtime } from '@typegpu/prune';
 import type { PrefixKeys, Prettify } from '../utils.ts';
 import { computeJunctionGradient, getJunctionGradientSlot } from './algorithm.ts';
 
@@ -56,6 +56,11 @@ export interface DynamicPerlin2DCacheConfig<Prefix extends string> {
   readonly getJunctionGradient: TgpuFn<(pos: d.Vec2i) => d.Vec2f>;
 
   instance(root: TgpuRoot, initialSize: d.v2u): DynamicPerlin2DCache<Prefix>;
+  /**
+   * Without a size, returns a function that makes a cache of a given one. It can be returned from
+   * `precompile()`, for caches made at runtime.
+   */
+  instance(root: TgpuRoot): (initialSize: d.v2u) => DynamicPerlin2DCache<Prefix>;
 
   inject(layoutValue: LayoutValue<Prefix>): (cfg: Configurable) => Configurable;
 }
@@ -158,60 +163,68 @@ export function dynamicCacheConfig<Prefix extends string>(options?: {
     computeLayout.$.memory[idx] = computeJunctionGradient(d.vec2i(x, y));
   };
 
-  const instance = (root: TgpuRoot, initialSize: d.v2u): DynamicPerlin2DCache<Prefix> => {
-    let dirty = false;
-    let size = initialSize;
-
-    const sizeBuffer = root.createBuffer(d.vec2u, size).$usage('uniform');
-
+  function instance(root: TgpuRoot, initialSize: d.v2u): DynamicPerlin2DCache<Prefix>;
+  function instance(root: TgpuRoot): (initialSize: d.v2u) => DynamicPerlin2DCache<Prefix>;
+  function instance(root: TgpuRoot, knownSize?: d.v2u) {
     const computePipeline = root.createGuardedComputePipeline(mainCompute);
 
-    const createMemory = () => {
-      const memory = root.createBuffer(d.arrayOf(d.vec2f, size.x * size.y)).$usage('storage');
+    const create = runtime((initialSize: d.v2u): DynamicPerlin2DCache<Prefix> => {
+      let dirty = false;
+      let size = initialSize;
+      const sizeBuffer = root.createBuffer(d.vec2u, size).$usage('uniform');
 
-      const computeBindGroup = root.createBindGroup(computeLayout, {
-        size: sizeBuffer,
-        memory,
+      const createMemory = () => {
+        const memory = root.createBuffer(d.arrayOf(d.vec2f, size.x * size.y)).$usage('storage');
+
+        const computeBindGroup = root.createBindGroup(computeLayout, {
+          size: sizeBuffer,
+          memory,
+        });
+
+        computePipeline.with(computeBindGroup).dispatchThreads(size.x, size.y);
+
+        return memory;
+      };
+
+      let memoryBuffer!: ReturnType<typeof createMemory>;
+      runtime.init(() => {
+        memoryBuffer = createMemory();
       });
 
-      computePipeline.with(computeBindGroup).dispatchThreads(size.x, size.y);
+      return {
+        get size() {
+          return size;
+        },
+        get bindings() {
+          if (dirty) {
+            memoryBuffer.destroy();
+            memoryBuffer = createMemory();
+            dirty = false;
+          }
 
-      return memory;
-    };
-
-    let memoryBuffer = createMemory();
-
-    return {
-      get size() {
-        return size;
-      },
-      get bindings() {
-        if (dirty) {
+          return {
+            [`${prefix}size` as const]: sizeBuffer,
+            [`${prefix}memory` as const]: memoryBuffer,
+          } as Bindings<Prefix>;
+        },
+        set size(value: d.v2u) {
+          if (value.x === size.x && value.y === size.y) {
+            // Nothing to update
+            return;
+          }
+          size = value;
+          sizeBuffer.write(size);
+          dirty = true;
+        },
+        destroy() {
+          sizeBuffer.destroy();
           memoryBuffer.destroy();
-          memoryBuffer = createMemory();
-          dirty = false;
-        }
+        },
+      };
+    });
 
-        return {
-          [`${prefix}size` as const]: sizeBuffer,
-          [`${prefix}memory` as const]: memoryBuffer,
-        } as Bindings<Prefix>;
-      },
-      set size(value: d.v2u) {
-        if (allEq(size, value)) {
-          // Nothing to update
-          return;
-        }
-        size = value;
-        sizeBuffer.write(size);
-        dirty = true;
-      },
-      destroy() {
-        sizeBuffer.destroy();
-        memoryBuffer.destroy();
-      },
-    };
-  };
+    return knownSize ? create(knownSize) : create;
+  }
 
   return {
     layout: {

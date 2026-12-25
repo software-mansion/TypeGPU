@@ -1,3 +1,4 @@
+// oxlint-disable-next-line import/no-unassigned-import -- puts WebGPU on `globalThis`
 import 'typegpu-testing-utility/gpu';
 import { describe, expect, it } from 'vitest';
 import { buildFixture } from './utils/build.ts';
@@ -102,5 +103,23 @@ describe('precompiled modules on a real device', () => {
     expect(other).toStrictEqual(
       generate(1024, (i) => ((i * 7919) % 1021) - 500).toSorted(ascending),
     );
+  });
+
+  it('static perlin caches', async () => {
+    const { samples } = await runBoth('perlinStatic');
+    expect(samples?.every((value) => Math.abs(value) <= 1)).toBe(true);
+    expect(new Set(samples).size).toBeGreaterThan(1000);
+  });
+
+  it('dynamic perlin caches', async () => {
+    const contents = await runBoth('perlinDynamic');
+    const of = (name: string, dimension: number) =>
+      contents[name]?.filter((_, i) => i % 2 === dimension);
+    // Resizing the 2d cache changed where it wraps around, and left the 3d one alone
+    expect(new Set(of('before', 0)).size).toBeGreaterThan(500);
+    expect(of('after', 0)).not.toStrictEqual(of('before', 0));
+    expect(of('after', 1)).toStrictEqual(of('before', 1));
+    expect(of('small', 0)).toStrictEqual(of('after', 0));
+    expect(of('small', 1)).not.toStrictEqual(of('after', 1));
   });
 });

@@ -1,5 +1,6 @@
 import { tgpu, type Configurable, type TgpuFn, type TgpuRoot } from 'typegpu';
 import * as d from 'typegpu/data';
+import { runtime } from '@typegpu/prune';
 import { computeJunctionGradient, getJunctionGradientSlot } from './algorithm.ts';
 
 const MemorySchema = d.arrayOf(d.vec3f);
@@ -68,7 +69,7 @@ export function staticCache(options: {
     memoryMutable.$[idx] = computeJunctionGradient(d.vec3i(x, y, z));
   });
 
-  computePipeline.dispatchThreads(size.x, size.y, size.z);
+  runtime.init(() => computePipeline.dispatchThreads(size.x, size.y, size.z));
 
   const getJunctionGradient = tgpu.fn(
     [d.vec3i],
@@ -88,9 +89,7 @@ export function staticCache(options: {
       return size;
     },
 
-    destroy() {
-      memoryBuffer.destroy();
-    },
+    destroy: runtime(() => memoryBuffer.destroy()),
 
     inject: () => (cfg) => cfg.with(getJunctionGradientSlot, getJunctionGradient),
   };
