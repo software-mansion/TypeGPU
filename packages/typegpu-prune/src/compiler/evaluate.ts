@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, extname, join } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createTypegpuTransform } from 'unplugin-typegpu';
 import typegpuPlugin from 'unplugin-typegpu/esbuild';
@@ -98,9 +98,16 @@ export interface EvaluateOptions {
   moduleSource: string;
   /** Options for unplugin-typegpu, applied to everything the arrow imports */
   typegpuOptions?: TypegpuOptions | undefined;
+  /** Names in scope where the call is, which its code can't expect to be globals */
+  reserved?: string[] | undefined;
 }
 
-export async function evaluatePrecompile(options: EvaluateOptions): Promise<SerializeResult> {
+export interface EvaluateResult extends SerializeResult {
+  /** Absolute paths of the files the result was made from, other than the one with the call */
+  dependencies: string[];
+}
+
+export async function evaluatePrecompile(options: EvaluateOptions): Promise<EvaluateResult> {
   const hash = createHash('sha256')
     .update(options.filename)
     .update(options.moduleSource)
@@ -122,11 +129,11 @@ export async function evaluatePrecompile(options: EvaluateOptions): Promise<Seri
       entryFile,
       `import { serializePrecompiled } from ${JSON.stringify(serializerPath())};
 import fn, { options } from ${JSON.stringify(arrowFile)};
-export default () => serializePrecompiled(fn, options);
+export default () => serializePrecompiled(fn, options, ${JSON.stringify({ reserved: options.reserved })});
 `,
     );
 
-    await build({
+    const { metafile } = await build({
       entryPoints: [entryFile],
       outfile: outFile,
       bundle: true,
@@ -135,6 +142,7 @@ export default () => serializePrecompiled(fn, options);
       target: 'node20',
       sourcemap: 'inline',
       logLevel: 'silent',
+      metafile: true,
       plugins: [
         resolveFromUserFile(arrowFile, dirname(options.filename)),
         runtimeFunctions(options.typegpuOptions),
@@ -156,7 +164,10 @@ export default () => serializePrecompiled(fn, options);
         globals.__TYPEGPU_VERSION__ = hostVersion;
       }
     }
-    return await mod.default();
+    const dependencies = Object.keys(metafile.inputs)
+      .map((input) => resolve(input))
+      .filter((input) => !input.startsWith(workDir) && !input.includes('/node_modules/'));
+    return { ...(await mod.default()), dependencies };
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }

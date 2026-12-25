@@ -36,6 +36,8 @@ export interface TransformResult {
   code: string;
   map: ReturnType<MagicString['generateMap']>;
   warnings: string[];
+  /** Files the result was made from, other than the module itself */
+  dependencies: string[];
 }
 
 class PrecompileSyntaxError extends Error {}
@@ -113,6 +115,8 @@ interface FoundCall {
   /** The arrow passed into `precompile()` */
   node: t.ArrowFunctionExpression | t.FunctionExpression;
   moduleSource: string;
+  /** Names in scope where the call is */
+  reserved: string[];
 }
 
 function isProgramBinding(binding: Binding): boolean {
@@ -201,7 +205,8 @@ function collectCall(path: NodePath<t.CallExpression>, code: string, filename: s
     `export const options = ${options ? `(${slice(options)})` : 'undefined'};`,
   ].join('\n');
 
-  return { node: fn, moduleSource };
+  const reserved = Object.keys(path.scope.getAllBindings());
+  return { node: path.node, moduleSource, reserved };
 }
 
 /**
@@ -251,6 +256,7 @@ export async function transformPrecompile(
 
   const s = new MagicString(code);
   const warnings: string[] = [];
+  const dependencies = new Set<string>();
   const keptImports = new Map<string, KeptImport>();
 
   for (const call of calls) {
@@ -260,6 +266,7 @@ export async function transformPrecompile(
         filename,
         moduleSource: call.moduleSource,
         typegpuOptions: options.typegpuOptions,
+        reserved: call.reserved,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -270,6 +277,7 @@ export async function transformPrecompile(
     warnings.push(
       ...result.warnings.map((warning) => `${location(filename, call.node)}: ${warning}`),
     );
+    result.dependencies.forEach((file) => dependencies.add(file));
     for (const kept of result.imports) {
       keptImports.set(kept.local, kept);
     }
@@ -331,5 +339,6 @@ export async function transformPrecompile(
     code: s.toString(),
     map: s.generateMap({ source: filename, includeContent: true, hires: true }),
     warnings,
+    dependencies: [...dependencies],
   };
 }
