@@ -80,6 +80,9 @@ export class PrecompileError extends Error {
   }
 }
 
+/** What runtime functions may import from `typegpu`, as the pruned runtime has its own version of it */
+const RUNTIME_COUNTERPARTS = new Set(['isTexture']);
+
 type Layout = { entries: Record<string, unknown>; index?: number | undefined };
 type VertexLayout = {
   stride: number;
@@ -199,8 +202,8 @@ class Capturer {
   readonly #memory = new Map<ArrayBufferLike, object>();
 
   readonly #ids = new Map<unknown, number>();
-  /** The first pipeline that was described of each GPU pipeline */
-  readonly #bases = new Map<unknown, number>();
+  /** The first entry of each GPU pipeline */
+  readonly #rawPipelines = new Map<unknown, number>();
 
   constructor(root: TgpuRoot) {
     this.root = root;
@@ -415,8 +418,8 @@ class Capturer {
       return { kind: 'cell', id };
     }
     const value = source.value();
-    if (source.import?.name === '*' && !/^typegpu(\/|$)/.test(source.import.source)) {
-      return { kind: 'import', ...source.import };
+    if (source.import?.source === 'typegpu' && RUNTIME_COUNTERPARTS.has(source.import.name)) {
+      return { kind: 'import', source: '@typegpu/prune/runtime', name: source.import.name };
     }
     if (
       typeof value === 'function' &&
@@ -520,6 +523,15 @@ class Capturer {
     });
   }
 
+  #sharedWith(raw: unknown, table: unknown[]): { sharedWith?: number } {
+    const first = this.#rawPipelines.get(raw);
+    if (first !== undefined) {
+      return { sharedWith: first };
+    }
+    this.#rawPipelines.set(raw, table.length - 1);
+    return {};
+  }
+
   #inputs(
     pipeline: Pipeline,
     immediate: { dataType: d.BaseData } | undefined,
@@ -582,13 +594,14 @@ class Capturer {
       if (!desc) {
         throw new PrecompileError('Internal: expected a recorded compute pipeline.');
       }
+      const shared = this.#sharedWith(soul.raw, this.computePipelines);
       const code = recordOf<GPUShaderModuleDescriptor>(desc.compute.module)?.desc.code ?? '';
       const groups = this.#groups(soul.usedBindGroupLayouts, soul.bindGroups);
       return {
         shader: this.shader(code),
         ...(desc.compute.entryPoint !== undefined && { entryPoint: desc.compute.entryPoint }),
         groups,
-        ...this.#base(soul.raw, pipeline),
+        ...shared,
         ...this.#inputs(pipeline as Pipeline, soul.usedImmediate, groups),
       };
     });
@@ -633,6 +646,7 @@ class Capturer {
       if (!desc) {
         throw new PrecompileError('Internal: expected a recorded render pipeline.');
       }
+      const shared = this.#sharedWith(soul.raw, this.renderPipelines);
       const code = recordOf<GPUShaderModuleDescriptor>(desc.vertex.module)?.desc.code ?? '';
       const { module: _vertexModule, ...vertex } = desc.vertex;
       // Targets without a format got the placeholder for the preferred canvas format
@@ -676,6 +690,7 @@ class Capturer {
         }) as RenderPipelineArtifact['descriptor'],
         ...(preferredFormatTargets.length > 0 && { preferredFormatTargets }),
         ...(targetKeys.some((key) => key !== null) && { targetKeys }),
+        ...shared,
         ...this.#inputs(pipeline as Pipeline, soul.usedImmediate, groups),
       };
     });
@@ -833,7 +848,7 @@ class Capturer {
       case 'uniform':
       case 'mutable':
       case 'readonly':
-        return { kind: 'buffer', id: this.buffer(snapshotBuffer(value)), as: resourceType };
+        return { kind: 'buffer', id: this.buffer(snapshotBuffer(value)), binding: true };
       case 'sampler':
       case 'sampler-comparison':
         return { kind: 'sampler', id: this.rawSampler(this.root.unwrap(value as never)) };

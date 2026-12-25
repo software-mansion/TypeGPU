@@ -610,7 +610,7 @@ export function emitWithImports(
       case 'arrayOf':
         return `${ctx}.arrayOf(${codecOf(node.id)})`;
       case 'buffer':
-        return `${ctx}.buffer(${node.id})`;
+        return `c.${node.binding ? 'binding' : 'buffer'}(${node.id})`;
       case 'sampler':
         return `${ctx}.sampler(${node.id})`;
       case 'layout':

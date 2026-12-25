@@ -9,8 +9,25 @@ export interface Run {
   work: string[];
   /** Contents written to buffers, in order */
   writes: unknown[];
+  /** Textures created and destroyed, in order */
+  textures: unknown[];
+  /** How many GPU objects of each kind were created, and buffers destroyed. Lazy, so their order may differ */
+  created: Record<string, number>;
   /** What the app left in `globalThis.result` */
   result: unknown;
+}
+
+const COUNTED =
+  /^(texture|buffer|buffer\.destroy|sampler|bindGroup|shaderModule|computePipeline|renderPipeline)$/;
+
+function countCreated(log: LogEntry[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const { kind } of log) {
+    if (COUNTED.test(kind)) {
+      counts[kind] = (counts[kind] ?? 0) + 1;
+    }
+  }
+  return counts;
 }
 
 async function run(entry: string, precompile: boolean): Promise<Run> {
@@ -26,6 +43,10 @@ async function run(entry: string, precompile: boolean): Promise<Run> {
     writes: log
       .filter(({ kind }) => kind === 'queue.writeBuffer' || kind === 'buffer.initialData')
       .map(({ desc }) => desc),
+    textures: log
+      .filter(({ kind }) => kind === 'texture' || kind === 'texture.destroy')
+      .map(({ kind, desc }) => [kind, desc && { ...desc, label: undefined }]),
+    created: countCreated(log),
     result: structuredClone(globals.result),
   };
 }

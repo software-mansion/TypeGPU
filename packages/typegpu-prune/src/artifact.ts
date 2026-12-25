@@ -104,7 +104,8 @@ export interface GroupArtifact {
 }
 
 export interface PipelineInputs {
-  readonly name?: string | undefined;
+  /** An earlier entry this one was derived from the same pipeline as, using `.with()`. They share a GPU pipeline */
+  readonly sharedWith?: number | undefined;
   readonly immediate?: { readonly name: string; readonly schema: number } | undefined;
   /** Present when capturing keeps logs */
   readonly logs?: LogsArtifact | undefined;
@@ -222,12 +223,8 @@ export type SurfaceNode =
   | { readonly kind: 'schema'; readonly id: number }
   /** A partially applied `d.arrayOf(T)` or `d.disarrayOf(T)`, as the runtime-sized array schema */
   | { readonly kind: 'arrayOf'; readonly id: number }
-  /** `as` is set for buffers returned as `root.createUniform()` and such give them */
-  | {
-      readonly kind: 'buffer';
-      readonly id: number;
-      readonly as?: 'uniform' | 'mutable' | 'readonly' | undefined;
-    }
+  /** `binding` is whether it's what `root.createUniform()` and the like return, instead of the buffer within */
+  | { readonly kind: 'buffer'; readonly id: number; readonly binding?: boolean }
   | { readonly kind: 'sampler'; readonly id: number }
   | { readonly kind: 'layout'; readonly id: number }
   | { readonly kind: 'bindGroup'; readonly id: number }
@@ -321,6 +318,8 @@ export interface AttachContext {
   /** The codec of `length` elements of a runtime-sized array codec, as `d.arrayOf(T)(length)` */
   arrayOf(id: number): (length: number) => Codec;
   buffer(id: number): unknown;
+  /** What `root.createUniform()` and the like return, around a buffer */
+  binding(id: number): unknown;
   sampler(id: number): unknown;
   layout(id: number): unknown;
   bindGroup(id: number): unknown;

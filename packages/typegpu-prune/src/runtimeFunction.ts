@@ -80,15 +80,10 @@ export interface RuntimeMarker {
 }
 
 function mark<T extends AnyFunction>(fn: T): T {
-  // Only there while a build evaluates an arrow
-  const functions = registry.__TYPEGPU_PRUNE_FUNCTIONS__;
-  if (functions) {
-    const meta = functions.get(fn);
-    if (meta) {
-      meta.explicit = true;
-    } else {
-      functions.set(fn, { location: '', explicit: true, error: UNKNOWN_SOURCE, captures: {} });
-    }
+  // Functions declared elsewhere, as in `runtime(run)`, weren't known to be marked
+  const meta = metaOf(fn);
+  if (meta) {
+    meta.explicit = true;
   }
   return fn;
 }
