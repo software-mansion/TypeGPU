@@ -3,15 +3,21 @@ import {
   d,
   std,
   type StorageFlag,
+  type TgpuBindGroup,
   type TgpuBuffer,
-  type TgpuComputeFn,
   type TgpuComputePipeline,
   type TgpuRoot,
-  type TgpuMutable,
 } from 'typegpu';
-import { decomposeWorkgroups, dispatchIn, flatWorkgroupIndex } from '../dispatch.ts';
+import { runtime } from '@typegpu/prune';
+import { dispatchIn, flatWorkgroupIndex } from '../dispatch.ts';
 import { type DispatchStep, stepRunner } from '../runPass.ts';
-import type { BitonicSorter, BitonicSorterOptions } from './types.ts';
+import { decomposeWorkgroups } from '../workgroups.ts';
+import type {
+  BitonicSorter,
+  BitonicSorterBuffers,
+  BitonicSorterOptions,
+  BitonicSorterShape,
+} from './types.ts';
 
 const WORKGROUP_SIZE = 256;
 const LOCAL_BLOCK = WORKGROUP_SIZE * 2;
@@ -32,6 +38,11 @@ const stepLayout = tgpu.bindGroupLayout({
   uniforms: { uniform: stepUniformsType },
 });
 
+/** Which of the padded elements are real. Only bound when there is any padding */
+const validLayout = tgpu.bindGroupLayout({
+  valid: { storage: d.arrayOf(d.u32), access: 'mutable' },
+});
+
 export function defaultCompare(a: number, b: number): boolean {
   'use gpu';
   return a < b;
@@ -44,22 +55,24 @@ function nextPowerOf2(n: number): number {
   return 1 << (32 - Math.clz32(n - 1));
 }
 
-function makeBitonicSchemas(
-  keyType: BitonicKeyType,
-  valueType: d.AnyWgslData | undefined,
-  compare: Compare,
-  valid: TgpuMutable<d.WgslArray<d.U32>> | undefined,
-) {
+function makeBitonicLayouts(keyType: BitonicKeyType, valueType: d.AnyWgslData | undefined) {
   const dataLayout = tgpu.bindGroupLayout({
     data: { storage: d.arrayOf(keyType), access: 'mutable' },
   });
 
-  const hasPayload = valueType !== undefined;
   const payloadType = valueType ?? d.u32;
 
   const valsLayout = tgpu.bindGroupLayout({
     vals: { storage: d.arrayOf(payloadType), access: 'mutable' },
   });
+
+  return { keyType, payloadType, hasPayload: valueType !== undefined, dataLayout, valsLayout };
+}
+
+type BitonicLayouts = ReturnType<typeof makeBitonicLayouts>;
+
+function makeBitonicSchemas(layouts: BitonicLayouts, compare: Compare, padded: boolean) {
+  const { hasPayload, dataLayout, valsLayout } = layouts;
 
   function shouldSwap(
     left: number,
@@ -69,7 +82,7 @@ function makeBitonicSchemas(
     ascending: boolean,
   ) {
     'use gpu';
-    if (valid !== undefined) {
+    if (padded) {
       if (leftValid !== rightValid) {
         return ascending ? leftValid < rightValid : leftValid > rightValid;
       }
@@ -84,10 +97,10 @@ function makeBitonicSchemas(
     'use gpu';
     dataLayout.$.data[i] = right;
     dataLayout.$.data[j] = left;
-    if (valid !== undefined) {
-      const tmp = valid.$[i] as number;
-      valid.$[i] = valid.$[j] as number;
-      valid.$[j] = tmp;
+    if (padded) {
+      const tmp = validLayout.$.valid[i] as number;
+      validLayout.$.valid[i] = validLayout.$.valid[j] as number;
+      validLayout.$.valid[j] = tmp;
     }
     if (hasPayload) {
       const tmp = std.copy(valsLayout.$.vals[i]);
@@ -96,24 +109,12 @@ function makeBitonicSchemas(
     }
   }
 
-  return {
-    keyType,
-    valueType,
-    hasPayload,
-    payloadType,
-    dataLayout,
-    valsLayout,
-    valid,
-    shouldSwap,
-    swapAt,
-  };
+  return { ...layouts, padded, shouldSwap, swapAt };
 }
 
 type BitonicSchemas = ReturnType<typeof makeBitonicSchemas>;
 
-function makePaddingKernels(schemas: BitonicSchemas, size: number, paddedSize: number) {
-  const { keyType, hasPayload, payloadType, valid } = schemas;
-
+function makePaddingKernels({ keyType, hasPayload, payloadType }: BitonicLayouts) {
   const copyLayout = tgpu.bindGroupLayout({
     src: { storage: d.arrayOf(keyType), access: 'readonly' },
     dst: { storage: d.arrayOf(keyType), access: 'mutable' },
@@ -138,11 +139,12 @@ function makePaddingKernels(schemas: BitonicSchemas, size: number, paddedSize: n
     numWorkgroups,
   }) => {
     const idx = flatWorkgroupIndex(wid, numWorkgroups) * WORKGROUP_SIZE + lid.x;
+    const size = copyLayout.$.src.length;
     if (idx < size) {
       copyAt(idx);
     }
-    if (valid !== undefined && idx < paddedSize) {
-      valid.$[idx] = d.u32(idx < size);
+    if (idx < validLayout.$.valid.length) {
+      validLayout.$.valid[idx] = d.u32(idx < size);
     }
   });
 
@@ -152,7 +154,7 @@ function makePaddingKernels(schemas: BitonicSchemas, size: number, paddedSize: n
     numWorkgroups,
   }) => {
     const idx = flatWorkgroupIndex(wid, numWorkgroups) * WORKGROUP_SIZE + lid.x;
-    if (idx < size) {
+    if (idx < copyLayout.$.dst.length) {
       copyAt(idx);
     }
   });
@@ -161,7 +163,7 @@ function makePaddingKernels(schemas: BitonicSchemas, size: number, paddedSize: n
 }
 
 function makeGlobalStepKernel(schemas: BitonicSchemas) {
-  const { dataLayout, valid, shouldSwap, swapAt } = schemas;
+  const { dataLayout, padded, shouldSwap, swapAt } = schemas;
 
   return tgpu.computeFn({ workgroupSize: [WORKGROUP_SIZE], in: dispatchIn })(
     ({ lid, wid, numWorkgroups }) => {
@@ -184,8 +186,8 @@ function makeGlobalStepKernel(schemas: BitonicSchemas) {
       const right = dataLayout.$.data[ixj] as number;
       const ascending = (i & k) === 0;
 
-      const leftValid = valid !== undefined ? (valid.$[i] as number) : 1;
-      const rightValid = valid !== undefined ? (valid.$[ixj] as number) : 1;
+      const leftValid = padded ? (validLayout.$.valid[i] as number) : 1;
+      const rightValid = padded ? (validLayout.$.valid[ixj] as number) : 1;
       if (shouldSwap(left, right, leftValid, rightValid, ascending)) {
         swapAt(i, ixj, left, right);
       }
@@ -194,7 +196,7 @@ function makeGlobalStepKernel(schemas: BitonicSchemas) {
 }
 
 function makeLocalKernels(schemas: BitonicSchemas) {
-  const { keyType, hasPayload, payloadType, dataLayout, valsLayout, valid, shouldSwap } = schemas;
+  const { keyType, hasPayload, payloadType, dataLayout, valsLayout, padded, shouldSwap } = schemas;
 
   const localKeys = tgpu.workgroupVar(d.arrayOf(keyType, LOCAL_BLOCK));
   const localVals = tgpu.workgroupVar(d.arrayOf(payloadType, LOCAL_BLOCK));
@@ -204,9 +206,11 @@ function makeLocalKernels(schemas: BitonicSchemas) {
     'use gpu';
     localKeys.$[tid] = dataLayout.$.data[base + tid] as number;
     localKeys.$[tid + WORKGROUP_SIZE] = dataLayout.$.data[base + tid + WORKGROUP_SIZE] as number;
-    if (valid !== undefined) {
-      localValid.$[tid] = valid.$[base + tid] as number;
-      localValid.$[tid + WORKGROUP_SIZE] = valid.$[base + tid + WORKGROUP_SIZE] as number;
+    if (padded) {
+      localValid.$[tid] = validLayout.$.valid[base + tid] as number;
+      localValid.$[tid + WORKGROUP_SIZE] = validLayout.$.valid[
+        base + tid + WORKGROUP_SIZE
+      ] as number;
     }
     if (hasPayload) {
       localVals.$[tid] = std.copy(valsLayout.$.vals[base + tid]);
@@ -218,9 +222,11 @@ function makeLocalKernels(schemas: BitonicSchemas) {
     'use gpu';
     dataLayout.$.data[base + tid] = localKeys.$[tid] as number;
     dataLayout.$.data[base + tid + WORKGROUP_SIZE] = localKeys.$[tid + WORKGROUP_SIZE] as number;
-    if (valid !== undefined) {
-      valid.$[base + tid] = localValid.$[tid] as number;
-      valid.$[base + tid + WORKGROUP_SIZE] = localValid.$[tid + WORKGROUP_SIZE] as number;
+    if (padded) {
+      validLayout.$.valid[base + tid] = localValid.$[tid] as number;
+      validLayout.$.valid[base + tid + WORKGROUP_SIZE] = localValid.$[
+        tid + WORKGROUP_SIZE
+      ] as number;
     }
     if (hasPayload) {
       valsLayout.$.vals[base + tid] = std.copy(localVals.$[tid]);
@@ -232,7 +238,7 @@ function makeLocalKernels(schemas: BitonicSchemas) {
     'use gpu';
     localKeys.$[a] = right;
     localKeys.$[b] = left;
-    if (valid !== undefined) {
+    if (padded) {
       const tmp = localValid.$[a] as number;
       localValid.$[a] = localValid.$[b] as number;
       localValid.$[b] = tmp;
@@ -251,8 +257,8 @@ function makeLocalKernels(schemas: BitonicSchemas) {
     const right = localKeys.$[jLocal] as number;
     const ascending = ((base + iLocal) & k) === 0;
 
-    const leftValid = valid !== undefined ? (localValid.$[iLocal] as number) : 1;
-    const rightValid = valid !== undefined ? (localValid.$[jLocal] as number) : 1;
+    const leftValid = padded ? (localValid.$[iLocal] as number) : 1;
+    const rightValid = padded ? (localValid.$[jLocal] as number) : 1;
     if (shouldSwap(left, right, leftValid, rightValid, ascending)) {
       swapLocalAt(iLocal, jLocal, left, right);
     }
@@ -306,10 +312,172 @@ function makeLocalKernels(schemas: BitonicSchemas) {
   return { localSort, localMerge };
 }
 
+/** Makes the shaders, and returns what makes a sorter of given buffers with them */
+function sorterMaker(root: TgpuRoot, keyType: BitonicKeyType, shape: BitonicSorterShape) {
+  const { compare = defaultCompare, values: valueType } = shape;
+  const layouts = makeBitonicLayouts(keyType, valueType);
+  const { dataLayout, valsLayout } = layouts;
+  const valueArray = valueType && d.arrayOf(valueType);
+
+  const { copyLayout, valuesCopyLayout, ...padding } = makePaddingKernels(layouts);
+  const pad = root.createComputePipeline({ compute: padding.pad });
+  const unpad = root.createComputePipeline({ compute: padding.unpad });
+
+  // Whether there is padding depends on the size, and what fits in workgroup memory on the
+  // device, so there are shaders for each case. Only the ones that get used are compiled
+  function makeVariant(padded: boolean) {
+    const schemas = makeBitonicSchemas(layouts, compare, padded);
+    const { localSort, localMerge } = makeLocalKernels(schemas);
+    return {
+      globalStep: root.createComputePipeline({ compute: makeGlobalStepKernel(schemas) }),
+      localSort: root.createComputePipeline({ compute: localSort }),
+      localMerge: root.createComputePipeline({ compute: localMerge }),
+      sharedMemoryBytes:
+        d.sizeOf(d.arrayOf(keyType, LOCAL_BLOCK)) +
+        (valueType ? d.sizeOf(d.arrayOf(valueType, LOCAL_BLOCK)) : 0) +
+        (padded ? LOCAL_BLOCK * d.sizeOf(d.u32) : 0),
+    };
+  }
+  const denseVariant = makeVariant(false);
+  const paddedVariant = makeVariant(true);
+
+  return runtime((keyBuffer: KeyBuffer, io: BitonicSorterBuffers = {}): BitonicSorter => {
+    const valueBuffer = io.values as ValueBuffer | undefined;
+    const size = keyBuffer.dataType.elementCount;
+    const paddedSize = nextPowerOf2(size);
+    const variant = paddedSize === size ? denseVariant : paddedVariant;
+
+    if (size === 0) {
+      throw new Error('Cannot create a bitonic sorter for an empty buffer.');
+    }
+    if ((valueBuffer === undefined) !== (valueArray === undefined)) {
+      throw new Error('Sorting with values requires both their type and a buffer of them.');
+    }
+    if (valueBuffer && valueBuffer.dataType.elementCount !== size) {
+      throw new Error(
+        `The values buffer (${valueBuffer.dataType.elementCount} elements) must match the key buffer (${size} elements).`,
+      );
+    }
+
+    const owned: { destroy(): void }[] = [];
+    const steps: DispatchStep[] = [];
+
+    let workKeys = keyBuffer;
+    let workValues = valueBuffer;
+    let unpadStep: DispatchStep | undefined;
+    let validBindGroup: TgpuBindGroup | undefined;
+
+    if (paddedSize !== size) {
+      const valid = root.createBuffer(d.arrayOf(d.u32, paddedSize)).$usage('storage');
+      workKeys = root.createBuffer(d.arrayOf(keyType, paddedSize)).$usage('storage') as KeyBuffer;
+      owned.push(valid, workKeys);
+      validBindGroup = root.createBindGroup(validLayout, { valid });
+
+      let padPipeline = pad
+        .with(validBindGroup)
+        .with(root.createBindGroup(copyLayout, { src: keyBuffer, dst: workKeys }));
+      let unpadPipeline = unpad.with(
+        root.createBindGroup(copyLayout, { src: workKeys, dst: keyBuffer }),
+      );
+
+      if (valueBuffer && valueArray) {
+        workValues = root.createBuffer(valueArray(paddedSize)).$usage('storage') as ValueBuffer;
+        owned.push(workValues);
+        padPipeline = padPipeline.with(
+          root.createBindGroup(valuesCopyLayout, { srcVals: valueBuffer, dstVals: workValues }),
+        );
+        unpadPipeline = unpadPipeline.with(
+          root.createBindGroup(valuesCopyLayout, { srcVals: workValues, dstVals: valueBuffer }),
+        );
+      }
+
+      steps.push({
+        pipeline: padPipeline,
+        workgroups: decomposeWorkgroups(Math.ceil(paddedSize / WORKGROUP_SIZE)),
+      });
+      unpadStep = {
+        pipeline: unpadPipeline,
+        workgroups: decomposeWorkgroups(Math.ceil(size / WORKGROUP_SIZE)),
+      };
+    }
+
+    const dataBindGroup = root.createBindGroup(dataLayout, { data: workKeys });
+    const valsBindGroup = workValues
+      ? root.createBindGroup(valsLayout, { vals: workValues })
+      : undefined;
+
+    function bindData(pipeline: TgpuComputePipeline): TgpuComputePipeline {
+      let bound = pipeline.with(dataBindGroup);
+      bound = valsBindGroup ? bound.with(valsBindGroup) : bound;
+      return validBindGroup ? bound.with(validBindGroup) : bound;
+    }
+
+    function pushStep(
+      pipeline: TgpuComputePipeline,
+      k: number,
+      jShift: number,
+      workgroups: [number, number, number],
+    ): void {
+      const uniforms = root.createBuffer(stepUniformsType, { k, jShift }).$usage('uniform');
+      owned.push(uniforms);
+
+      steps.push({
+        pipeline: pipeline.with(root.createBindGroup(stepLayout, { uniforms })),
+        workgroups,
+      });
+    }
+
+    const useLocalKernels =
+      paddedSize >= LOCAL_BLOCK &&
+      variant.sharedMemoryBytes <= root.device.limits.maxComputeWorkgroupStorageSize;
+
+    const globalWorkgroups = decomposeWorkgroups(Math.ceil(paddedSize / 2 / WORKGROUP_SIZE));
+    const globalPipeline = bindData(variant.globalStep);
+
+    if (useLocalKernels) {
+      const localMergePipeline = bindData(variant.localMerge);
+      const blockWorkgroups = decomposeWorkgroups(paddedSize / LOCAL_BLOCK);
+
+      steps.push({ pipeline: bindData(variant.localSort), workgroups: blockWorkgroups });
+      for (let k = LOCAL_BLOCK * 2; k <= paddedSize; k <<= 1) {
+        for (let j = k >> 1; j >= LOCAL_BLOCK; j >>= 1) {
+          pushStep(globalPipeline, k, Math.log2(j), globalWorkgroups);
+        }
+        pushStep(localMergePipeline, k, 0, blockWorkgroups);
+      }
+    } else {
+      for (let k = 2; k <= paddedSize; k <<= 1) {
+        for (let j = k >> 1; j > 0; j >>= 1) {
+          pushStep(globalPipeline, k, Math.log2(j), globalWorkgroups);
+        }
+      }
+    }
+
+    if (unpadStep) {
+      steps.push(unpadStep);
+    }
+
+    return {
+      size,
+      paddedSize,
+      ...stepRunner(root.device, steps),
+
+      destroy(): void {
+        for (const buffer of owned) {
+          buffer.destroy();
+        }
+      },
+    };
+  });
+}
+
 /**
  * Creates a bitonic sorter for a `u32`, `i32` or `f32` key buffer, optionally reordering
  * a payload buffer alongside the keys. The order is defined by an arbitrary comparator.
  * All GPU resources are created up front, so `run` only records dispatches.
+ *
+ * Given types of keys and values instead of buffers, returns a function that creates sorters
+ * for buffers of any size. It's one that can be returned from `precompile()`.
  */
 export function createBitonicSorter<
   TKey extends BitonicKeyType,
@@ -318,145 +486,28 @@ export function createBitonicSorter<
   root: TgpuRoot,
   data: TgpuBuffer<d.WgslArray<TKey>> & StorageFlag,
   options?: BitonicSorterOptions<TValue>,
-): BitonicSorter {
-  const keyBuffer = data as KeyBuffer;
-  const valueBuffer = options?.values as ValueBuffer | undefined;
-
-  const keyType = keyBuffer.dataType.elementType;
-  const size = keyBuffer.dataType.elementCount;
-  const paddedSize = nextPowerOf2(size);
-
-  if (size === 0) {
-    throw new Error('Cannot create a bitonic sorter for an empty buffer.');
+): BitonicSorter;
+export function createBitonicSorter<
+  TKey extends BitonicKeyType,
+  TValue extends d.AnyWgslData = d.AnyWgslData,
+>(
+  root: TgpuRoot,
+  keyType: TKey,
+  shape?: BitonicSorterShape<TValue>,
+): (
+  data: TgpuBuffer<d.WgslArray<TKey>> & StorageFlag,
+  io?: BitonicSorterBuffers<TValue>,
+) => BitonicSorter;
+export function createBitonicSorter(
+  root: TgpuRoot,
+  keysOrType: unknown,
+  options: BitonicSorterOptions | BitonicSorterShape = {},
+): unknown {
+  const target = keysOrType as KeyBuffer | BitonicKeyType;
+  if (d.isData(target)) {
+    return sorterMaker(root, target, options as BitonicSorterShape);
   }
-  if (valueBuffer && valueBuffer.dataType.elementCount !== size) {
-    throw new Error(
-      `The values buffer (${valueBuffer.dataType.elementCount} elements) must match the key buffer (${size} elements).`,
-    );
-  }
-
-  const valid = paddedSize !== size ? root.createMutable(d.arrayOf(d.u32, paddedSize)) : undefined;
-  const schemas = makeBitonicSchemas(
-    keyType,
-    valueBuffer?.dataType.elementType,
-    options?.compare ?? defaultCompare,
-    valid,
-  );
-  const owned: { destroy(): void }[] = valid ? [valid.buffer] : [];
-  const steps: DispatchStep[] = [];
-
-  let workKeys = keyBuffer;
-  let workValues = valueBuffer;
-  let unpadStep: DispatchStep | undefined;
-
-  if (paddedSize !== size) {
-    const { copyLayout, valuesCopyLayout, pad, unpad } = makePaddingKernels(
-      schemas,
-      size,
-      paddedSize,
-    );
-    workKeys = root.createBuffer(d.arrayOf(keyType, paddedSize)).$usage('storage') as KeyBuffer;
-    owned.push(workKeys);
-
-    let padPipeline = root
-      .createComputePipeline({ compute: pad })
-      .with(root.createBindGroup(copyLayout, { src: keyBuffer, dst: workKeys }));
-    let unpadPipeline = root
-      .createComputePipeline({ compute: unpad })
-      .with(root.createBindGroup(copyLayout, { src: workKeys, dst: keyBuffer }));
-
-    if (valueBuffer) {
-      workValues = root
-        .createBuffer(d.arrayOf(valueBuffer.dataType.elementType, paddedSize))
-        .$usage('storage') as ValueBuffer;
-      owned.push(workValues);
-      padPipeline = padPipeline.with(
-        root.createBindGroup(valuesCopyLayout, { srcVals: valueBuffer, dstVals: workValues }),
-      );
-      unpadPipeline = unpadPipeline.with(
-        root.createBindGroup(valuesCopyLayout, { srcVals: workValues, dstVals: valueBuffer }),
-      );
-    }
-
-    steps.push({
-      pipeline: padPipeline,
-      workgroups: decomposeWorkgroups(Math.ceil(paddedSize / WORKGROUP_SIZE)),
-    });
-    unpadStep = {
-      pipeline: unpadPipeline,
-      workgroups: decomposeWorkgroups(Math.ceil(size / WORKGROUP_SIZE)),
-    };
-  }
-
-  const dataBindGroup = root.createBindGroup(schemas.dataLayout, { data: workKeys });
-  const valsBindGroup = workValues
-    ? root.createBindGroup(schemas.valsLayout, { vals: workValues })
-    : undefined;
-
-  function createSortPipeline(compute: TgpuComputeFn): TgpuComputePipeline {
-    const pipeline = root.createComputePipeline({ compute }).with(dataBindGroup);
-    return valsBindGroup ? pipeline.with(valsBindGroup) : pipeline;
-  }
-
-  function pushStep(
-    pipeline: TgpuComputePipeline,
-    k: number,
-    jShift: number,
-    workgroups: [number, number, number],
-  ): void {
-    const uniforms = root.createBuffer(stepUniformsType, { k, jShift }).$usage('uniform');
-    owned.push(uniforms);
-
-    steps.push({
-      pipeline: pipeline.with(root.createBindGroup(stepLayout, { uniforms })),
-      workgroups,
-    });
-  }
-
-  const sharedMemoryBytes =
-    d.sizeOf(d.arrayOf(keyType, LOCAL_BLOCK)) +
-    (schemas.valueType ? d.sizeOf(d.arrayOf(schemas.valueType, LOCAL_BLOCK)) : 0) +
-    (valid ? LOCAL_BLOCK * d.sizeOf(d.u32) : 0);
-  const useLocalKernels =
-    paddedSize >= LOCAL_BLOCK &&
-    sharedMemoryBytes <= root.device.limits.maxComputeWorkgroupStorageSize;
-
-  const globalWorkgroups = decomposeWorkgroups(Math.ceil(paddedSize / 2 / WORKGROUP_SIZE));
-  const globalPipeline = createSortPipeline(makeGlobalStepKernel(schemas));
-
-  if (useLocalKernels) {
-    const { localSort, localMerge } = makeLocalKernels(schemas);
-    const localMergePipeline = createSortPipeline(localMerge);
-    const blockWorkgroups = decomposeWorkgroups(paddedSize / LOCAL_BLOCK);
-
-    steps.push({ pipeline: createSortPipeline(localSort), workgroups: blockWorkgroups });
-    for (let k = LOCAL_BLOCK * 2; k <= paddedSize; k <<= 1) {
-      for (let j = k >> 1; j >= LOCAL_BLOCK; j >>= 1) {
-        pushStep(globalPipeline, k, Math.log2(j), globalWorkgroups);
-      }
-      pushStep(localMergePipeline, k, 0, blockWorkgroups);
-    }
-  } else {
-    for (let k = 2; k <= paddedSize; k <<= 1) {
-      for (let j = k >> 1; j > 0; j >>= 1) {
-        pushStep(globalPipeline, k, Math.log2(j), globalWorkgroups);
-      }
-    }
-  }
-
-  if (unpadStep) {
-    steps.push(unpadStep);
-  }
-
-  return {
-    size,
-    paddedSize,
-    ...stepRunner(root.device, steps),
-
-    destroy(): void {
-      for (const buffer of owned) {
-        buffer.destroy();
-      }
-    },
-  };
+  const { values, compare } = options as BitonicSorterOptions;
+  const shape = { compare, values: values?.dataType.elementType };
+  return sorterMaker(root, target.dataType.elementType, shape)(target, { values });
 }
