@@ -44,3 +44,37 @@ describe('@typegpu/radiance-cascades, with a size known at build time', async ()
     expectSame(runs);
   });
 });
+
+describe('jump flood of @typegpu/sdf, resized at runtime', async () => {
+  const runs = await runBoth('runtime/jumpFloodResize/index.ts');
+
+  it('works the same precompiled', () => {
+    expect(runs.pruned.result).toStrictEqual({
+      sizes: [
+        [800, 600],
+        [1, 1],
+        [1023, 77],
+      ],
+      thumb: [16, 16],
+    });
+    expectSame(runs);
+  });
+
+  it('makes pipelines once for every size', () => {
+    expect(runs.pruned.created.computePipeline).toBe(3);
+  });
+});
+
+describe('@typegpu/radiance-cascades, with sizes and outputs from runtime', async () => {
+  const runs = await runBoth('runtime/radianceCascadesResize/index.ts');
+
+  it('works the same precompiled', () => {
+    expect(runs.pruned.result).toMatchObject({
+      errors: [/Size could not be inferred/, /sdfResolution must be positive/].map((message) =>
+        expect.stringMatching(message),
+      ),
+      same: true,
+    });
+    expectSame(runs);
+  });
+});
