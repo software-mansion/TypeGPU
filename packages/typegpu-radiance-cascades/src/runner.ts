@@ -9,6 +9,7 @@ import {
   type TgpuTexture,
   type TgpuTextureView,
 } from 'typegpu';
+import { runtime } from '@typegpu/prune';
 import {
   type BaseStoredRayDim,
   baseStoredRayDimSlot,
@@ -294,13 +295,14 @@ export function create(options: CascadesOptions): RadianceCascadesExecutor<Outpu
     ];
 
     return {
-      run,
-      with: (bg) => createExecutor([...additionalBindGroups, bg]),
-      destroy,
+      run: runtime(run),
+      with: runtime((bg) => createExecutor([...additionalBindGroups, bg])),
+      destroy: runtime(destroy),
       output: dst,
-      initSync: () => pipelines.forEach((pipeline) => pipeline.initSync()),
-      initAsync: () =>
+      initSync: runtime(() => pipelines.forEach((pipeline) => pipeline.initSync())),
+      initAsync: runtime(() =>
         Promise.all(pipelines.map((pipeline) => pipeline.initAsync())).then(() => {}),
+      ),
     };
   }
 

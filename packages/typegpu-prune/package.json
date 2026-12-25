@@ -87,6 +87,8 @@
     "unplugin-typegpu": "workspace:^"
   },
   "devDependencies": {
+    "@typegpu/radiance-cascades": "workspace:*",
+    "@typegpu/sdf": "workspace:*",
     "@typegpu/tgpu-dev-cli": "workspace:*",
     "@types/babel__traverse": "^7.20.7",
     "@types/node": "catalog:types",
