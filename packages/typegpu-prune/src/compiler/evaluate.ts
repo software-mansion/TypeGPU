@@ -53,18 +53,33 @@ function resolveFromUserFile(arrowFile: string, userDir: string): Plugin {
   };
 }
 
+export interface RuntimeFunctionsOptions {
+  typegpu?: TypegpuOptions | undefined;
+  /**
+   * Modules without `runtime()` whose functions get an IR too, by their path. Runtime functions
+   * bring what they use from these along, instead of leaving it an import. Hosts that aren't JS
+   * have no other way to call it.
+   */
+  include?: ((path: string) => boolean) | undefined;
+}
+
 /** Instruments modules with `runtime()` functions. Takes over from unplugin-typegpu in those, so it runs that too */
-export function runtimeFunctions(typegpuOptions?: TypegpuOptions): Plugin {
+export function runtimeFunctions({
+  typegpu: typegpuOptions,
+  include,
+}: RuntimeFunctionsOptions = {}): Plugin {
   const transform = createTypegpuTransform(typegpuOptions);
   return {
     name: 'typegpu-prune:runtime-functions',
     setup(ctx) {
       ctx.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (args) => {
         const code = await readFile(args.path, 'utf8');
-        if (!usesRuntime(code)) {
+        const always = include?.(args.path) ?? false;
+        if (!always && !usesRuntime(code)) {
           return undefined;
         }
         const marked = await markRuntimeFunctions(code, args.path, {
+          always,
           async resolve(source) {
             if (/^typegpu(\/.*)?$/.test(source)) {
               return undefined;
@@ -145,7 +160,7 @@ export default () => serializePrecompiled(fn, options, ${JSON.stringify({ reserv
       metafile: true,
       plugins: [
         resolveFromUserFile(arrowFile, dirname(options.filename)),
-        runtimeFunctions(options.typegpuOptions),
+        runtimeFunctions({ typegpu: options.typegpuOptions }),
         typegpuPlugin(options.typegpuOptions ?? {}),
       ],
     });
