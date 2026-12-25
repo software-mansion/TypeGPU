@@ -116,6 +116,8 @@ function isGpuFunction(path: FunctionPath): boolean {
 export interface MarkOptions {
   /** Resolves an import of this module to a path, for imports runtime functions keep */
   resolve?: ((source: string) => Promise<string | undefined>) | undefined;
+  /** Gives functions their IR even if the module doesn't import `runtime` */
+  always?: boolean | undefined;
 }
 
 export async function markRuntimeFunctions(
@@ -123,7 +125,7 @@ export async function markRuntimeFunctions(
   filename: string,
   options: MarkOptions = {},
 ): Promise<{ code: string; map: ReturnType<MagicString['generateMap']> } | undefined> {
-  if (!usesRuntime(code)) {
+  if (!options.always && !usesRuntime(code)) {
     return undefined;
   }
   const ast = parser.parse(code, {
@@ -237,7 +239,7 @@ export async function markRuntimeFunctions(
       }
     },
   });
-  if (!hasMarker) {
+  if (!hasMarker && !options.always) {
     return undefined;
   }
   await Promise.all(

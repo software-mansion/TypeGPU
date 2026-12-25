@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import typegpuPlugin from 'unplugin-typegpu/esbuild';
+import { runtimeFunctions } from '../../src/compiler/evaluate.ts';
 import type { CaptureOptions, CaptureResult } from '../../src/capture.ts';
 
 export async function captureFixture(
@@ -28,7 +29,11 @@ export default () => capture(fn, ${JSON.stringify(options)});
     format: 'esm',
     platform: 'node',
     logLevel: 'silent',
-    plugins: [typegpuPlugin({})],
+    plugins: [
+      // Nothing can stay an import in an artifact read elsewhere
+      runtimeFunctions({ include: (path) => path.includes('/test/fixtures/') }),
+      typegpuPlugin({}),
+    ],
   });
   const { default: run } = await import(pathToFileURL(outfile).href);
   return run();

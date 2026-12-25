@@ -26,7 +26,7 @@ export function createValues(root: TgpuRoot) {
   const { device } = root;
   const { queue, limits } = device;
 
-  return runtime(() => [
+  return runtime((): unknown[] => [
     Object.is(special[0], -0),
     special,
     3 in special,
@@ -51,7 +51,7 @@ export function createState() {
   const vector = d.vec3f(1, 2, 3);
   const counter: Counter = {
     n: 1,
-    add(by = this.n) {
+    add(this: Counter, by = this.n) {
       this.n += by;
       return this;
     },
