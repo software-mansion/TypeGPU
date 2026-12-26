@@ -6,7 +6,7 @@ import { cancelExit, confirmStep, failAndExit, rgbText } from './utils/prompts.t
 import { scaffoldProject, prepareDirectory } from './utils/files.ts';
 import { getProjectName, isValidPackageName, getPackageName } from './utils/inputs.ts';
 import { detect, resolveCommand } from 'package-manager-detector';
-import { addAgentSkills, askForAgentSkills } from './steps/skills.ts';
+import { setupAgentSkills } from './steps/skills.ts';
 import { writeAgentRules } from './steps/agents.ts';
 import {
   DEFAULT_PROJECT_TEMPLATE,
@@ -106,11 +106,7 @@ export async function createProject(cwd: string, options?: CreateProjectOptions)
 
   writeAgentRules(root, pm, pkg);
 
-  if (nonInteractive) {
-    addAgentSkills(pm, { nonInteractive: true });
-  } else {
-    await askForAgentSkills(pm);
-  }
+  await setupAgentSkills(pm, { nonInteractive, skipSkills: options?.skipSkills ?? false });
 
   const cdPath = path.relative(cwd, root);
   const installCmd = resolveCommand(pm, 'install', []);
