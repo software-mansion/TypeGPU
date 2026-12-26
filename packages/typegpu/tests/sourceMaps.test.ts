@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect } from 'vitest';
 import { d, ResolutionError, setGlobalErrorSourcePreference, std, tgpu } from 'typegpu';
-import { it } from 'typegpu-testing-utility';
+import { CAPTURE, captureSnippets, it } from 'typegpu-testing-utility';
 
 const fail0 = () => {
   'use gpu';
@@ -394,6 +394,39 @@ describe('[filepath-and-location] source mapped errors', () => {
       - fn*:fn
       - fn*:fn() (defined at <root-path>/typegpu/tests/sourceMaps.test.ts:382:22):
       Cannot convert 'a' of type 'vec4f' to any of the target types: [bool]"
+    `);
+  });
+
+  it('reuses snippets (precondition for test below)', () => {
+    const fn = () => {
+      'use gpu';
+      const m = false;
+      const n = CAPTURE(m);
+      const k = !CAPTURE(m);
+    };
+
+    const snips = captureSnippets(fn);
+
+    expect(snips[0]).toBeDefined();
+    expect(snips[0]).toBe(snips[1]);
+  });
+
+  it('links correct source for reused snippets', () => {
+    const fn = () => {
+      'use gpu';
+      const m = d.vec3b();
+      const n = m;
+      const k = !m; // 'm' is a reused snippet
+    };
+
+    const err = expectError(() => tgpu.resolve([fn])) as ResolutionError;
+
+    expect(stripRoot(err.message)).toMatchInlineSnapshot(`
+      "Resolution of the following tree failed:
+      - <root>
+      - fn*:fn
+      - fn*:fn() (at <root-path>/typegpu/tests/sourceMaps.test.ts:419:18):
+      Unary operator ! requires boolean operand. Got 'm' of type vec3<bool>. For component-wise negation, use 'std.not'."
     `);
   });
 });
