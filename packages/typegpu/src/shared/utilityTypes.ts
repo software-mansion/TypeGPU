@@ -52,6 +52,12 @@ export type Mutable<T> = {
  */
 export type Assume<T, U> = T extends U ? T : U;
 
+export type Float16ArrayIfAvailable = typeof globalThis extends {
+  Float16Array: { prototype: infer P };
+}
+  ? P
+  : never;
+
 /**
  * Any typed array
  */
@@ -60,7 +66,7 @@ export type TypedArray =
   | Uint16Array
   | Uint32Array
   | Int32Array
-  | Float16Array
+  | Float16ArrayIfAvailable
   | Float32Array
   | Float64Array;
 
