@@ -853,6 +853,76 @@ describe('pipe', () => {
   });
 });
 
+describe('MissingBindGroupsError hint', () => {
+  it('includes a hint when a bind group with matching layout entries was provided via pipeline.with or pass.setBindGroup', ({
+    root,
+  }) => {
+    const layout = tgpu.bindGroupLayout({ values: { storage: d.arrayOf(d.u32, 4) } });
+    const copiedLayout = tgpu.bindGroupLayout({ values: { storage: d.arrayOf(d.u32, 4) } });
+    const unrelatedLayout = tgpu.bindGroupLayout({ other: { uniform: d.f32 } });
+
+    const buffer = root.createBuffer(d.arrayOf(d.u32, 4)).$usage('storage');
+    const otherBuffer = root.createBuffer(d.f32).$usage('uniform');
+    const copiedBindGroup = root.createBindGroup(copiedLayout, { values: buffer });
+    const unrelatedBindGroup = root.createBindGroup(unrelatedLayout, { other: otherBuffer });
+
+    const pipeline = root.createComputePipeline({
+      compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
+        layout.$.values;
+      }),
+    });
+
+    expect(() => pipeline.with(copiedBindGroup).dispatchWorkgroups(1)).toThrow(
+      MissingBindGroupsError,
+    );
+    expect(() => pipeline.with(copiedBindGroup).dispatchWorkgroups(1)).toThrow(
+      /different object.*pass\.setBindGroup\(layout, bindGroup\)/,
+    );
+
+    expect(() => pipeline.with(unrelatedBindGroup).dispatchWorkgroups(1)).toThrow(
+      new MissingBindGroupsError([layout]),
+    );
+    expect(() => pipeline.with(unrelatedBindGroup).dispatchWorkgroups(1)).not.toThrow(
+      /different object/,
+    );
+
+    expect(() => pipeline.with(layout, copiedBindGroup).dispatchWorkgroups(1)).not.toThrow();
+
+    const encoder = root.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    pass.setBindGroup(copiedBindGroup);
+    expect(() => pipeline.with(pass).dispatchWorkgroups(1)).toThrow(MissingBindGroupsError);
+    expect(() => pipeline.with(pass).dispatchWorkgroups(1)).toThrow(
+      /different object.*pass\.setBindGroup\(layout, bindGroup\)/,
+    );
+    pass.setBindGroup(layout, copiedBindGroup);
+    expect(() => pipeline.with(pass).dispatchWorkgroups(1)).not.toThrow();
+    pass.end();
+  });
+
+  it('does not include a hint when a pipeline uses two layouts with identical entries and one is missing', ({
+    root,
+  }) => {
+    const layoutA = tgpu.bindGroupLayout({ values: { storage: d.arrayOf(d.u32, 4) } });
+    const layoutB = tgpu.bindGroupLayout({ values: { storage: d.arrayOf(d.u32, 4) } });
+
+    const buffer = root.createBuffer(d.arrayOf(d.u32, 4)).$usage('storage');
+    const bindGroupA = root.createBindGroup(layoutA, { values: buffer });
+
+    const pipeline = root.createComputePipeline({
+      compute: tgpu.computeFn({ workgroupSize: [1] })(() => {
+        layoutA.$.values;
+        layoutB.$.values;
+      }),
+    });
+
+    expect(() => pipeline.with(bindGroupA).dispatchWorkgroups(1)).toThrow(
+      new MissingBindGroupsError([layoutB]),
+    );
+    expect(() => pipeline.with(bindGroupA).dispatchWorkgroups(1)).not.toThrow(/different object/);
+  });
+});
+
 describe('types', () => {
   it('compute is assignable to a bare TgpuComputeFn', () => {
     const computeMain = tgpu.computeFn({

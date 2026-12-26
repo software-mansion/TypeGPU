@@ -176,12 +176,45 @@ export class NotUniformError extends Error {
   }
 }
 
+function entryKind(entry: TgpuBindGroupLayout['entries'][string]): string {
+  if (entry === null) return 'null';
+  if ('uniform' in entry) return 'uniform';
+  if ('storage' in entry) return 'storage';
+  if ('sampler' in entry) return 'sampler';
+  if ('texture' in entry) return 'texture';
+  if ('storageTexture' in entry) return 'storageTexture';
+  if ('externalTexture' in entry) return 'externalTexture';
+  return 'unknown';
+}
+
+function layoutsHaveSameEntries(a: TgpuBindGroupLayout, b: TgpuBindGroupLayout): boolean {
+  const keysA = Object.keys(a.entries);
+  const keysB = Object.keys(b.entries);
+  if (keysA.length === 0 || keysA.length !== keysB.length) return false;
+  return keysA.every(
+    (key, i) =>
+      key === keysB[i] && entryKind(a.entries[key] ?? null) === entryKind(b.entries[key] ?? null),
+  );
+}
+
 export class MissingBindGroupsError extends Error {
-  constructor(layouts: Iterable<TgpuBindGroupLayout>) {
+  constructor(
+    layouts: Iterable<TgpuBindGroupLayout>,
+    providedLayouts?: Iterable<TgpuBindGroupLayout>,
+  ) {
+    const missing = [...layouts];
+    const provided = providedLayouts ? [...providedLayouts] : [];
+    const hasMatchingEntries = missing.some((m) =>
+      provided.some((p) => p !== m && layoutsHaveSameEntries(m, p)),
+    );
+    const hint = hasMatchingEntries
+      ? ' A bind group with matching layout entries was provided, but its layout is a different object (for example, a transferred bind group). Pass the layout explicitly: pass.setBindGroup(layout, bindGroup) or pipeline.with(layout, bindGroup).'
+      : '';
+
     super(
-      `Missing bind groups for layouts: '${[...layouts]
+      `Missing bind groups for layouts: '${missing
         .map((layout) => getName(layout) ?? '<unnamed>')
-        .join(', ')}'. Please provide it using pipeline.with(bindGroup).(...)`,
+        .join(', ')}'. Please provide it using pipeline.with(bindGroup).(...)${hint}`,
     );
 
     // Set the prototype explicitly.

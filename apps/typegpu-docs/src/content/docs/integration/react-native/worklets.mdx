@@ -132,6 +132,9 @@ A transferred pipeline still runs its `console.log` calls, but only the runtime 
 A transferred query set shares the underlying `GPUQuerySet`, but each runtime keeps its own resolve and read buffers.
 Call `resolve()` and `read()` on the same side, and do not resolve into one query set from both.
 
+**Transferred bind groups carry a copy of their layout.**
+When a bind group created on one runtime is used with a pipeline created on another (whose shader references the local module's layout), pass the layout explicitly with the two-argument form: `pass.setBindGroup(layout, bindGroup)` or `pipeline.with(layout, bindGroup)`.
+
 :::note
 Definitions created dynamically (inside components or worklets) cannot be captured for use on another runtime.
 Keep them at module scope in files covered by `importForwarding`.
