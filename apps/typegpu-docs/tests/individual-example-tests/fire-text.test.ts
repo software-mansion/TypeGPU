@@ -639,7 +639,7 @@ describe('fire-text example', () => {
       }
 
       fn hsvToRgb(hsv: vec3f) -> vec3f {
-        let h = hsv.x;
+        let h = fract(hsv.x);
         let s = hsv.y;
         let v = hsv.z;
         let i = floor((h * 6f));
@@ -691,7 +691,7 @@ describe('fire-text example', () => {
       fn tintByFireColor(rgb: vec3f) -> vec3f {
         let hsv = rgbToHsv(rgb);
         let tint = (&shadingUniform.fireTint);
-        return hsvToRgb(vec3f(fract(((hsv.x + (*tint).x) + 1f)), (hsv.y * (*tint).y), hsv.z));
+        return hsvToRgb(vec3f((hsv.x + (*tint).x), (hsv.y * (*tint).y), hsv.z));
       }
 
       struct smokeFragment_Input {
@@ -801,7 +801,7 @@ describe('fire-text example', () => {
       }
 
       fn hsvToRgb(hsv: vec3f) -> vec3f {
-        let h = hsv.x;
+        let h = fract(hsv.x);
         let s = hsv.y;
         let v = hsv.z;
         let i = floor((h * 6f));
@@ -853,7 +853,7 @@ describe('fire-text example', () => {
       fn tintByFireColor(rgb: vec3f) -> vec3f {
         let hsv = rgbToHsv(rgb);
         let tint = (&shadingUniform.fireTint);
-        return hsvToRgb(vec3f(fract(((hsv.x + (*tint).x) + 1f)), (hsv.y * (*tint).y), hsv.z));
+        return hsvToRgb(vec3f((hsv.x + (*tint).x), (hsv.y * (*tint).y), hsv.z));
       }
 
       struct particleFragment_Input {
