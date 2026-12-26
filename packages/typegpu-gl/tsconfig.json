@@ -3,8 +3,9 @@
   "compilerOptions": {
     "declaration": false,
     "noEmit": true,
-    "emitDeclarationOnly": false
+    "emitDeclarationOnly": false,
+    "types": ["@webgpu/types", "node"]
   },
-  "include": ["src/**/*", "tests/**/*"],
+  "include": ["src/**/*", "tests/**/*", "*.ts", "*.mts"],
   "exclude": ["node_modules", "dist"]
 }
