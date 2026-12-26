@@ -1,9 +1,8 @@
 import ts from 'typescript';
 import MagicString from 'magic-string';
-import { readdir } from 'fs/promises';
+import { readdir, rm, writeFile } from 'fs/promises';
 import { basename, dirname, extname, join, relative } from 'path';
 import { fileURLToPath } from 'url';
-import { writeFile } from 'fs/promises';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const projectRoot = join(__dirname, '..');
@@ -30,6 +29,20 @@ const assignmentOperators = [
 ];
 
 const commutativeMethods = ['add', 'mul'];
+
+async function removeStaleOutputs(dir: string) {
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+
+  await Promise.all(
+    entries
+      .filter(
+        (entry) =>
+          entry.isFile() &&
+          (entry.name.endsWith('.tsnotover.ts') || entry.name.endsWith('.tsnotover.tsx')),
+      )
+      .map((entry) => rm(join(entry.parentPath, entry.name))),
+  );
+}
 
 async function findTypeScriptFiles(dir: string): Promise<string[]> {
   const files: string[] = [];
@@ -230,6 +243,10 @@ function transformFile(
 }
 
 async function main() {
+  console.log('Removing stale tsnotover files...');
+
+  await removeStaleOutputs(examplesDir);
+
   console.log('Finding TypeScript files in examples directory...');
 
   const allFiles = await findTypeScriptFiles(examplesDir);
