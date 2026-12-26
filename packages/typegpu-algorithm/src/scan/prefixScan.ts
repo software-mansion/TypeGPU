@@ -8,16 +8,16 @@ import {
 import { decomposeWorkgroups } from '../dispatch.ts';
 import { type DispatchStep, stepRunner } from '../runPass.ts';
 import type { RunOptions } from '../types.ts';
-import { makeApplySumsKernel, makeScanKernel } from './kernels.ts';
+import { makeReduceKernel, makeScanKernel } from './kernels.ts';
 import { BLOCK_SIZE, makeScanSchemas, type ScanElementType, type ScanSchemas } from './schemas.ts';
-import type { BinaryOp } from './types.ts';
+import type { BinaryOp, ScanOptions } from './types.ts';
 
 export type ScanBuffer<TElement extends ScanElementType = ScanElementType> = TgpuBuffer<
   d.WgslArray<TElement>
 > &
   StorageFlag;
 
-export interface PrefixScanOptions extends BinaryOp {
+export interface PrefixScanOptions extends ScanOptions {
   /** Computes only the aggregate of the buffer instead of the full scan. Defaults to false */
   reduceOnly?: boolean;
 }
@@ -44,8 +44,8 @@ export interface PrefixScanPlan<TElement extends ScanElementType = ScanElementTy
 
 interface ScanPipelines {
   schemas: ScanSchemas;
+  reduce: TgpuComputePipeline;
   scan: TgpuComputePipeline;
-  applySums: TgpuComputePipeline;
 }
 
 interface CacheLike<K, V> {
@@ -73,24 +73,27 @@ function pipelinesFor(
   root: TgpuRoot,
   elementType: ScanElementType,
   options: PrefixScanOptions,
-  reduceOnly: boolean,
 ): ScanPipelines {
-  const { operation, identityElement } = options;
+  const { operation, identityElement, subgroups = true } = options;
   const byOperation = getOrCreate(pipelineCache, root, () => new WeakMap());
   const byVariant = getOrCreate(byOperation, operation, () => new Map());
 
-  return getOrCreate(byVariant, `${elementType.type}_${identityElement}_${reduceOnly}`, () => {
+  return getOrCreate(byVariant, `${elementType.type}_${identityElement}_${subgroups}`, () => {
     const schemas = makeScanSchemas(elementType);
     return {
       schemas,
-      scan: root.createComputePipeline({
-        compute: makeScanKernel(schemas, operation, identityElement, reduceOnly),
+      reduce: root.createComputePipeline({
+        compute: makeReduceKernel(schemas, options),
       }),
-      applySums: root.createComputePipeline({
-        compute: makeApplySumsKernel(schemas, operation),
+      scan: root.createComputePipeline({
+        compute: makeScanKernel(schemas, options),
       }),
     };
   });
+}
+
+function blockCount(buffer: ScanBuffer): number {
+  return Math.ceil(buffer.dataType.elementCount / BLOCK_SIZE);
 }
 
 function prepare(root: TgpuRoot, buffer: ScanBuffer, options: PrefixScanOptions) {
@@ -100,49 +103,48 @@ function prepare(root: TgpuRoot, buffer: ScanBuffer, options: PrefixScanOptions)
 
   const reduceOnly = options.reduceOnly ?? false;
   const elementType = buffer.dataType.elementType;
-  const { schemas, scan, applySums } = pipelinesFor(root, elementType, options, reduceOnly);
+  const { schemas, scan, reduce } = pipelinesFor(root, elementType, options);
 
   const steps: DispatchStep[] = [];
   const scratch: ScanBuffer[] = [];
-  const applyLevels: { target: ScanBuffer; sums: ScanBuffer; numWorkgroups: number }[] = [];
 
-  let current: ScanBuffer = buffer;
-  let resultBuffer: ScanBuffer = buffer;
-
-  for (;;) {
-    const numWorkgroups = Math.ceil(current.dataType.elementCount / BLOCK_SIZE);
-    const sums = root.createBuffer(d.arrayOf(elementType, numWorkgroups)).$usage('storage');
-    scratch.push(sums);
-
+  function addStep(pipeline: TgpuComputePipeline, input: ScanBuffer, sums: ScanBuffer) {
     steps.push({
-      pipeline: scan.with(root.createBindGroup(schemas.scanLayout, { input: current, sums })),
-      workgroups: decomposeWorkgroups(numWorkgroups),
+      pipeline: pipeline.with(root.createBindGroup(schemas.scanLayout, { input, sums })),
+      workgroups: decomposeWorkgroups(blockCount(input)),
     });
-
-    if (numWorkgroups === 1) {
-      if (reduceOnly) {
-        resultBuffer = sums;
-      }
-      break;
-    }
-
-    applyLevels.push({ target: current, sums, numWorkgroups });
-    current = sums;
   }
 
-  if (!reduceOnly) {
-    for (const level of applyLevels.toReversed()) {
-      steps.push({
-        pipeline: applySums.with(
-          root.createBindGroup(schemas.applySumsLayout, { input: level.target, sums: level.sums }),
-        ),
-        workgroups: decomposeWorkgroups(level.numWorkgroups),
-      });
+  // Every level holds the block sums of the previous one
+  const levels = [buffer];
+  let top = buffer;
+  function reduceTop() {
+    const sums = root.createBuffer(d.arrayOf(elementType, blockCount(top))).$usage('storage');
+    scratch.push(sums);
+    addStep(reduce, top, sums);
+    levels.push(sums);
+    top = sums;
+  }
+
+  while (blockCount(top) > 1) {
+    reduceTop();
+  }
+
+  if (reduceOnly) {
+    reduceTop();
+  } else {
+    let sums: ScanBuffer = root
+      .createBuffer(d.arrayOf(elementType, 1), [options.identityElement])
+      .$usage('storage');
+    scratch.push(sums);
+    for (const level of levels.toReversed()) {
+      addStep(scan, level, sums);
+      sums = level;
     }
   }
 
   const plan: PrefixScanPlan = {
-    resultBuffer,
+    resultBuffer: reduceOnly ? top : buffer,
     ...stepRunner(root.device, steps),
 
     destroy(): void {
@@ -158,7 +160,7 @@ function prepare(root: TgpuRoot, buffer: ScanBuffer, options: PrefixScanOptions)
 /**
  * Creates a reusable plan for an exclusive prefix scan (or, with `reduceOnly`, a reduction)
  * of `buffer` in place with the given associative operation. Pipelines are shared between
- * plans created for the same `root`, `operation`, `identityElement` and element type.
+ * plans created for the same `root`, element type, `operation`, `identityElement` and `subgroups`.
  */
 export function createPrefixScan<TElement extends ScanElementType>(
   root: TgpuRoot,
@@ -172,9 +174,9 @@ export function createPrefixScan<TElement extends ScanElementType>(
 export function prefixScan<TElement extends ScanElementType>(
   root: TgpuRoot,
   buffer: ScanBuffer<TElement>,
-  binaryOp: BinaryOp,
+  options: ScanOptions,
 ): ScanBuffer<TElement> {
-  const plan = createPrefixScan(root, buffer, binaryOp);
+  const plan = createPrefixScan(root, buffer, options);
   plan.run();
   plan.destroy();
   return buffer;

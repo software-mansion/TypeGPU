@@ -25,6 +25,8 @@ export interface RadixSorterOptions<
    * map of the key type. Composes with `direction` and `keyBits`
    */
   key?: (key: number) => number;
+  /** Uses subgroups when the root has the `subgroups` feature. Defaults to true */
+  subgroups?: boolean;
   /**
    * Payload buffer reordered alongside the keys, e.g. indices into another data structure.
    * Must have the same element count as the key buffer.

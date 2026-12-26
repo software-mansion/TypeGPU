@@ -15,4 +15,4 @@ export {
   reduce,
   type ScanBuffer,
 } from './scan/index.ts';
-export type { BinaryOp, ScanElementType } from './scan/index.ts';
+export type { BinaryOp, ScanElementType, ScanOptions } from './scan/index.ts';

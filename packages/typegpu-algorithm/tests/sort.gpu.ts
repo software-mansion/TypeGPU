@@ -63,6 +63,28 @@ describe('prefixScan on a real device', () => {
   });
 });
 
+describe('order-sensitive operations on a real device', () => {
+  // Associative but not commutative: the last non-zero value wins
+  const lastNonZero = (a: number, b: number) => {
+    'use gpu';
+    return std.select(b, a, b === 0);
+  };
+
+  gpuIt('scan and reduce combine elements in order', async ({ root }) => {
+    const size = 5000;
+    const next = lcg(29);
+    const input = Array.from({ length: size }, (_, i) => ((next() >>> 16) % 40 === 0 ? i + 1 : 0));
+    const buffer = root.createBuffer(d.arrayOf(d.u32, size), input).$usage('storage');
+    const binaryOp = { operation: lastNonZero, identityElement: 0 };
+
+    const result = reduce(root, buffer, binaryOp);
+    expect(await result.read()).toStrictEqual([input.findLast((v) => v !== 0)]);
+
+    prefixScan(root, buffer, binaryOp);
+    expect(await buffer.read()).toStrictEqual(exclusiveScan(input, (a, b) => b || a, 0));
+  });
+});
+
 describe('reduce on a real device', () => {
   gpuIt('u32 sum over several blocks', async ({ root }) => {
     const size = 70_000;
@@ -76,6 +98,56 @@ describe('reduce on a real device', () => {
     });
 
     expect(await result.read()).toStrictEqual([input.reduce((a, b) => a + b, 0)]);
+  });
+});
+
+describe('subgroup sums on a real device', () => {
+  for (const size of SCAN_SIZES) {
+    gpuIt(`scan and reduce, ${size} elements`, async ({ subgroupRoot: root }) => {
+      const next = lcg(size);
+      const input = Array.from({ length: size }, () => (next() % 2001) - 1000);
+      const buffer = root.createBuffer(d.arrayOf(d.i32, size), input).$usage('storage');
+      const sum = { operation: std.add, identityElement: 0 };
+
+      const total = reduce(root, buffer, sum);
+      expect(await total.read()).toStrictEqual([input.reduce((a, b) => a + b, 0)]);
+
+      prefixScan(root, buffer, sum);
+      expect(await buffer.read()).toStrictEqual(exclusiveScan(input, (a, b) => a + b, 0));
+    });
+  }
+
+  gpuIt('f32 sums over three levels', async ({ subgroupRoot: root }) => {
+    const size = 2048 * 2048 + 1;
+    const next = lcg(23);
+    // Small multiples of 1/4 keep every partial sum exact, whatever the summation order
+    const input = new Float32Array(size).map(() => ((next() >>> 16) % 3) / 4);
+    const buffer = root.createBuffer(d.arrayOf(d.f32, size)).$usage('storage');
+    root.device.queue.writeBuffer(root.unwrap(buffer), 0, input);
+
+    prefixScan(root, buffer, { operation: std.add, identityElement: 0 });
+
+    let sum = 0;
+    const expected = input.map((v) => (sum += v) - v);
+    expect(new Float32Array(await buffer.read())).toStrictEqual(expected);
+  });
+
+  gpuIt('radix sort stays stable', async ({ subgroupRoot: root }) => {
+    const size = 100_000;
+    const next = lcg(17);
+    const input = Array.from({ length: size }, () => next() % 5000);
+    const keys = root.createBuffer(d.arrayOf(d.u32, size), input).$usage('storage');
+    const indices = root
+      .createBuffer(
+        d.arrayOf(d.u32, size),
+        input.map((_, i) => i),
+      )
+      .$usage('storage');
+
+    createRadixSorter(root, keys, { values: indices }).run();
+
+    const order = input.map((key, index) => ({ key, index })).toSorted((a, b) => a.key - b.key);
+    expect(await indices.read()).toStrictEqual(order.map((e) => e.index));
   });
 });
 

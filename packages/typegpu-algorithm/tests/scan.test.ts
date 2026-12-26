@@ -2,6 +2,7 @@ import { tgpu, d, std } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
 import { describe, expect, vi } from 'vitest';
 import { createPrefixScan, prefixScan, reduce } from '../src/index.ts';
+import { makeScanKernel } from '../src/scan/kernels.ts';
 import { makeScanSchemas } from '../src/scan/schemas.ts';
 
 const add = { operation: std.add, identityElement: 0 };
@@ -21,21 +22,26 @@ describe('prefix scan', () => {
   });
 
   it('types the workgroup memory and layouts after the element type', () => {
-    const { workgroupMemory, tile, scanLayout, applySumsLayout } = makeScanSchemas(d.i32);
-    expect(tgpu.resolve([workgroupMemory, tile, scanLayout, applySumsLayout]))
-      .toMatchInlineSnapshot(`
-      "var<workgroup> workgroupMemory: array<i32, 256>;
+    const { threadSums, groupSums, scanLayout } = makeScanSchemas(d.i32);
+    expect(tgpu.resolve([threadSums, groupSums, scanLayout])).toMatchInlineSnapshot(`
+      "var<workgroup> threadSums: array<i32, 256>;
 
-      var<workgroup> tile: array<i32, 2112>;
+      var<workgroup> groupSums: array<i32, 16>;
 
       @group(0) @binding(0) var<storage, read_write> input: array<i32>;
 
-      @group(0) @binding(1) var<storage, read_write> sums: array<i32>;
-
-      @group(1) @binding(0) var<storage, read_write> input_1: array<i32>;
-
-      @group(1) @binding(1) var<storage, read> sums_1: array<i32>;"
+      @group(0) @binding(1) var<storage, read_write> sums: array<i32>;"
     `);
+  });
+
+  it('uses subgroups for sums unless opted out', () => {
+    const resolveScan = (subgroups?: boolean) =>
+      tgpu.resolve([makeScanKernel(makeScanSchemas(d.u32), { ...add, subgroups })], {
+        enableExtensions: ['subgroups'],
+      });
+
+    expect(resolveScan()).toContain('subgroupAdd');
+    expect(resolveScan(false)).not.toMatch(/subgroup[A-Z_]/);
   });
 
   it('shares pipelines between plans with the same operation', ({ root, device }) => {
@@ -76,7 +82,7 @@ describe('prefix scan', () => {
 
     const scanPlan = createPrefixScan(root, buffer, add);
     await scanPlan.initAsync();
-    expect(device.mock.createComputePipelineAsync.mock.calls.length).toMatchInlineSnapshot(`3`);
+    expect(device.mock.createComputePipelineAsync.mock.calls.length).toMatchInlineSnapshot(`2`);
 
     reducePlan.run();
     scanPlan.run();
