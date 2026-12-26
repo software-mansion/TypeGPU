@@ -3,6 +3,7 @@ import { $internal } from '../shared/symbols.ts';
 import type { AnyData, Unstruct } from './dataTypes.ts';
 import { schemaCallWrapper } from './schemaCallWrapper.ts';
 import { isRuntimeSized } from './sizeOf.ts';
+import { defineLazyWgsirNode, structNodeOf } from './wgsirNode.ts';
 
 // ----------
 // Public API
@@ -72,3 +73,8 @@ const UnstructImpl = {
 
 // Schemas are still functions, so they should keep `call`, `apply`, `bind`, etc.
 Object.setPrototypeOf(UnstructImpl, Function.prototype);
+
+// Unstructs resolve to regular WGSL structs, with vertex formats replaced by their WGSL types
+defineLazyWgsirNode(UnstructImpl as unknown as Unstruct, (unstruct) =>
+  structNodeOf(getName(unstruct), unstruct.propTypes),
+);

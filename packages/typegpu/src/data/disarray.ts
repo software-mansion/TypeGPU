@@ -2,6 +2,7 @@ import { comptime } from '../core/function/comptime.ts';
 import { $internal } from '../shared/symbols.ts';
 import type { AnyData, Disarray } from './dataTypes.ts';
 import { schemaCallWrapper } from './schemaCallWrapper.ts';
+import { arrayNodeOf, defineLazyWgsirNode } from './wgsirNode.ts';
 
 // ----------
 // Public API
@@ -86,3 +87,8 @@ const DisarrayImpl = {
 
 // Schemas are still functions, so they should keep `call`, `apply`, `bind`, etc.
 Object.setPrototypeOf(DisarrayImpl, Function.prototype);
+
+// Disarrays resolve to regular WGSL arrays, with vertex formats replaced by their WGSL types
+defineLazyWgsirNode(DisarrayImpl as unknown as Disarray, (disarray) =>
+  arrayNodeOf(disarray.elementType, disarray.elementCount),
+);
