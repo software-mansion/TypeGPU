@@ -207,9 +207,13 @@ What seems reasonable to promise to other hosts:
 - These still differ silently: `root.enabledFeatures` in the arrow, objects of a module the app uses
   too, state of a module that stays an import, `Object.keys()` of a vector, and
   `typeof root.createComputePipeline` through a variable.
-- Not kept, with an error: class instances, `Date`, `RegExp`, `WeakMap`, matrices, symbols,
-  getters of modules that don't import `runtime`,
-  labels, generators, `let` changed in the head of a loop, `this` of a function around.
+- Not kept, with an error: class instances, `Date`, matrices, labels, generators, `let` changed in the
+  head of a loop, `this` of a function around.
+- `RegExp`, `WeakMap` and symbols are kept only where a runtime function uses them. A `WeakMap` starts
+  empty at runtime, with a warning.
+- Getters are kept on objects made in a staged function. On other objects they are an error, unless the
+  object is a namespace of a module.
+- `runtime.staged()` over `@typegpu/kit` ran only on the mock GPU, and with 0.1.3, not with 0.2.0.
 
 ## Exploration scripts
 
@@ -217,4 +221,6 @@ What seems reasonable to promise to other hosts:
     node packages/typegpu-prune/exploration/adversarial/run.ts [filter] [--shard 1/2]
     node packages/typegpu-prune/exploration/host/compare.ts
     node packages/typegpu-prune/exploration/host/adversarial.ts [filter] [--shard 1/2]
-- `exploration/kit/run.ts`: uses of `@typegpu/kit`, staged. `all.sh` runs them in three processes, and `shaders.sh` shows how the shaders of one differ.
+    node packages/typegpu-prune/exploration/kit/run.ts [filter] [--shard 1/3] [--full] [--keep]
+    packages/typegpu-prune/exploration/kit/all.sh
+    packages/typegpu-prune/exploration/kit/shaders.sh <case>
