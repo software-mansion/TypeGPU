@@ -67,7 +67,7 @@ import type {
 import { CodegenState, isSelfResolvable, NormalState, type FunctionArgument } from './types.ts';
 import type { WgslEnableExtension } from './wgslExtensions.ts';
 import { getName, hasTinyestMetadata, isNamable, setName } from './shared/meta.ts';
-import { FuncParameterType, type SourceMap } from 'tinyest';
+import { FuncParameterType, type Block, type SourceMap } from 'tinyest';
 import { accessProp } from './tgsl/accessProp.ts';
 import { createIoSchema } from './core/function/ioSchema.ts';
 import { isShelllessImpl } from './core/function/shelllessImpl.ts';
@@ -83,6 +83,7 @@ import {
   templateEnumerants,
 } from './nameUtils.ts';
 import { minify } from './minify.ts';
+import type { FnCore } from './core/function/fnCore.ts';
 
 /**
  * Inserted into bind group entry definitions that belong
@@ -634,12 +635,18 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   addSourceMap(map: SourceMap, file: string) {
-    map.forEach((value, key) => {
-      const [line, column] = value;
+    map.forEach((location, key) =>
       // Plugin uses zero-indexed columns,
       // while editors usually interpret columns as one-indexed.
-      this.sourceMap.set(key, { file, location: [line, column + 1] });
-    });
+      this.sourceMap.set(key, { file, location: [location[0], location[1] + 1] }),
+    );
+  }
+
+  linkSource(target: FnCore, source: Block) {
+    const maybeSource = this.sourceMap.get(source);
+    if (maybeSource) {
+      this.sourceMap.set(target, maybeSource);
+    }
   }
 
   generateLog(op: SupportedLogOp, args: readonly Snippet[]): Snippet {

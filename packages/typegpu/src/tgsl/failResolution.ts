@@ -20,7 +20,6 @@ export function failResolution(
 
   const ctx = getResolutionCtx();
   const node = isSnippet(item) ? getSourceNode(item) : item;
-  const source = node !== undefined ? ctx?.sourceMap.get(node) : undefined;
 
-  throw new ResolutionError(message, [], source);
+  throw new ResolutionError(message, [], node, ctx?.sourceMap);
 }
