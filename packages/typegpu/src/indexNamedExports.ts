@@ -54,6 +54,8 @@ export type { ErrorSourcePreference } from './shared/env.ts';
 export type { ErrorSource } from './types.ts';
 export type { JITPreference } from './data/compiledIO.ts';
 export { warn } from './tgpuLogger.ts';
+export { runtime } from './runtimeMarker.ts';
+export type { RuntimeMarker } from './runtimeMarker.ts';
 
 // types
 

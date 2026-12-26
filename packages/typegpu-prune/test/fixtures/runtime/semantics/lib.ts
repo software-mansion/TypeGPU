@@ -1,4 +1,4 @@
-import { runtime } from '@typegpu/prune';
+import { runtime } from 'typegpu';
 
 export const defaults = { step: 1 };
 

@@ -8,8 +8,8 @@ import {
   type TgpuRoot,
   type TgpuTexture,
   type TgpuTextureView,
+  runtime,
 } from 'typegpu';
-import { runtime } from '@typegpu/prune';
 import {
   type BaseStoredRayDim,
   baseStoredRayDimSlot,

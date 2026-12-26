@@ -1,4 +1,4 @@
-import { runtime } from '@typegpu/prune';
+import { runtime } from 'typegpu';
 
 const seed = Math.random();
 const labels = { prefix: 'id' };

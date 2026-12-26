@@ -1,7 +1,6 @@
 // A runtime function that is called at build time when everything it takes is known already,
 // and left to be called at runtime otherwise
-import { d, tgpu, type StorageFlag, type TgpuBuffer, type TgpuRoot } from 'typegpu';
-import { runtime } from '@typegpu/prune';
+import { d, tgpu, type StorageFlag, type TgpuBuffer, type TgpuRoot, runtime } from 'typegpu';
 
 type Floats = TgpuBuffer<d.WgslArray<d.F32>> & StorageFlag;
 

@@ -1,7 +1,6 @@
 // An ecosystem module as a single function: no definition, no instantiation. Pipelines are made
 // where it's called, and what's marked with runtime() runs with them later
-import { d, std, tgpu, type TgpuRoot } from 'typegpu';
-import { runtime } from '@typegpu/prune';
+import { d, std, tgpu, type TgpuRoot, runtime } from 'typegpu';
 import { workgroups } from './math.ts';
 
 const MaxRadius = 8;

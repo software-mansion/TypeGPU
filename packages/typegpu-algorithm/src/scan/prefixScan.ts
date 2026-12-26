@@ -4,8 +4,8 @@ import {
   type TgpuBuffer,
   type TgpuComputePipeline,
   type TgpuRoot,
+  runtime,
 } from 'typegpu';
-import { runtime } from '@typegpu/prune';
 import { type DispatchStep, stepRunner } from '../runPass.ts';
 import type { RunOptions } from '../types.ts';
 import { decomposeWorkgroups } from '../workgroups.ts';

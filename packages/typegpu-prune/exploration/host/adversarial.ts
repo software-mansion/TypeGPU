@@ -39,11 +39,10 @@ async function prepare(item: Case, dir: string) {
   await mkdir(dir, { recursive: true });
   const files = {
     'lib.ts': `// @ts-nocheck
-import { d, std, tgpu } from 'typegpu';
-import { runtime } from '@typegpu/prune';
+import { d, std, tgpu, runtime } from 'typegpu';
 ${item.lib}`,
     'arrow.ts': `// @ts-nocheck
-import { runtime } from '@typegpu/prune';
+import { runtime } from 'typegpu';
 import { create } from './lib.ts';
 export default (root) => {
   const gpu = create(root);

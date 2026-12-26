@@ -20,8 +20,8 @@ describe('values and state of runtime functions', async () => {
 const filename = fileURLToPath(new URL('./fixtures/inline.ts', import.meta.url));
 const transform = (body: string) =>
   transformPrecompile(
-    `import { d, std, tgpu } from 'typegpu';
-import { precompile, runtime } from '@typegpu/prune';
+    `import { d, std, tgpu, runtime } from 'typegpu';
+import { precompile } from '@typegpu/prune';
 export const gpu = precompile((root) => {
 ${body}
 });`,
@@ -120,5 +120,31 @@ export const gpu = precompile(() => createIds());`,
     ]);
     // For builds that watch files to run again
     expect(result?.dependencies).toContainEqual(expect.stringMatching(/runtime\/moduleState\.ts$/));
+  });
+});
+
+describe('builds at the same time', () => {
+  it('do not mix up what they evaluate', async () => {
+    const dateBefore = Date;
+    const wait = (ms: number) => `await new Promise((resolve) => setTimeout(resolve, ${ms}));`;
+    const app = (name: string, ms: number) =>
+      transformPrecompile(
+        `import { runtime } from 'typegpu';
+import { precompile } from '@typegpu/prune';
+export const gpu = precompile(async () => {
+  const log: string[] = [];
+  ${wait(ms)}
+  runtime.init(() => { log.push('${name}'); });
+  ${wait(ms)}
+  return { get: runtime(() => log) };
+});`,
+        filename,
+      );
+    const results = await Promise.all([app('first', 100), app('second', 200), app('third', 50)]);
+    for (const [idx, name] of ['first', 'second', 'third'].entries()) {
+      expect(results[idx]?.code.match(/first|second|third/g)).toStrictEqual([name]);
+    }
+    expect(Date).toBe(dateBefore);
+    expect(globalThis).not.toHaveProperty('__TYPEGPU_PRUNE_INIT__', expect.anything());
   });
 });

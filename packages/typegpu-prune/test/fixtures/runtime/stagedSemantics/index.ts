@@ -1,8 +1,8 @@
 // oxlint-disable no-constant-binary-expression, no-unsafe-finally, no-unused-expressions, no-unused-vars, unicorn/consistent-function-scoping, unicorn/no-array-sort, unicorn/no-unnecessary-await -- on purpose, that's what is tested
 // @ts-nocheck -- small programs, whose types are beside the point
 // Staged functions have to do what they did before: each of these mixes what is known at build time with what is not
-import { d, std, tgpu } from 'typegpu';
-import { init, precompile, runtime } from '@typegpu/prune';
+import { d, std, tgpu, runtime } from 'typegpu';
+import { init, precompile } from '@typegpu/prune';
 
 const app = precompile((root) => {
   const out = {};

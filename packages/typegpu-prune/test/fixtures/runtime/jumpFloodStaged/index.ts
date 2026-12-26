@@ -1,7 +1,7 @@
 // `createJumpFlood` of `@typegpu/sdf` as it is, staged: it takes the size along with everything else,
 // and what doesn't depend on it is still done at build time
-import { d, std, tgpu } from 'typegpu';
-import { init, precompile, runtime } from '@typegpu/prune';
+import { d, std, tgpu, runtime } from 'typegpu';
+import { init, precompile } from '@typegpu/prune';
 import { createJumpFlood } from '@typegpu/sdf';
 
 const app = precompile((root) => {

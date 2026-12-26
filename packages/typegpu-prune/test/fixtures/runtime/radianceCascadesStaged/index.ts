@@ -1,6 +1,6 @@
 // `create` of `@typegpu/radiance-cascades` as it is, staged, with sizes and outputs from runtime
-import { d, std, tgpu } from 'typegpu';
-import { init, precompile, runtime } from '@typegpu/prune';
+import { d, std, tgpu, runtime } from 'typegpu';
+import { init, precompile } from '@typegpu/prune';
 import * as rc from '@typegpu/radiance-cascades';
 
 const app = precompile((root) => {
