@@ -56,7 +56,7 @@ describe('lazy eval probe', () => {
 
       expect(warnSpy).toHaveBeenCalledWith(
         expect.stringContaining('[fallback]'),
-        'This environment does not allow eval - using default writer as fallback',
+        'This environment does not allow eval - using slower readers and writers as fallback',
       );
       expect(new Uint32Array(buffer)[0]).toBe(1);
     });

@@ -8,7 +8,8 @@ import { numericLiteralToSnippet } from '../tgsl/generationHelpers.ts';
 import type { ResolutionCtx, SelfResolvable } from '../types.ts';
 import { f32 } from './numeric.ts';
 import { type ResolvedSnippet } from './snippet.ts';
-import { vec2f, vec3f, vec4f } from './vector.ts';
+import { vec3f } from './vector.ts';
+import { Vec2fImpl, Vec3fImpl, Vec4fImpl } from './vectorImpl.ts';
 import {
   type BaseData,
   isMat,
@@ -139,13 +140,15 @@ abstract class mat2x2Impl<TColumn extends v2f>
 
   constructor(...elements: number[]) {
     super();
+    // An extra element after the last one marks values read from a buffer
+    const trusted = elements.length > 4;
     this.columns = [
-      this.makeColumn(elements[0] as number, elements[1] as number),
-      this.makeColumn(elements[2] as number, elements[3] as number),
+      this.makeColumn(elements[0] as number, elements[1] as number, trusted),
+      this.makeColumn(elements[2] as number, elements[3] as number, trusted),
     ];
   }
 
-  abstract makeColumn(e0: number, e1: number): TColumn;
+  abstract makeColumn(e0: number, e1: number, trusted?: unknown): TColumn;
 
   get 0() {
     return this.columns[0].x;
@@ -202,8 +205,8 @@ abstract class mat2x2Impl<TColumn extends v2f>
 class mat2x2fImpl extends mat2x2Impl<v2f> {
   public readonly kind = 'mat2x2f';
 
-  makeColumn(e0: number, e1: number): v2f {
-    return vec2f(e0, e1);
+  makeColumn(e0: number, e1: number, trusted?: unknown): v2f {
+    return new Vec2fImpl(e0, e1, trusted) as unknown as v2f;
   }
 }
 
@@ -221,14 +224,15 @@ abstract class mat3x3Impl<TColumn extends v3f>
 
   constructor(...elements: number[]) {
     super();
+    const trusted = elements.length > 9;
     this.columns = [
-      this.makeColumn(elements[0] as number, elements[1] as number, elements[2] as number),
-      this.makeColumn(elements[3] as number, elements[4] as number, elements[5] as number),
-      this.makeColumn(elements[6] as number, elements[7] as number, elements[8] as number),
+      this.makeColumn(elements[0] as number, elements[1] as number, elements[2] as number, trusted),
+      this.makeColumn(elements[3] as number, elements[4] as number, elements[5] as number, trusted),
+      this.makeColumn(elements[6] as number, elements[7] as number, elements[8] as number, trusted),
     ];
   }
 
-  abstract makeColumn(x: number, y: number, z: number): TColumn;
+  abstract makeColumn(x: number, y: number, z: number, trusted?: unknown): TColumn;
 
   get 0() {
     return this.columns[0].x;
@@ -341,8 +345,8 @@ abstract class mat3x3Impl<TColumn extends v3f>
 
 class mat3x3fImpl extends mat3x3Impl<v3f> {
   public readonly kind = 'mat3x3f';
-  makeColumn(x: number, y: number, z: number): v3f {
-    return vec3f(x, y, z);
+  makeColumn(x: number, y: number, z: number, trusted?: unknown): v3f {
+    return new Vec3fImpl(x, y, z, trusted) as unknown as v3f;
   }
 }
 
@@ -358,35 +362,40 @@ abstract class mat4x4Impl<TColumn extends v4f>
 
   constructor(...elements: number[]) {
     super();
+    const trusted = elements.length > 16;
     this.columns = [
       this.makeColumn(
         elements[0] as number,
         elements[1] as number,
         elements[2] as number,
         elements[3] as number,
+        trusted,
       ),
       this.makeColumn(
         elements[4] as number,
         elements[5] as number,
         elements[6] as number,
         elements[7] as number,
+        trusted,
       ),
       this.makeColumn(
         elements[8] as number,
         elements[9] as number,
         elements[10] as number,
         elements[11] as number,
+        trusted,
       ),
       this.makeColumn(
         elements[12] as number,
         elements[13] as number,
         elements[14] as number,
         elements[15] as number,
+        trusted,
       ),
     ];
   }
 
-  abstract makeColumn(x: number, y: number, z: number, w: number): TColumn;
+  abstract makeColumn(x: number, y: number, z: number, w: number, trusted?: unknown): TColumn;
 
   public readonly length = 16;
   [n: number]: number;
@@ -541,8 +550,8 @@ abstract class mat4x4Impl<TColumn extends v4f>
 class mat4x4fImpl extends mat4x4Impl<v4f> {
   public readonly kind = 'mat4x4f';
 
-  makeColumn(x: number, y: number, z: number, w: number): v4f {
-    return vec4f(x, y, z, w);
+  makeColumn(x: number, y: number, z: number, w: number, trusted?: unknown): v4f {
+    return new Vec4fImpl(x, y, z, w, trusted) as unknown as v4f;
   }
 }
 

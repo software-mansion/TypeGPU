@@ -27,7 +27,7 @@ import {
 } from './vector.ts';
 import * as wgsl from './wgslTypes.ts';
 import type { BufferWriteOptions } from '../core/buffer/buffer.ts';
-import { getCompiledWriter } from './compiledIO.ts';
+import { getCompiledReader, getCompiledWriter } from './compiledIO.ts';
 import { getName } from '../shared/meta.ts';
 import { DEV } from '../shared/env.ts';
 import { logger } from '../tgpuLogger.ts';
@@ -887,6 +887,11 @@ export function readFromArrayBuffer<T extends wgsl.BaseData>(
   schema: T,
   offset = 0,
 ): Infer<T> {
+  const compiledReader = getCompiledReader(schema);
+  if (compiledReader) {
+    return compiledReader(new DataView(buffer), offset, endianness === 'little') as Infer<T>;
+  }
+
   // Readers align to the start of the buffer they read, which has to be where the data starts
   const bytes = offset === 0 ? buffer : buffer.slice(offset, offset + sizeOf(schema));
   return readData(new BufferReader(bytes), schema);

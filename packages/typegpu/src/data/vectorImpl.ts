@@ -146,10 +146,17 @@ abstract class Vec2<S> extends VecBase<S> implements Tuple2<S> {
   e0: S;
   e1: S;
 
-  constructor(x?: S, y?: S) {
+  // `trusted` skips the casts, for values already of the element type (read from a buffer)
+  constructor(x?: S, y?: S, trusted?: unknown) {
     super(2);
-    this.e0 = this.castElement()(x);
-    this.e1 = this.castElement()(y ?? x);
+    if (trusted) {
+      this.e0 = x as S;
+      this.e1 = y as S;
+      return;
+    }
+    const cast = this.castElement();
+    this.e0 = cast(x);
+    this.e1 = cast(y ?? x);
   }
 
   get 0() {
@@ -208,11 +215,18 @@ abstract class Vec3<S> extends VecBase<S> implements Tuple3<S> {
   e1: S;
   e2: S;
 
-  constructor(x?: S, y?: S, z?: S) {
+  constructor(x?: S, y?: S, z?: S, trusted?: unknown) {
     super(3);
-    this.e0 = this.castElement()(x);
-    this.e1 = this.castElement()(y ?? x);
-    this.e2 = this.castElement()(z ?? x);
+    if (trusted) {
+      this.e0 = x as S;
+      this.e1 = y as S;
+      this.e2 = z as S;
+      return;
+    }
+    const cast = this.castElement();
+    this.e0 = cast(x);
+    this.e1 = cast(y ?? x);
+    this.e2 = cast(z ?? x);
   }
 
   get 0() {
@@ -296,12 +310,20 @@ abstract class Vec4<S> extends VecBase<S> implements Tuple4<S> {
   e2: S;
   e3: S;
 
-  constructor(x?: S, y?: S, z?: S, w?: S) {
+  constructor(x?: S, y?: S, z?: S, w?: S, trusted?: unknown) {
     super(4);
-    this.e0 = this.castElement()(x);
-    this.e1 = this.castElement()(y ?? x);
-    this.e2 = this.castElement()(z ?? x);
-    this.e3 = this.castElement()(w ?? x);
+    if (trusted) {
+      this.e0 = x as S;
+      this.e1 = y as S;
+      this.e2 = z as S;
+      this.e3 = w as S;
+      return;
+    }
+    const cast = this.castElement();
+    this.e0 = cast(x);
+    this.e1 = cast(y ?? x);
+    this.e2 = cast(z ?? x);
+    this.e3 = cast(w ?? x);
   }
 
   get 0() {

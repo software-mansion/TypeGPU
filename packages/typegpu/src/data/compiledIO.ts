@@ -15,10 +15,10 @@ let evalAllowedInEnv: boolean | undefined;
 
 /**
  * Controls whether TypeGPU is allowed to generate code at runtime (via `new Function`)
- * to speed up writing data into buffers.
+ * to speed up writing data into buffers and reading it back.
  *
  * - `'auto'` (default) - checks lazily if eval is allowed in the environment, and uses it if so.
- * - `'disabled'` - never uses eval, falls back to the default writer. Useful in environments
+ * - `'disabled'` - never uses eval, falls back to the default reader and writer. Useful in environments
  *   with a strict Content Security Policy, where even probing for eval reports a violation.
  *
  * @returns The previous preference, useful for restoring it later.
@@ -318,19 +318,27 @@ export function buildWriter(
   return go(node, offsetExpr, valueExpr, depth);
 }
 
-export function getCompiledWriter(schema: wgsl.BaseData): CompiledWriter | undefined {
+export function canGenerateCode(): boolean {
   if (jitPreference === 'disabled') {
-    return undefined;
+    return false;
   }
 
   if (!isEvalAllowed()) {
     if (DEV && !didWarnAboutEvalFallback) {
       logger.warn(
         'fallback',
-        'This environment does not allow eval - using default writer as fallback',
+        'This environment does not allow eval - using slower readers and writers as fallback',
       );
       didWarnAboutEvalFallback = true;
     }
+    return false;
+  }
+
+  return true;
+}
+
+export function getCompiledWriter(schema: wgsl.BaseData): CompiledWriter | undefined {
+  if (!canGenerateCode()) {
     return undefined;
   }
 
@@ -366,4 +374,132 @@ export function getCompiledWriter(schema: wgsl.BaseData): CompiledWriter | undef
       );
     }
   }
+}
+
+export type CompiledReader = (input: DataView, offset: number, littleEndian: boolean) => unknown;
+
+const compiledReaders = new WeakMap<wgsl.BaseData, CompiledReader | null>();
+
+// Schemas the compiled reader does not cover on purpose; they use the default reader without a warning
+class UnsupportedByReader extends Error {}
+
+// Where the default reader stops reading: it skips trailing padding of structs and arrays without reading it
+function readEndOf(node: wgsl.BaseData): number {
+  if (wgsl.isAtomic(node) || wgsl.isDecorated(node) || isLooseDecorated(node)) {
+    return readEndOf(node.inner);
+  }
+  if (wgsl.isWgslStruct(node) || isUnstruct(node)) {
+    return Math.max(
+      0,
+      ...Object.entries(offsetsForProps(node)).map(
+        ([key, { offset }]) => offset + readEndOf(node.propTypes[key] as wgsl.BaseData),
+      ),
+    );
+  }
+  if (wgsl.isWgslArray(node) || isDisarray(node)) {
+    return (node.elementCount - 1) * strideOf(node) + readEndOf(node.elementType);
+  }
+  return sizeOf(node);
+}
+
+function compileReader(schema: wgsl.BaseData): CompiledReader {
+  const constructors: Record<string, unknown> = {};
+  const helpers: Record<string, string> = {};
+  let code = '';
+  let arrayCount = 0;
+
+  const read = (type: string, addr: string) => {
+    const primitive = typeToPrimitive[type as keyof typeof typeToPrimitive];
+    const readFunc = primitiveToWriteFunction[primitive]?.replace('set', 'get');
+    if (!readFunc || !(readFunc in DataView.prototype)) {
+      throw new UnsupportedByReader(`Type ${type} is unsupported by compiled reader`);
+    }
+    return `input.${readFunc}(${addr}, littleEndian)`;
+  };
+
+  // Emits the loops that fill arrays into `code`, and returns the expression for the value
+  function go(node: wgsl.BaseData, offsetExpr: string): string {
+    if (wgsl.isAtomic(node) || wgsl.isDecorated(node) || isLooseDecorated(node)) {
+      return go(node.inner, offsetExpr);
+    }
+
+    if (wgsl.isWgslStruct(node) || isUnstruct(node)) {
+      const props = Object.entries(offsetsForProps(node)).map(
+        ([key, { offset }]) =>
+          `${JSON.stringify(key)}: ${go(node.propTypes[key] as wgsl.BaseData, `${offsetExpr} + ${offset}`)}`,
+      );
+      return `{ ${props.join(', ')} }`;
+    }
+
+    if (wgsl.isWgslArray(node) || isDisarray(node)) {
+      if (node.elementCount === 0) {
+        throw new UnsupportedByReader('Cannot read using a runtime-sized schema.');
+      }
+      const id = arrayCount++;
+      code += `const a${id} = [];\nfor (let i${id} = 0; i${id} < ${node.elementCount}; i${id}++) {\n`;
+      const element = go(node.elementType, `${offsetExpr} + i${id} * ${strideOf(node)}`);
+      code += `a${id}.push(${element});\n}\n`;
+      return `a${id}`;
+    }
+
+    if (wgsl.isVec(node) || wgsl.isMat(node)) {
+      // 'vec3f', 'mat3x3f' and their f16 versions all keep the dimension at index 3
+      const rows = Number(node.type[3]);
+      const columns = wgsl.isVec(node) ? 1 : rows;
+      const columnStride = sizeOf(node) / columns;
+      const scalarSize = sizeOf(node.primitive);
+      const elements = Array.from({ length: columns * rows }, (_, i) =>
+        read(
+          node.type,
+          `${offsetExpr} + ${Math.floor(i / rows) * columnStride + (i % rows) * scalarSize}`,
+        ),
+      );
+      // The schema call copies its arguments, which costs more than reading them
+      constructors[node.type] = (node as unknown as () => object)().constructor;
+      // Values from the buffer skip the casts, but non-finite floats still go through them to throw
+      const args = elements.map((_, i) => `v${i}`).join(', ');
+      const finite = node.primitive.type.startsWith('f')
+        ? `Number.isFinite(${args.replaceAll(', ', ' + ')})`
+        : 'true';
+      helpers[node.type] =
+        `const make_${node.type} = (${args}) => ${finite} ? new ${node.type}(${args}, true) : new ${node.type}(${args});`;
+      return `make_${node.type}(${elements.join(', ')})`;
+    }
+
+    return read(node.type, offsetExpr);
+  }
+
+  const result = go(schema, 'offset');
+  // A buffer too short for what the default reader reads is an error in both
+  const bounds = `if (offset + ${readEndOf(schema)} > input.byteLength) throw new RangeError('Buffer too short for the schema');\n`;
+  // oxlint-disable-next-line typescript-eslint/no-implied-eval
+  return new Function(
+    `{ ${Object.keys(constructors).join(', ')} }`,
+    `${Object.values(helpers).join('\n')}\nreturn (input, offset, littleEndian) => {\n${bounds}${code}return ${result};\n}`,
+  )(constructors) as CompiledReader;
+}
+
+export function getCompiledReader(schema: wgsl.BaseData): CompiledReader | null {
+  if (!canGenerateCode()) {
+    return null;
+  }
+
+  let reader = compiledReaders.get(schema);
+  if (reader === undefined) {
+    try {
+      reader = compileReader(schema);
+    } catch (error) {
+      reader = null;
+      if (DEV && !(error instanceof UnsupportedByReader)) {
+        logger.warn(
+          'fallback',
+          `Failed to compile reader for schema: ${schema}\nReason: ${
+            error instanceof Error ? error.message : String(error)
+          }\nFalling back to default reader`,
+        );
+      }
+    }
+    compiledReaders.set(schema, reader);
+  }
+  return reader;
 }

@@ -76,7 +76,7 @@ patchArrayBuffer(bytes, Boids, { 2: { pos: d.vec2f(1, 0) } });
 const boids = readFromArrayBuffer(bytes, Boids);
 ```
 
-Writes compile a serializer with `new Function` after probing whether eval is allowed. Under a strict Content Security Policy the probe itself reports a violation; call `setGlobalJITPreference('disabled')` (exported from `typegpu`) before the first write to skip it.
+Writes and reads compile a serializer with `new Function` after probing whether eval is allowed. Under a strict Content Security Policy the probe itself reports a violation; call `setGlobalJITPreference('disabled')` (exported from `typegpu`) before the first write or read to skip it.
 
 ## Raw WGSL escape hatches
 
