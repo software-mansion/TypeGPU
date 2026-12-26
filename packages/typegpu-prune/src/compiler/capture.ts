@@ -32,6 +32,7 @@ import {
 import {
   type CaptureSource,
   collectInits,
+  markerKind,
   metaOf,
   type RuntimeFunctionMeta,
 } from '../runtimeFunction.ts';
@@ -485,6 +486,10 @@ class Capturer {
     }
     if (source.import?.source === 'typegpu' && RUNTIME_COUNTERPARTS.has(source.import.name)) {
       return { kind: 'import', source: '@typegpu/prune/runtime', name: source.import.name };
+    }
+    if (typeof value === 'function' && markerKind(value) === 'runtime') {
+      // Small and on its own, so it doesn't bring TypeGPU along
+      return { kind: 'import', source: 'typegpu', name: 'runtime' };
     }
     if (
       typeof value === 'function' &&

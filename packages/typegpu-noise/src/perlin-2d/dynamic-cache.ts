@@ -7,9 +7,9 @@ import {
   type TgpuFn,
   type TgpuRoot,
   type UniformFlag,
+  runtime,
 } from 'typegpu';
 import * as d from 'typegpu/data';
-import { runtime } from '@typegpu/prune';
 import type { PrefixKeys, Prettify } from '../utils.ts';
 import { computeJunctionGradient, getJunctionGradientSlot } from './algorithm.ts';
 

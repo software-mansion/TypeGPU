@@ -5,6 +5,16 @@ import { $getNameForward, $soul, isMarkedInternal } from './symbols.ts';
 import { normalizeMetadata, type Metadata, type RawMetadata } from './normalizeMetadata.ts';
 
 // --- globalExt ---
+/** What `runtime()` and `runtime.staged()` leave on a function for `@typegpu/prune` */
+export interface RuntimeMark {
+  /** Given to `runtime()`, not just instrumented since a runtime function may call it */
+  explicit: boolean;
+  /** Given to `runtime.staged()` */
+  staged?: boolean | undefined;
+  /** Types of the buffers it's given, as `runtime.staged()` was told */
+  buffers?: readonly unknown[] | undefined;
+}
+
 /**
  * Don't use or you WILL get fired from your job.
  *
@@ -20,6 +30,10 @@ export type INTERNAL_GlobalExt = typeof globalThis & {
   __TYPEGPU_AUTONAME__?: <T>(exp: T, label: string) => T;
   __TYPEGPU_MEASURE_PERF__?: boolean | undefined;
   __TYPEGPU_PERF_RECORDS__?: Map<string, unknown[]>;
+  /** Functions instrumented by `@typegpu/prune`. Only there while it evaluates `precompile()` */
+  __TYPEGPU_PRUNE_FUNCTIONS__?: WeakMap<object, RuntimeMark> | undefined;
+  /** Functions given to `runtime.init()`, while `precompile()` collects them */
+  __TYPEGPU_PRUNE_INIT__?: (() => void)[] | undefined;
 };
 
 const globalExt = globalThis as INTERNAL_GlobalExt;

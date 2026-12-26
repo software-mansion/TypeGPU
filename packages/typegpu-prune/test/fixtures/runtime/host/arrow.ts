@@ -1,7 +1,6 @@
 // oxlint-disable typescript/no-explicit-any, no-sparse-arrays, eqeqeq, no-self-compare, no-fallthrough, default-case, no-unsafe-finally -- semantics are the point
 // An app that is all runtime functions, for hosts in other languages to run as a whole
-import { d, type TgpuRoot } from 'typegpu';
-import { runtime } from '@typegpu/prune';
+import { d, type TgpuRoot, runtime } from 'typegpu';
 import { createBlur } from '../blur/lib.ts';
 import { createCounter, makeNode, table } from '../semantics/lib.ts';
 

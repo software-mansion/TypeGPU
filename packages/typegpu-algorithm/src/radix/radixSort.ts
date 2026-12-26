@@ -1,5 +1,4 @@
-import { tgpu, d, std, type StorageFlag, type TgpuBuffer, type TgpuRoot } from 'typegpu';
-import { runtime } from '@typegpu/prune';
+import { tgpu, d, std, type StorageFlag, type TgpuBuffer, type TgpuRoot, runtime } from 'typegpu';
 import { dispatchIn, flatWorkgroupIndex } from '../dispatch.ts';
 import { beginRunPass, dispatch } from '../runPass.ts';
 import { createPrefixScan } from '../scan/index.ts';

@@ -103,7 +103,8 @@ export function create({ root, factor, count }) {
       expect(code).toContain('__TYPEGPU_AUTONAME__');
       await writeFile(join(dir, 'lib.js'), code as string);
       const result = await transformPrecompile(
-        `import { precompile, runtime } from '@typegpu/prune';
+        `import { runtime } from 'typegpu';
+import { precompile } from '@typegpu/prune';
 import { create } from './lib.js';
 export const app = precompile((root) => runtime.staged((count) => create({ root, factor: 3, count })));`,
         join(dir, 'app.ts'),
@@ -118,8 +119,8 @@ export const app = precompile((root) => runtime.staged((count) => create({ root,
 describe('what staging can not do is reported', () => {
   const stage = (body: string, before = '') =>
     transformPrecompile(
-      `import { d, tgpu } from 'typegpu';
-import { precompile, runtime } from '@typegpu/prune';
+      `import { d, tgpu, runtime } from 'typegpu';
+import { precompile } from '@typegpu/prune';
 export const app = precompile((root) => {
   const u = root.createMutable(d.f32);
   const pipeline = (fn: () => void) =>

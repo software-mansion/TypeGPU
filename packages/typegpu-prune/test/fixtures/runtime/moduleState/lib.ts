@@ -1,5 +1,5 @@
 import type { TgpuRoot } from 'typegpu';
-import { runtime } from '@typegpu/prune';
+import { runtime } from 'typegpu';
 
 let created = 0;
 let calls = 0;

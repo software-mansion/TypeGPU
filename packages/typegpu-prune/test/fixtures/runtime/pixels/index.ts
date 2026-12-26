@@ -1,7 +1,7 @@
 // What `@typegpu/sdf` and `@typegpu/radiance-cascades` draw, for sizes known at build time and staged,
 // to read back on a real GPU
-import { d, std, tgpu } from 'typegpu';
-import { init, precompile, runtime } from '@typegpu/prune';
+import { d, std, tgpu, runtime } from 'typegpu';
+import { init, precompile } from '@typegpu/prune';
 import * as rc from '@typegpu/radiance-cascades';
 import { createJumpFlood } from '@typegpu/sdf';
 

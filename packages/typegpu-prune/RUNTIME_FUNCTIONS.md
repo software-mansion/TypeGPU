@@ -24,9 +24,13 @@ const blur = precompile((root) => createBlur({ root, radius: 4 })); // pruned
 const blur = createBlur({ root, radius: 4 });                       // the same function, on full TypeGPU
 ```
 
+`runtime` is exported by `typegpu`, so libraries don't depend on `@typegpu/prune`, which has the compiler.
+Both sides meet at `__TYPEGPU_PRUNE_FUNCTIONS__` and `__TYPEGPU_PRUNE_INIT__` on `globalThis`, which only
+exist while a build evaluates an arrow. A bundle that uses the marker without the plugin has 345 bytes of it.
+
 ## How it works
 
-1. `src/compiler/markRuntime.ts` instruments modules that import `runtime` while a `precompile()`
+1. `src/compiler/markRuntime.ts` instruments modules that import `runtime` or anything else of TypeGPU while a `precompile()`
    arrow is bundled for Node. Every JS function in them gets its IR, and getters of what it captures.
    Only `runtime()` ones can be returned from the arrow; the rest come along when one of those uses them.
 2. `src/ir/` is that IR: tinyest, plus the nodes shaders have no use for (closures, `await`, spread...).

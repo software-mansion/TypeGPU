@@ -41,7 +41,7 @@ async function buildCase(item: Case, precompile: boolean, dir: string): Promise<
   const header = `// @ts-nocheck\nimport { d, std, tgpu } from 'typegpu';\n`;
   await writeFile(
     join(dir, 'lib.ts'),
-    `${header}import { runtime } from '@typegpu/prune';\n${markedAs(item.lib)}`,
+    `${header}import { runtime } from 'typegpu';\n${markedAs(item.lib)}`,
   );
   await writeFile(
     join(dir, 'app.ts'),

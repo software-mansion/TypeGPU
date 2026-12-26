@@ -19,7 +19,6 @@ type FunctionPath = NodePath<
   t.ArrowFunctionExpression | t.FunctionExpression | t.FunctionDeclaration | t.ObjectMethod
 >;
 
-const PRUNE = /^@typegpu\/prune$/;
 const PRELUDE = [
   'const __tgpuMark = (fn, meta) => ((globalThis.__TYPEGPU_PRUNE_FUNCTIONS__ ??= new WeakMap()).set(fn, meta), fn);',
   // Methods and accessors can't be wrapped where they are, so they're marked once their object exists
@@ -30,6 +29,9 @@ const MUTATORS =
   /^(?:set|add|delete|clear|push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin)$/;
 /** The namespaces of `typegpu`. Captured one member at a time, as they'd never fit in a bundle whole */
 const TYPEGPU_NAMESPACES = new Set(['d', 'std', 'tgpu', 'common']);
+
+/** Imports `runtime`, or TypeGPU as a whole */
+const IMPORTS_MARKER = /\bimport\b[^;'"]*(?:\bruntime\b|\*)[^;'"]*\bfrom\s*['"]typegpu['"]/;
 
 /** Whether a module imports TypeGPU. Skips over imports in the comments of TypeGPU itself */
 export function usesTypegpu(code: string): boolean {
@@ -44,7 +46,7 @@ export function usesTypegpu(code: string): boolean {
  * stay imports, as the import would bring TypeGPU along
  */
 export function mayHaveRuntimeFunctions(code: string): boolean {
-  return (code.includes('@typegpu/prune') && /\bruntime\b/.test(code)) || usesTypegpu(code);
+  return IMPORTS_MARKER.test(code) || usesTypegpu(code);
 }
 
 function isWithin(scope: Scope | undefined, ancestor: Scope): boolean {
@@ -147,6 +149,10 @@ function memberKey(path: NodePath<t.ObjectMethod>): string | undefined {
   return replaced ? undefined : key;
 }
 
+/** Shells come from TypeGPU, and so does `runtime`, though what it's given stays on the CPU */
+const isShell = (from: ReturnType<typeof importOf>) =>
+  from?.source === 'typegpu' && from.name !== 'runtime';
+
 /** Whether a function within one with an IR is for the GPU: a directive, or a shell from TypeGPU it's given to */
 function isNestedGpuFunction(path: NodePath): path is FunctionPath {
   if (
@@ -169,7 +175,7 @@ function isNestedGpuFunction(path: NodePath): path is FunctionPath {
     callee = t.isCallExpression(callee) ? callee.callee : callee.object;
   }
   const binding = t.isIdentifier(callee) ? path.scope.getBinding(callee.name) : undefined;
-  return !!binding && importOf(binding)?.source === 'typegpu';
+  return !!binding && isShell(importOf(binding));
 }
 
 const isGlobal = (node: t.Node, name: string) =>
@@ -236,16 +242,16 @@ export async function markRuntimeFunctions(
   const s = new MagicString(code);
   const locate = (node: t.Node) =>
     `${filename}:${node.loc?.start.line ?? 0}:${(node.loc?.start.column ?? 0) + 1}`;
-  const importedFromPrune = (scope: Scope, node: t.Node): string | undefined => {
+  const importedFromTypegpu = (scope: Scope, node: t.Node): string | undefined => {
     const binding = t.isIdentifier(node) ? scope.getBinding(node.name) : undefined;
     const from = binding && importOf(binding);
-    return from && PRUNE.test(from.source) ? from.name : undefined;
+    return from?.source === 'typegpu' ? from.name : undefined;
   };
   const isMarker = (scope: Scope, node: t.Node | null | undefined): boolean =>
-    // Either `runtime`, or `prune.runtime` of the module as a whole
+    // Either `runtime`, or `typegpu.runtime` of the module as a whole
     t.isMemberExpression(node) && t.isIdentifier(node.property, { name: 'runtime' })
-      ? importedFromPrune(scope, node.object) === '*'
-      : !!node && importedFromPrune(scope, node) === 'runtime';
+      ? importedFromTypegpu(scope, node.object) === '*'
+      : !!node && importedFromTypegpu(scope, node) === 'runtime';
   const isMarkerCall = (scope: Scope, node: t.Node | null | undefined): boolean =>
     t.isCallExpression(node) &&
     (isMarker(scope, node.callee) ||

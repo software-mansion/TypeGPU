@@ -1,8 +1,7 @@
 // oxlint-disable no-sparse-arrays, typescript/no-explicit-any, unicorn/no-new-array -- on purpose
 // Things that are easy to lose when a function and what it uses are written down and read back
-import { d, type TgpuRoot } from 'typegpu';
-import * as prune from '@typegpu/prune';
-import { runtime } from '@typegpu/prune';
+import { d, type TgpuRoot, runtime } from 'typegpu';
+import * as typegpu from 'typegpu';
 import * as math from './math.ts';
 
 // @ts-expect-error -- this repo has none, but libraries do
@@ -78,7 +77,7 @@ export function createState() {
       compute = () => x;
     }),
     named: runtime(named),
-    namespaced: prune.runtime((name: keyof typeof math) => math[name](3)),
+    namespaced: typegpu.runtime((name: keyof typeof math) => math[name](3)),
     self: runtime((f: unknown) => f === get),
   };
 }

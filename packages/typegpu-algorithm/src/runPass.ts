@@ -1,5 +1,5 @@
 import type { TgpuComputePass, TgpuComputePipeline } from 'typegpu';
-import { runtime } from '@typegpu/prune';
+import { runtime } from 'typegpu';
 import type { RunOptions } from './types.ts';
 
 export type RunPass = GPUComputePassEncoder | TgpuComputePass;

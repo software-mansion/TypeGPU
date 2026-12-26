@@ -1,7 +1,7 @@
 // oxlint-disable typescript/no-explicit-any -- the types are beside the point
 // The semantics of closures that have to survive precompiling
-import { d } from 'typegpu';
-import { init, precompile, runtime } from '@typegpu/prune';
+import { d, runtime } from 'typegpu';
+import { init, precompile } from '@typegpu/prune';
 import { halves } from './helpers.ts';
 import { createCounter, defaults, makeNode, table } from './lib.ts';
 

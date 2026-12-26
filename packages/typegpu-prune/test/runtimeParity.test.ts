@@ -20,8 +20,8 @@ describe('values and state of runtime functions', async () => {
 const filename = fileURLToPath(new URL('./fixtures/inline.ts', import.meta.url));
 const transform = (body: string) =>
   transformPrecompile(
-    `import { d, std, tgpu } from 'typegpu';
-import { precompile, runtime } from '@typegpu/prune';
+    `import { d, std, tgpu, runtime } from 'typegpu';
+import { precompile } from '@typegpu/prune';
 export const gpu = precompile((root) => {
 ${body}
 });`,
@@ -128,7 +128,8 @@ describe('builds at the same time', () => {
     const wait = (ms: number) => `await new Promise((resolve) => setTimeout(resolve, ${ms}));`;
     const app = (name: string, ms: number) =>
       transformPrecompile(
-        `import { precompile, runtime } from '@typegpu/prune';
+        `import { runtime } from 'typegpu';
+import { precompile } from '@typegpu/prune';
 export const gpu = precompile(async () => {
   const log: string[] = [];
   ${wait(ms)}

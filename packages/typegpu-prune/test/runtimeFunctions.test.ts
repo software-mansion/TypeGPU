@@ -79,13 +79,20 @@ describe('diagnostics', () => {
   const filename = fileURLToPath(new URL('./fixtures/inline.ts', import.meta.url));
   const transform = (body: string) =>
     transformPrecompile(
-      `import { d, std, tgpu } from 'typegpu';
-import { precompile, runtime } from '@typegpu/prune';
+      `import { d, std, tgpu, runtime } from 'typegpu';
+import { precompile } from '@typegpu/prune';
 export const gpu = precompile((root) => {
 ${body}
 });`,
       filename,
     );
+
+  it("doesn't take what a marked function is given for a shader", async () => {
+    const result = await transform(
+      'return { run: runtime(() => runtime((fn: () => number) => fn() + 1)(() => 42)) };',
+    );
+    expect(result?.code).toContain('const __f0 = () => (((fn) => (fn() + (1)))(() => (42)));');
+  });
 
   it('names what a function captures that has no place at runtime', async () => {
     await expect(

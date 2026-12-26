@@ -5,10 +5,10 @@ import {
   type TgpuBindGroup,
   type TgpuRoot,
   type TgpuTexture,
+  runtime,
 } from 'typegpu';
 import * as d from 'typegpu/data';
 import * as std from 'typegpu/std';
-import { runtime } from '@typegpu/prune';
 
 const INVALID_COORD = 0xffff;
 

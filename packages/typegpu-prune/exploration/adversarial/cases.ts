@@ -409,7 +409,7 @@ export const app = (root) => ({ a: first(root), b: second(root) });`,
   ),
   c(
     'runtime through a namespace import',
-    `import * as prune from '@typegpu/prune'; export const create = (root) => ({ get: prune.runtime(() => 4) })`,
+    `import * as typegpu from 'typegpu'; export const create = (root) => ({ get: typegpu.runtime(() => 4) })`,
     `return gpu.get()`,
   ),
   c(
@@ -568,7 +568,7 @@ export const app = precompile((root) => create(root));`,
     `return [gpu.a(), gpu.b(1, 2), gpu.a(), gpu.c.d()]`,
     {
       files: {
-        'dist.js': `import{runtime as e}from"@typegpu/prune";let t=e=>e*2;function n(r){let i=0,a=()=>i++,o={s:3,d(){return t(this.s)}};return{a:e(a),b:e((...e)=>(i+=e.length,i)),c:e((()=>o)),r}}export const create=t=>{const{a:r,b:i,c:a}=n(1);return{a:r,b:i,c:{d:e(()=>a().d())}}};`,
+        'dist.js': `import{runtime as e}from"typegpu";let t=e=>e*2;function n(r){let i=0,a=()=>i++,o={s:3,d(){return t(this.s)}};return{a:e(a),b:e((...e)=>(i+=e.length,i)),c:e((()=>o)),r}}export const create=t=>{const{a:r,b:i,c:a}=n(1);return{a:r,b:i,c:{d:e(()=>a().d())}}};`,
       },
     },
   ),

@@ -8,8 +8,9 @@ import {
   type TgpuComputePass,
   type TgpuRenderCommands,
   type TgpuRoot,
+  runtime,
 } from 'typegpu';
-import { init, precompile, runtime } from '@typegpu/prune';
+import { init, precompile } from '@typegpu/prune';
 
 // What a module's recording methods are handed, in dev and on the pruned root
 type Encoder = GPUCommandEncoder | TgpuCommandEncoder;

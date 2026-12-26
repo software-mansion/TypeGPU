@@ -1,6 +1,6 @@
 // Buffers whose length only runtime knows, though their type of elements is known all along
-import { d, tgpu, type StorageFlag, type TgpuBuffer } from 'typegpu';
-import { init, precompile, runtime } from '@typegpu/prune';
+import { d, tgpu, type StorageFlag, type TgpuBuffer, runtime } from 'typegpu';
+import { init, precompile } from '@typegpu/prune';
 
 const app = precompile((root) => {
   type NumberBuffer = TgpuBuffer<d.WgslArray<d.U32>> & StorageFlag;

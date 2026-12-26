@@ -747,10 +747,6 @@ importers:
     publishDirectory: dist
 
   packages/typegpu-algorithm:
-    dependencies:
-      '@typegpu/prune':
-        specifier: workspace:^
-        version: link:../typegpu-prune
     devDependencies:
       '@typegpu/tgpu-dev-cli':
         specifier: workspace:*
@@ -901,10 +897,6 @@ importers:
     publishDirectory: dist
 
   packages/typegpu-noise:
-    dependencies:
-      '@typegpu/prune':
-        specifier: workspace:^
-        version: link:../typegpu-prune
     devDependencies:
       '@typegpu/tgpu-dev-cli':
         specifier: workspace:*
@@ -995,10 +987,6 @@ importers:
     publishDirectory: dist
 
   packages/typegpu-radiance-cascades:
-    dependencies:
-      '@typegpu/prune':
-        specifier: workspace:*
-        version: link:../typegpu-prune
     devDependencies:
       '@typegpu/tgpu-dev-cli':
         specifier: workspace:*
@@ -1086,10 +1074,6 @@ importers:
     publishDirectory: dist
 
   packages/typegpu-sdf:
-    dependencies:
-      '@typegpu/prune':
-        specifier: workspace:*
-        version: link:../typegpu-prune
     devDependencies:
       '@typegpu/tgpu-dev-cli':
         specifier: workspace:*

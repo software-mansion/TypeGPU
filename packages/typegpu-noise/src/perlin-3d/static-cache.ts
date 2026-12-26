@@ -1,6 +1,5 @@
-import { tgpu, type Configurable, type TgpuFn, type TgpuRoot } from 'typegpu';
+import { tgpu, type Configurable, type TgpuFn, type TgpuRoot, runtime } from 'typegpu';
 import * as d from 'typegpu/data';
-import { runtime } from '@typegpu/prune';
 import { computeJunctionGradient, getJunctionGradientSlot } from './algorithm.ts';
 
 const MemorySchema = d.arrayOf(d.vec3f);

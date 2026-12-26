@@ -1,6 +1,6 @@
 // The cache lives across build time and runtime: made in the arrow, resized and bound after it
-import { d, tgpu } from 'typegpu';
-import { init, precompile, runtime } from '@typegpu/prune';
+import { d, tgpu, runtime } from 'typegpu';
+import { init, precompile } from '@typegpu/prune';
 import { perlin2d, perlin3d } from '@typegpu/noise';
 
 const app = precompile((root) => {
