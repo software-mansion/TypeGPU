@@ -100,6 +100,7 @@ function applyBindGroups(
   usedBindGroupLayouts: TgpuBindGroupLayout[],
   catchall: [number, TgpuBindGroup] | undefined,
   resolveBindGroup: (layout: TgpuBindGroupLayout) => TgpuBindGroup | GPUBindGroup | undefined,
+  getProvidedLayouts: () => Iterable<TgpuBindGroupLayout>,
 ): void {
   let missingBindGroups: Set<TgpuBindGroupLayout> | undefined;
 
@@ -120,7 +121,11 @@ function applyBindGroups(
   });
 
   if (missingBindGroups) {
-    throw new MissingBindGroupsError(missingBindGroups);
+    const usedSet = new Set(usedBindGroupLayouts);
+    const unusedProvidedLayouts = [...getProvidedLayouts()].filter(
+      (layout) => !usedSet.has(layout),
+    );
+    throw new MissingBindGroupsError(missingBindGroups, unusedProvidedLayouts);
   }
 }
 
@@ -164,6 +169,7 @@ function applyRenderPipelineState(
     memo.usedBindGroupLayouts,
     memo.catchall,
     (layout) => passState.bindGroups.get(layout) ?? priors.bindGroupLayoutMap?.get(layout),
+    () => [...passState.bindGroups.keys(), ...(priors.bindGroupLayoutMap?.keys() ?? [])],
   );
 
   applyVertexBuffers(encoder, root, memo.usedVertexLayouts, (vertexLayout) => {
@@ -206,6 +212,7 @@ function applyComputePipelineState(
     memo.usedBindGroupLayouts,
     memo.catchall,
     (layout) => passState.bindGroups.get(layout) ?? priors.bindGroupLayoutMap?.get(layout),
+    () => [...passState.bindGroups.keys(), ...(priors.bindGroupLayoutMap?.keys() ?? [])],
   );
 }
 
