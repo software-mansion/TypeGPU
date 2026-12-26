@@ -39,16 +39,16 @@ on your PR.
 
 ```bash
 cd packages/typegpu
-pnpm publish --dry-run # (if alpha, --tag alpha)
+pnpm publish --dry-run # (if alpha, pnpm_config_tag=alpha pnpm publish --dry-run)
 ```
 
-5. If everything looks okay, then `pnpm publish` (if alpha, `--tag alpha`)
+5. If everything looks okay, then `pnpm publish` (if alpha, `pnpm_config_tag=alpha pnpm publish`)
 
-> **Tip:** If you already know all prepublish checks pass (tests, types, publish tag validation), you can skip them to speed up
+> **Tip:** If you already know all prepublish checks pass (tests, types), you can skip them to speed up
 > publishing:
 >
 > ```bash
-> SKIP_TESTS=true pnpm publish # (if alpha, --tag alpha)
+> SKIP_TESTS=true pnpm publish # (if alpha, also pnpm_config_tag=alpha)
 > ```
 
 6. Rebase _release_ branch on _main_
