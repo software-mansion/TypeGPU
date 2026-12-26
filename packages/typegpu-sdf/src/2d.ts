@@ -97,7 +97,10 @@ export const sdBezier = tgpu.fn(
   const c = a * 2;
   const d = A - point;
 
-  const dotB = max(dot(b, b), 0.0001);
+  // `b` is close to zero for nearly straight curves, so keep the divisor above a small fraction
+  // of the curve's size. The `d` term stops the cubic from overflowing when the curve is tiny
+  // compared to its distance, and 1e-30 avoids 0 / 0 when all the points coincide.
+  const dotB = max(dot(b, b), 0.0001 * dot(a, a), 1e-15 * dot(d, d), 1e-30);
   const kk = 1 / dotB;
   const kx = kk * dot(a, b);
   const ky = (kk * (f32(2) * dot(a, a) + dot(d, b))) / 3;
