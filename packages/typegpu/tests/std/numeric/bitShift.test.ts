@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, vi } from 'vitest';
+import { it } from 'typegpu-testing-utility';
 import { u32, i32, vec3f, vec3i, vec3u, f32, vec2u } from 'typegpu/data';
 import { bitShiftLeft, bitShiftRight } from 'typegpu/std';
 import { tgpu } from 'typegpu';

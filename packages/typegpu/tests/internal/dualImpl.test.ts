@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect } from 'vitest';
+import { it } from 'typegpu-testing-utility';
 import { dualImpl, MissingCpuImplError } from '../../src/core/function/dualImpl.ts';
 import { getName } from '../../src/shared/meta.ts';
 import { tgpu, d } from '../../src/index.js';

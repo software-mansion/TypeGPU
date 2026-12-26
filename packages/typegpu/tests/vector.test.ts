@@ -1,7 +1,7 @@
-import { describe, expect, expectTypeOf, it } from 'vitest';
+import { describe, expect, expectTypeOf } from 'vitest';
 import { sizeOf } from 'typegpu/data';
 import { tgpu, d, std, readFromArrayBuffer, writeToArrayBuffer } from 'typegpu';
-import { CAPTURE, captureSnippets } from 'typegpu-testing-utility';
+import { CAPTURE, captureSnippets, it } from 'typegpu-testing-utility';
 
 describe('constructors', () => {
   it('casts floats to signed integers', () => {

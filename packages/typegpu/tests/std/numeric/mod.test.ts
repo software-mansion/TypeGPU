@@ -1,4 +1,5 @@
-import { describe, expect, expectTypeOf, it } from 'vitest';
+import { describe, expect, expectTypeOf } from 'vitest';
+import { it } from 'typegpu-testing-utility';
 import {
   vec2f,
   vec2h,

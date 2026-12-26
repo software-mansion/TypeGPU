@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, vi } from 'vitest';
+import { it } from 'typegpu-testing-utility';
 import { tgpu, d, std } from 'typegpu';
 
 describe('wgsl generator type inference', () => {
