@@ -12,6 +12,7 @@ import type {
   TgpuIndexBuffer,
 } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
+import { gpuContents, uploads } from './utils/gpuUploads.ts';
 
 function toUint8Array(...arrays: Array<ArrayBufferView>): Uint8Array {
   let totalByteLength = 0;
@@ -259,17 +260,11 @@ describe('TgpuBuffer', () => {
       startOffset: layout.offset,
     });
 
-    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
-      [
-        rawBuffer,
-        layout.offset,
-        expect.any(ArrayBuffer),
-        layout.offset,
-        sizeOf(schema) - layout.offset,
-      ],
+    expect(uploads(device)).toStrictEqual([
+      [rawBuffer, layout.offset, sizeOf(schema) - layout.offset],
     ]);
 
-    const uploadedBuffer = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploadedBuffer = gpuContents(device);
     expect([...new Uint32Array(uploadedBuffer)]).toStrictEqual([0, 0, 0, 4, 5, 6]);
   });
 
@@ -286,17 +281,11 @@ describe('TgpuBuffer', () => {
       startOffset: layout.offset,
     });
 
-    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
-      [
-        rawBuffer,
-        layout.offset,
-        expect.any(ArrayBuffer),
-        layout.offset,
-        sizeOf(schema) - layout.offset,
-      ],
+    expect(uploads(device)).toStrictEqual([
+      [rawBuffer, layout.offset, sizeOf(schema) - layout.offset],
     ]);
 
-    const uploadedBuffer = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploadedBuffer = gpuContents(device);
     expect([...new Uint32Array(uploadedBuffer)]).toStrictEqual([
       0, 0, 0, 0, 4, 5, 6, 0, 7, 8, 9, 0, 10, 11, 12, 0,
     ]);
@@ -312,11 +301,9 @@ describe('TgpuBuffer', () => {
 
     buffer.write([4, 5], { startOffset: 4 });
 
-    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
-      [rawBuffer, 4, expect.any(ArrayBuffer), 4, 8],
-    ]);
+    expect(uploads(device)).toStrictEqual([[rawBuffer, 4, 8]]);
 
-    const uploadedBuffer = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploadedBuffer = gpuContents(device);
     expect([...new Uint32Array(uploadedBuffer)]).toStrictEqual([0, 4, 5, 0, 0, 0]);
   });
 
@@ -331,11 +318,9 @@ describe('TgpuBuffer', () => {
 
     buffer.write([d.vec3u(4, 5, 6)], { startOffset: layout.offset });
 
-    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
-      [rawBuffer, layout.offset, expect.any(ArrayBuffer), layout.offset, 16],
-    ]);
+    expect(uploads(device)).toStrictEqual([[rawBuffer, layout.offset, 16]]);
 
-    const uploadedBuffer = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploadedBuffer = gpuContents(device);
     expect([...new Uint32Array(uploadedBuffer)]).toStrictEqual([
       0, 0, 0, 0, 4, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ]);
@@ -352,11 +337,9 @@ describe('TgpuBuffer', () => {
     const data = new Float32Array([1, 2]);
     buffer.write(data, { startOffset: 8 });
 
-    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
-      [rawBuffer, 8, expect.any(ArrayBuffer), 8, 8],
-    ]);
+    expect(uploads(device)).toStrictEqual([[rawBuffer, 8, 8]]);
 
-    const uploadedBuffer = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploadedBuffer = gpuContents(device);
     expect([...new Float32Array(uploadedBuffer)]).toStrictEqual([0, 0, 1, 2, 0, 0, 0, 0]);
   });
 
@@ -374,12 +357,10 @@ describe('TgpuBuffer', () => {
 
     buffer.write([{ x: 1, y: { a: 2, b: [3, 4, 5] } }], { startOffset: layout.offset });
 
-    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
-      [rawBuffer, layout.offset, expect.any(ArrayBuffer), layout.offset, 48],
-    ]);
+    expect(uploads(device)).toStrictEqual([[rawBuffer, layout.offset, 48]]);
 
     const emptyStruct = new Float32Array(new ArrayBuffer(48));
-    const uploadedBuffer = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploadedBuffer = gpuContents(device);
     expect([...new Float32Array(uploadedBuffer, 0, 12)]).toStrictEqual([...emptyStruct]);
     expect([...new Float32Array(uploadedBuffer, 48, 1)]).toStrictEqual([1]);
     expect([...new Uint32Array(uploadedBuffer, 64, 1)]).toStrictEqual([2]);
@@ -401,17 +382,11 @@ describe('TgpuBuffer', () => {
       endOffset: endLayout.offset,
     });
 
-    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
-      [
-        rawBuffer,
-        startLayout.offset,
-        expect.any(ArrayBuffer),
-        startLayout.offset,
-        endLayout.offset - startLayout.offset,
-      ],
+    expect(uploads(device)).toStrictEqual([
+      [rawBuffer, startLayout.offset, endLayout.offset - startLayout.offset],
     ]);
 
-    const uploadedBuffer = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploadedBuffer = gpuContents(device);
     expect([...new Uint32Array(uploadedBuffer)]).toStrictEqual([
       0, 0, 0, 0, 4, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ]);
@@ -944,11 +919,9 @@ describe('TgpuBuffer', () => {
 
     decoratedBuffer.write(aligned);
 
-    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
-      [rawDecoratedBuffer, 0, expect.any(ArrayBuffer), 0, 32],
-    ]);
+    expect(uploads(device)).toStrictEqual([[rawDecoratedBuffer, 0, 32]]);
 
-    const uploaded = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploaded = gpuContents(device);
     expect([...new Uint8Array(uploaded)]).toStrictEqual([...new Uint8Array(aligned)]);
   });
 
@@ -1033,7 +1006,7 @@ describe('TgpuBuffer', () => {
 
     buffer.write(data);
 
-    const written = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const written = gpuContents(device);
     expect([...new Uint16Array(written, 0, 4)]).toStrictEqual([10, 20, 30, 40]);
   });
 
@@ -1061,13 +1034,13 @@ describe('TgpuBuffer', () => {
     u32Buffer.write(new Uint32Array([10, 20, 30, 40]));
     i32Buffer.write(new Int32Array([-1, -2, -3, -4]));
 
-    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
-      [rawU32Buffer, 0, expect.any(ArrayBuffer), 0, 16],
-      [rawI32Buffer, 0, expect.any(ArrayBuffer), 0, 16],
+    expect(uploads(device)).toStrictEqual([
+      [rawU32Buffer, 0, 16],
+      [rawI32Buffer, 0, 16],
     ]);
 
-    const writtenU32 = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
-    const writtenI32 = device.mock.queue.writeBuffer.mock.calls[1]?.[2] as ArrayBuffer;
+    const writtenU32 = gpuContents(device);
+    const writtenI32 = gpuContents(device, 1);
 
     expect([...new Uint32Array(writtenU32, 0, 4)]).toStrictEqual([10, 20, 30, 40]);
     expect([...new Int32Array(writtenI32, 0, 4)]).toStrictEqual([-1, -2, -3, -4]);
@@ -1165,7 +1138,7 @@ describe('TgpuBuffer (InferInput)', () => {
     const rawBuffer = root.unwrap(buffer);
     const [uploadedBuffer] = device.mock.queue.writeBuffer.mock.calls[0] ?? [];
     expect(uploadedBuffer).toBe(rawBuffer);
-    const data = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const data = gpuContents(device);
     expect([...new Float32Array(data, 0, 3)]).toStrictEqual([1, 2, 3]);
   });
 
@@ -1190,17 +1163,11 @@ describe('TgpuBuffer (InferInput)', () => {
       endOffset: endLayout.offset,
     });
 
-    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
-      [
-        rawBuffer,
-        startLayout.offset,
-        expect.any(ArrayBuffer),
-        startLayout.offset,
-        endLayout.offset - startLayout.offset,
-      ],
+    expect(uploads(device)).toStrictEqual([
+      [rawBuffer, startLayout.offset, endLayout.offset - startLayout.offset],
     ]);
 
-    const data = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const data = gpuContents(device);
     expect([...new Float32Array(data, 0, 32)]).toStrictEqual(Array(32).fill(0));
     expect(new Float32Array(data, startLayout.offset, 1)[0]).toBeCloseTo(0.5);
     expect([...new Float32Array(data, startLayout.offset + 16, 8)]).toStrictEqual([
@@ -1231,11 +1198,9 @@ describe('TgpuBuffer (InferInput)', () => {
 
     buffer.write(raw, { startOffset: colorsLayout.offset, endOffset: countLayout.offset });
 
-    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
-      [rawBuffer, colorsLayout.offset, expect.any(ArrayBuffer), colorsLayout.offset, fieldSize],
-    ]);
+    expect(uploads(device)).toStrictEqual([[rawBuffer, colorsLayout.offset, fieldSize]]);
 
-    const data = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const data = gpuContents(device);
     expect([...new Uint8Array(data, 0, colorsLayout.offset)]).toStrictEqual(
       Array(colorsLayout.offset).fill(0),
     );
@@ -1525,7 +1490,7 @@ describe('ValidateBufferSchema', () => {
       vel: new Float32Array([10, 20]),
     });
 
-    const uploadedBuffer = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploadedBuffer = gpuContents(device);
     const result = new Float32Array(uploadedBuffer);
 
     expect([...result]).toStrictEqual([1, 2, 3, 10, 4, 5, 6, 20]);
@@ -1545,7 +1510,7 @@ describe('ValidateBufferSchema', () => {
       heading: new Int32Array([1, 2, 3, 4, 5, 6]),
     });
 
-    const uploadedBuffer = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploadedBuffer = gpuContents(device);
 
     const ids = [
       new DataView(uploadedBuffer).getUint32(0, true),
@@ -1573,7 +1538,7 @@ describe('ValidateBufferSchema', () => {
       states: new Int32Array([1, 2, 3, 4, 5, 6, 7, 8]),
     });
 
-    const uploadedBuffer = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploadedBuffer = gpuContents(device);
 
     const ids = [
       new DataView(uploadedBuffer).getUint32(0, true),
@@ -1605,7 +1570,7 @@ describe('ValidateBufferSchema', () => {
       someData: new Float32Array([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]),
     });
 
-    const uploadedBuffer = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploadedBuffer = gpuContents(device);
 
     const magics = [
       new DataView(uploadedBuffer).getUint32(0, true),
@@ -1654,7 +1619,7 @@ describe('ValidateBufferSchema', () => {
       values: new Float32Array([1, 2, 3, 4, 5, 6, 7, 8]),
     });
 
-    const uploadedBuffer = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploadedBuffer = gpuContents(device);
     const ids = [
       new DataView(uploadedBuffer).getUint32(0, true),
       new DataView(uploadedBuffer).getUint32(32, true),
@@ -1685,7 +1650,7 @@ describe('ValidateBufferSchema', () => {
       values: new Float32Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
     });
 
-    const uploadedBuffer = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploadedBuffer = gpuContents(device);
     const result = new Float32Array(uploadedBuffer);
 
     expect([...result]).toStrictEqual([1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0, 10, 11, 12, 0]);
@@ -1754,7 +1719,7 @@ describe('ValidateBufferSchema', () => {
       values: new Float32Array([1, 2, 3, 4, 5, 6]),
     });
 
-    const uploadedBuffer = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploadedBuffer = gpuContents(device);
     const ids = [
       new DataView(uploadedBuffer).getUint32(0, true),
       new DataView(uploadedBuffer).getUint32(16, true),
@@ -1785,7 +1750,7 @@ describe('ValidateBufferSchema', () => {
       values: new Float32Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
     });
 
-    const uploadedBuffer = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploadedBuffer = gpuContents(device);
     const result = new Float32Array(uploadedBuffer);
 
     expect([...result]).toStrictEqual([1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0, 10, 11, 12, 0]);
@@ -1809,7 +1774,7 @@ describe('ValidateBufferSchema', () => {
       ]),
     });
 
-    const uploadedBuffer = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploadedBuffer = gpuContents(device);
     const result = new Float32Array(uploadedBuffer);
 
     expect([...result]).toStrictEqual([
@@ -1834,7 +1799,7 @@ describe('ValidateBufferSchema', () => {
       basis: new Float32Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]),
     });
 
-    const uploadedBuffer = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploadedBuffer = gpuContents(device);
     const result = new Float32Array(uploadedBuffer);
 
     expect([...result]).toStrictEqual([
@@ -1873,17 +1838,11 @@ describe('ValidateBufferSchema', () => {
       },
     );
 
-    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
-      [
-        rawBuffer,
-        startLayout.offset,
-        expect.any(ArrayBuffer),
-        startLayout.offset,
-        endLayout.offset - startLayout.offset,
-      ],
+    expect(uploads(device)).toStrictEqual([
+      [rawBuffer, startLayout.offset, endLayout.offset - startLayout.offset],
     ]);
 
-    const uploadedBuffer = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploadedBuffer = gpuContents(device);
     const firstBase = startLayout.offset;
     const secondBase = startLayout.offset + stride;
     const ids = [
@@ -1946,17 +1905,11 @@ describe('ValidateBufferSchema', () => {
       },
     );
 
-    expect(device.mock.queue.writeBuffer.mock.calls).toStrictEqual([
-      [
-        rawBuffer,
-        startLayout.offset,
-        expect.any(ArrayBuffer),
-        startLayout.offset,
-        endLayout.offset - startLayout.offset,
-      ],
+    expect(uploads(device)).toStrictEqual([
+      [rawBuffer, startLayout.offset, endLayout.offset - startLayout.offset],
     ]);
 
-    const uploadedBuffer = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as ArrayBuffer;
+    const uploadedBuffer = gpuContents(device);
     const firstBase = startLayout.offset;
     const secondBase = startLayout.offset + stride;
     const ids = [
@@ -2148,5 +2101,88 @@ describe('Uniform alignment', () => {
       To address this, put the element schema in a struct and wrap the prop in 'd.align(16, ...)', or use a different schema like 'vec4f'.",
       ]
     `);
+  });
+});
+
+describe('TgpuBuffer (uploads without a CPU copy)', () => {
+  it('uploads typed arrays as they are', ({ root, device }) => {
+    const buffer = root.createBuffer(d.arrayOf(d.f32, 1024));
+    const data = new Float32Array(1024).fill(1);
+
+    buffer.write(data);
+    buffer.write(data.subarray(0, 2), { startOffset: 64 });
+
+    const calls = device.mock.queue.writeBuffer.mock.calls;
+    expect((calls[0]?.[2] as Uint8Array).buffer).toBe(data.buffer);
+    expect((calls[1]?.[2] as Uint8Array).buffer).toBe(data.buffer);
+    expect(uploads(device)).toStrictEqual([
+      [root.unwrap(buffer), 0, 4096],
+      [root.unwrap(buffer), 64, 8],
+    ]);
+  });
+
+  it('lays out partial writes without a copy of the whole buffer', ({ root, device }) => {
+    const schema = d.arrayOf(d.vec3f, 1 << 16);
+    const buffer = root.createBuffer(schema);
+    const many = Array.from({ length: 1000 }, (_, i) => d.vec3f(i));
+
+    buffer.write([d.vec3f(1, 2, 3), d.vec3f(4, 5, 6)], { startOffset: 160 });
+    buffer.write(many, { startOffset: 16000 });
+
+    const [small, large] = device.mock.queue.writeBuffer.mock.calls.map(
+      (call) => call[2] as ArrayBuffer,
+    );
+    expect(small?.byteLength).toBeLessThan(sizeOf(schema));
+    expect(large?.byteLength).toBe(16000);
+    expect(uploads(device)).toStrictEqual([
+      [root.unwrap(buffer), 160, 32],
+      [root.unwrap(buffer), 16000, 16000],
+    ]);
+    const contents = gpuContents(device);
+    expect([...new Float32Array(contents, 160, 8)]).toStrictEqual([1, 2, 3, 0, 4, 5, 6, 0]);
+    expect([...new Float32Array(contents, 16000 + 999 * 16, 4)]).toStrictEqual([999, 999, 999, 0]);
+  });
+
+  it('patches through buffers of just the patched ranges', ({ root, device }) => {
+    const buffer = root.createBuffer(d.arrayOf(d.u32, 1024));
+
+    buffer.patch({ 10: 1, 11: 2, 500: 3 });
+
+    const calls = device.mock.queue.writeBuffer.mock.calls;
+    expect(calls.map((call) => (call[2] as Uint8Array).buffer.byteLength)).toStrictEqual([8, 4]);
+    expect(uploads(device)).toStrictEqual([
+      [root.unwrap(buffer), 40, 8],
+      [root.unwrap(buffer), 2000, 4],
+    ]);
+  });
+
+  it('writes SoA data through a buffer of just the written range', ({ root, device }) => {
+    const buffer = root.createBuffer(d.arrayOf(d.struct({ a: d.f32, b: d.vec3f }), 256));
+
+    common.writeSoA(
+      buffer,
+      { a: new Float32Array([1, 2]), b: new Float32Array([3, 4, 5, 6, 7, 8]) },
+      { startOffset: 64 },
+    );
+
+    const uploaded = device.mock.queue.writeBuffer.mock.calls[0]?.[2] as Uint8Array;
+    expect(uploaded.buffer.byteLength).toBe(64);
+    expect([...new Float32Array(gpuContents(device), 64, 16)]).toStrictEqual([
+      1, 0, 0, 0, 3, 4, 5, 0, 2, 0, 0, 0, 6, 7, 8, 0,
+    ]);
+  });
+
+  it('keeps writes and patches in `arrayBuffer` once it is accessed', ({ root }) => {
+    const buffer = root.createBuffer(d.arrayOf(d.u32, 4));
+    void buffer.buffer;
+    const copy = buffer.arrayBuffer;
+
+    buffer.write([1, 2]);
+    buffer.patch({ 3: 4 });
+    new Uint32Array(copy)[2] = 3;
+    buffer.write(copy);
+
+    expect(buffer.arrayBuffer).toBe(copy);
+    expect([...new Uint32Array(copy)]).toStrictEqual([1, 2, 3, 4]);
   });
 });

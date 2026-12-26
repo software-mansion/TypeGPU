@@ -141,10 +141,11 @@ describe('d.buffer', () => {
 
     const page = root.createBuffer(d.buffer(16));
     page.write(new Uint16Array([7, 8]), { startOffset: 4 });
-    const [, gpuOffset, data, dataOffset, size] = vi.mocked(device.queue.writeBuffer).mock
-      .calls[0]!;
-    expect([gpuOffset, dataOffset, size]).toStrictEqual([4, 4, 4]);
-    expect([...new Uint16Array(data as ArrayBuffer, 4, 2)]).toStrictEqual([7, 8]);
+    expect(vi.mocked(device.queue.writeBuffer).mock.calls[0]).toStrictEqual([
+      root.unwrap(page),
+      4,
+      new Uint8Array(new Uint16Array([7, 8]).buffer),
+    ]);
 
     page.patch(new Uint32Array([5]));
     const [, patchOffset, patch] = vi.mocked(device.queue.writeBuffer).mock.calls[1]!;

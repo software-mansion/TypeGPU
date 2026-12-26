@@ -9,7 +9,6 @@ import { strideOf } from '../data/schemaMemoryLayout.ts';
 import type { BaseData, TypedArrayFor, WgslArray, WgslStruct } from '../data/wgslTypes.ts';
 import { isAtomic, isMat, isMat2x2f, isMat3x3f, isWgslArray } from '../data/wgslTypes.ts';
 import type { BufferWriteOptions, TgpuBuffer } from '../core/buffer/buffer.ts';
-import { getName } from '../shared/meta.ts';
 import type { Prettify } from '../shared/utilityTypes.ts';
 
 type PackedScalarFor<T> =
@@ -116,13 +115,13 @@ function writePackedValue(
   target.set(srcBytes.subarray(srcOffset, srcOffset + sizeOf(packedSchema)), dstOffset);
 }
 
+// Returns the elements in `[startOffset, endOffset)`, laid out from `startOffset`
 function scatterSoA(
-  target: Uint8Array,
   arraySchema: WgslArray,
   soaData: Record<string, ArrayBufferView>,
   startOffset: number,
   endOffset: number,
-): void {
+): Uint8Array<ArrayBuffer> {
   const structSchema = arraySchema.elementType as WgslStruct;
   const elementStride = strideOf(arraySchema);
   invariant(
@@ -133,6 +132,7 @@ function scatterSoA(
   const endElement = Math.min(arraySchema.elementCount, Math.ceil(endOffset / elementStride));
   const elementCount = Math.max(0, endElement - startElement);
   const offsets = offsetsForProps(structSchema);
+  const target = new Uint8Array(elementCount * elementStride);
 
   for (const key in structSchema.propTypes) {
     const fieldSchema = structSchema.propTypes[key];
@@ -150,26 +150,12 @@ function scatterSoA(
         target,
         fieldSchema,
         srcBytes,
-        (startElement + i) * elementStride + fieldOffset,
+        i * elementStride + fieldOffset,
         i * packedFieldSize,
       );
     }
   }
-}
-
-// Mirrors the check in `buffer.write()`. That check only runs after the data has been
-// scattered into `buffer.arrayBuffer`, so we check up front to leave it untouched on failure.
-function assertAlignedWrite(buffer: TgpuBuffer<BaseData>, startOffset: number, endOffset: number) {
-  // Writes that reach the end of the schema also cover the padding up to a multiple of 4
-  const paddedEndOffset = endOffset === sizeOf(buffer.dataType) ? roundUp(endOffset, 4) : endOffset;
-
-  if (startOffset % 4 !== 0 || (paddedEndOffset - startOffset) % 4 !== 0) {
-    throw new Error(
-      `Cannot write to bytes ${startOffset}-${endOffset} of buffer '${getName(buffer) ?? '<unnamed>'}'. ` +
-        'WebGPU requires writes to start and end at a multiple of 4 bytes. ' +
-        'Align the range to 4 bytes, write the whole buffer, or use 4-byte elements (e.g. d.u32 instead of d.u16).',
-    );
-  }
+  return target;
 }
 
 export function writeSoA<TProps extends Record<string, BaseData>>(
@@ -177,7 +163,6 @@ export function writeSoA<TProps extends Record<string, BaseData>>(
   data: SoAInputFor<TProps>,
   options?: BufferWriteOptions,
 ): void {
-  const arrayBuffer = buffer.arrayBuffer;
   const startOffset = options?.startOffset ?? 0;
   const bufferSize = sizeOf(buffer.dataType);
   const naturalSize = computeSoAByteLength(
@@ -188,19 +173,13 @@ export function writeSoA<TProps extends Record<string, BaseData>>(
     options?.endOffset ??
     (naturalSize === undefined ? bufferSize : Math.min(startOffset + naturalSize, bufferSize));
 
-  // Writes to mapped memory have no alignment rules
-  if (buffer.buffer.mapState !== 'mapped') {
-    assertAlignedWrite(buffer, startOffset, endOffset);
-  }
-
-  scatterSoA(
-    new Uint8Array(arrayBuffer),
+  const bytes = scatterSoA(
     buffer.dataType,
     data as Record<string, ArrayBufferView>,
     startOffset,
     endOffset,
   );
-  buffer.write(arrayBuffer, { startOffset, endOffset });
+  buffer.write(bytes.subarray(0, endOffset - startOffset), { startOffset, endOffset });
 }
 
 export namespace writeSoA {

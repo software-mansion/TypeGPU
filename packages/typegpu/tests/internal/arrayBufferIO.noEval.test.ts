@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect } from 'vitest';
 import { d, writeToArrayBuffer, setGlobalJITPreference } from 'typegpu';
 import { it } from 'typegpu-testing-utility';
+import { gpuContents, uploads } from '../utils/gpuUploads.ts';
 
 beforeAll(() => {
   setGlobalJITPreference('disabled');
@@ -193,5 +194,22 @@ describe('arrayBufferIO', () => {
 
       expect([...new Uint32Array(buffer)]).toStrictEqual([1, 0, 0, 0, 2, 3, 4, 0, 5]);
     });
+  });
+});
+
+describe('buffer writes with the default writer', () => {
+  it('writes a part of the buffer', ({ root, device }) => {
+    const buffer = root.createBuffer(d.arrayOf(d.vec3f, 8));
+
+    buffer.write([d.vec3f(1, 2, 3)], { startOffset: 32 });
+    buffer.write([d.vec3f(4, 5, 6), d.vec3f(7, 8, 9)], { startOffset: 96 });
+
+    expect(uploads(device)).toStrictEqual([
+      [root.unwrap(buffer), 32, 16],
+      [root.unwrap(buffer), 96, 32],
+    ]);
+    expect([...new Float32Array(gpuContents(device), 32, 24)]).toStrictEqual([
+      1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 5, 6, 0, 7, 8, 9, 0,
+    ]);
   });
 });

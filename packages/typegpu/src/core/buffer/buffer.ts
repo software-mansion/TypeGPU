@@ -24,7 +24,12 @@ import type { Prettify, UnionToIntersection } from '../../shared/utilityTypes.ts
 import { isGPUBuffer } from '../../types.ts';
 import type { TgpuCommandEncoder } from '../commandEncoder/commandEncoder.ts';
 import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
-import { calculateOffsets, readFromArrayBuffer, writeToArrayBuffer } from '../../data/dataIO.ts';
+import {
+  bytesOf,
+  calculateOffsets,
+  readFromArrayBuffer,
+  writeToArrayBuffer,
+} from '../../data/dataIO.ts';
 import { patchArrayBuffer } from '../../data/partialIO.ts';
 import {
   mutable,
@@ -145,6 +150,11 @@ export interface TgpuBuffer<TData extends BaseData> extends TgpuNamable {
   readonly resourceType: 'buffer';
   readonly dataType: TData;
   readonly initial?: InferInput<TData> | undefined;
+  /**
+   * A CPU-side copy of the buffer, created on first access. It keeps every write made after that,
+   * so it can be edited in place and uploaded with `buffer.write(buffer.arrayBuffer)`.
+   * While the buffer is mapped, this is the mapped range instead.
+   */
   readonly arrayBuffer: ArrayBuffer;
 
   readonly buffer: GPUBuffer;
@@ -191,6 +201,13 @@ function physicalSizeOf(schema: BaseData): number {
   return roundUp(sizeOf(schema), 4);
 }
 
+const MAX_SMALL_BUFFER_SIZE = 4096;
+
+function smallScratchFor(schema: BaseData): ArrayBuffer | undefined {
+  const size = physicalSizeOf(schema);
+  return size <= MAX_SMALL_BUFFER_SIZE ? new ArrayBuffer(size) : undefined;
+}
+
 export function INTERNAL_createBuffer<TData extends AnyData>(
   group: ExperimentalTgpuRoot,
   typeSchema: TData,
@@ -228,6 +245,7 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
     return (this.#internalBuffer ??= new ArrayBuffer(physicalSizeOf(this.dataType)));
   }
   #mappedRange: ArrayBuffer | undefined;
+  #smallScratch: ArrayBuffer | undefined;
   #initialCallback: BufferInitCallback<TData> | undefined;
   readonly #disallowedUsages: UsageLiteral[] | undefined;
 
@@ -435,20 +453,46 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
 
     const { startOffset, endOffset } = calculateOffsets(options, this.dataType, data);
     const size = this.#alignedWriteSize(startOffset, endOffset);
+    const queue = this[$soul].device.queue;
 
-    // If the caller already wrote directly into #hostBuffer via
-    // arrayBuffer, skip the redundant copy, the data is already in place.
-    if (!(data instanceof ArrayBuffer && data === this.#hostBuffer)) {
-      writeToArrayBuffer(this.#hostBuffer, this.dataType, data, options);
+    // Once `arrayBuffer` is handed out, it keeps a copy of every write
+    if (this.#internalBuffer) {
+      // If the caller already wrote directly into it, the data is already in place
+      if (data !== this.#internalBuffer) {
+        writeToArrayBuffer(this.#internalBuffer, this.dataType, data, options);
+      }
+      queue.writeBuffer(gpuBuffer, startOffset, this.#internalBuffer, startOffset, size);
+      return;
     }
 
-    this[$soul].device.queue.writeBuffer(
-      gpuBuffer,
-      startOffset,
-      this.#hostBuffer,
-      startOffset,
-      size,
+    if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+      const bytes = bytesOf(data);
+      if (bytes.byteLength === size) {
+        // Already laid out, uploaded as it is
+        queue.writeBuffer(gpuBuffer, startOffset, bytes);
+        return;
+      }
+    }
+
+    // Small buffers, like uniforms written every frame, reuse a scratch copy of the whole buffer
+    const smallScratch = (this.#smallScratch ??= smallScratchFor(this.dataType));
+    if (smallScratch) {
+      writeToArrayBuffer(smallScratch, this.dataType, data, options);
+      queue.writeBuffer(gpuBuffer, startOffset, smallScratch, startOffset, size);
+      return;
+    }
+
+    const physicalSize = physicalSizeOf(this.dataType);
+    // Larger ones lay out `data` from the start of a scratch buffer of just the written range,
+    // except for the default writer, which lays out the whole schema
+    const scratch = new ArrayBuffer(
+      getCompiledWriter(this.dataType) ? size : Math.max(size, physicalSize - startOffset),
     );
+    writeToArrayBuffer(scratch, this.dataType, data, {
+      startOffset: 0,
+      endOffset: endOffset - startOffset,
+    });
+    queue.writeBuffer(gpuBuffer, startOffset, scratch, 0, size);
   }
 
   /**
@@ -483,23 +527,21 @@ class TgpuBufferImpl<TData extends BaseData> implements TgpuBuffer<TData> {
     if (gpuBuffer.mapState === 'mapped') {
       patchArrayBuffer(this.#getMappedRange(), schema, data, offset);
     } else {
-      // Every range is validated before the patch touches #hostBuffer, so a failing patch
+      // Every range is validated before anything is written, so a failing patch
       // is neither uploaded halfway nor left behind in `arrayBuffer`
       const instructions = getPatchInstructions(
         schema,
         data,
-        this.#hostBuffer,
+        physicalSizeOf(this.dataType),
         (start, end) => this.#alignedWriteSize(start, end),
         offset,
       );
       for (const { data, gpuOffset, uploadSize } of instructions) {
-        if (uploadSize === data.byteLength) {
-          this[$soul].device.queue.writeBuffer(gpuBuffer, gpuOffset, data);
-        } else {
-          // Extending the write into the trailing padding (see physicalSizeOf)
-          const padded = new Uint8Array(uploadSize);
-          padded.set(data);
-          this[$soul].device.queue.writeBuffer(gpuBuffer, gpuOffset, padded);
+        // Covers the trailing padding as well (see physicalSizeOf)
+        const bytes = new Uint8Array(data.buffer, 0, uploadSize);
+        this[$soul].device.queue.writeBuffer(gpuBuffer, gpuOffset, bytes);
+        if (this.#internalBuffer) {
+          new Uint8Array(this.#internalBuffer).set(bytes, gpuOffset);
         }
       }
     }
