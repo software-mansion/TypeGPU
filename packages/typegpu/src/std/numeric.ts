@@ -39,6 +39,7 @@ import {
   type AnyNumericVecInstance,
   type AnySignedVecInstance,
   type BaseData,
+  isAbstract,
   isHalfPrecisionSchema,
   isVecInstance,
   type v2f,
@@ -717,10 +718,13 @@ function cpuLdexp<T extends AnyFloatVecInstance | number>(
 
 export const ldexp = dualImpl<typeof cpuLdexp>({
   name: 'ldexp',
-  signature: (e1, _e2) => {
+  signature: (e1, e2) => {
     switch (e1.type) {
       case 'abstractFloat':
-        return { argTypes: [e1, abstractInt], returnType: e1 };
+        // WGSL allows an abstract e1 only if e2 is abstract too
+        return isAbstract(e2)
+          ? { argTypes: [e1, abstractInt], returnType: e1 }
+          : { argTypes: [f32, i32], returnType: f32 };
       case 'f32':
       case 'f16':
         return { argTypes: [e1, i32], returnType: e1 };

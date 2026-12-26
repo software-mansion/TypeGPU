@@ -32,7 +32,7 @@ describe('mod', () => {
 
   it('computes component-wise modulo of vec2h vectors', () => {
     expect(mod(vec2h(5, 10), vec2h(3, 4))).toEqual(vec2h(2, 2));
-    expect(isCloseTo(mod(vec2h(7.5, 3.5), vec2h(2, 2)), vec2h(1.5, 1.5))).toBe(true);
+    expect(mod(vec2h(7.5, 3.5), vec2h(2, 2))).toStrictEqual(vec2h(1.5, 1.5));
   });
 
   it('computes component-wise modulo of vec2i vectors', () => {
@@ -52,7 +52,7 @@ describe('mod', () => {
 
   it('computes component-wise modulo of vec3h vectors', () => {
     expect(mod(vec3h(5, 10, 15), vec3h(3, 4, 5))).toEqual(vec3h(2, 2, 0));
-    expect(isCloseTo(mod(vec3h(7.5, 3.5, 9.3), vec3h(2, 2, 3)), vec3h(1.5, 1.5, 0.3))).toBe(true);
+    expect(mod(vec3h(7.5, 3.5, 9.5), vec3h(2, 2, 3))).toStrictEqual(vec3h(1.5, 1.5, 0.5));
   });
 
   it('computes component-wise modulo of vec3i vectors', () => {
@@ -74,9 +74,9 @@ describe('mod', () => {
 
   it('computes component-wise modulo of vec4h vectors', () => {
     expect(mod(vec4h(5, 10, 15, 20), vec4h(3, 4, 5, 6))).toEqual(vec4h(2, 2, 0, 2));
-    expect(
-      isCloseTo(mod(vec4h(7.5, 3.5, 9.3, 12.7), vec4h(2, 2, 3, 5)), vec4h(1.5, 1.5, 0.3, 2.7)),
-    ).toBe(true);
+    expect(mod(vec4h(7.5, 3.5, 9.5, 12.5), vec4h(2, 2, 3, 5))).toStrictEqual(
+      vec4h(1.5, 1.5, 0.5, 2.5),
+    );
   });
 
   it('computes component-wise modulo of vec4i vectors', () => {
@@ -133,7 +133,7 @@ describe('modnd scalar', () => {
 
   it('computes modulo of vec2h and a scalar', () => {
     expect(mod(vec2h(5, 10), 3)).toEqual(vec2h(2, 1));
-    expect(isCloseTo(mod(vec2h(7.5, 3.5), 2), vec2h(1.5, 1.5))).toBe(true);
+    expect(mod(vec2h(7.5, 3.5), 2)).toStrictEqual(vec2h(1.5, 1.5));
   });
 
   it('computes modulo of vec2i and a scalar', () => {
@@ -165,7 +165,7 @@ describe('VectorOps.modMixed scalar and vec', () => {
 
   it('computes modulo of a scalar and vec2h', () => {
     expect(mod(10, vec2h(3, 4))).toEqual(vec2h(1, 2));
-    expect(isCloseTo(mod(7.5, vec2h(2, 3)), vec2h(1.5, 1.5))).toBe(true);
+    expect(mod(7.5, vec2h(2, 3))).toStrictEqual(vec2h(1.5, 1.5));
   });
 
   it('computes modulo of a scalar and vec2i', () => {
@@ -185,7 +185,7 @@ describe('VectorOps.modMixed scalar and vec', () => {
 
   it('computes modulo of a scalar and vec3h', () => {
     expect(mod(15, vec3h(3, 4, 5))).toEqual(vec3h(0, 3, 0));
-    expect(isCloseTo(mod(9.3, vec3h(2, 3, 4)), vec3h(1.3, 0.3, 1.3))).toBe(true);
+    expect(mod(9.5, vec3h(2, 3, 4))).toStrictEqual(vec3h(1.5, 0.5, 1.5));
   });
 
   it('computes modulo of a scalar and vec3i', () => {
@@ -205,7 +205,7 @@ describe('VectorOps.modMixed scalar and vec', () => {
 
   it('computes modulo of a scalar and vec4h', () => {
     expect(mod(20, vec4h(3, 4, 5, 6))).toEqual(vec4h(2, 0, 0, 2));
-    expect(isCloseTo(mod(12.7, vec4h(2, 3, 4, 5)), vec4h(0.7, 0.7, 0.7, 2.7))).toBe(true);
+    expect(mod(12.5, vec4h(2, 3, 4, 5))).toStrictEqual(vec4h(0.5, 0.5, 0.5, 2.5));
   });
 
   it('computes modulo of a scalar and vec4i', () => {
