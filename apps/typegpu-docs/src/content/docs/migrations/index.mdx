@@ -1,0 +1,51 @@
+---
+title: Upgrading TypeGPU
+description: How to move a project across TypeGPU versions, one minor version at a time. Read this before the individual migration guides.
+---
+
+Until TypeGPU reaches 1.0, every minor version (`0.8` → `0.9`) can contain breaking changes. Each one has a guide:
+
+1. [Migrating to 0.9](/TypeGPU/migrations/0-9/)
+2. [Migrating to 0.10](/TypeGPU/migrations/0-10/)
+3. [Migrating to 0.11](/TypeGPU/migrations/0-11/)
+4. [Migrating to 0.12](/TypeGPU/migrations/0-12/)
+
+## Upgrade one minor version at a time
+
+Go through every version between the installed one and the target, in order. APIs are usually deprecated in one version and removed in a later one, so the editor can point at the replacement only if you stop at the version in between.
+
+For each version:
+
+1. Update `typegpu`, `unplugin-typegpu` and all `@typegpu/*` packages together, to the same minor version. For example, use `^0.9.0` for each of them. For versions below 1.0, a caret range stays within the minor version.
+2. Read the whole guide for that version, and search the project for each pattern it lists.
+3. Run the type check, the linter and the tests.
+4. Run the app and compare what it renders or computes with the previous version.
+5. Commit, then move on to the next version.
+
+## Passing types are not enough
+
+:::caution
+Do not upgrade by bumping the version and fixing code until the types pass.
+:::
+
+Some changes affect the generated shader without causing a type error. For example, since 0.9 the following code keeps a reference to the position instead of a copy, so `previous` changes together with it:
+
+```ts
+const previous = boids.$[0].position;
+boids.$[0].position.x += 1;
+```
+
+It type-checks in both versions and gives different results. Other problems only surface when a shader is generated, which happens on the first draw or dispatch, so make sure to execute every pipeline. [`tgpu.resolve`](/TypeGPU/apis/resolve/) generates the shader without running it, which makes it useful for comparing the WGSL before and after an upgrade.
+
+## Upgrading with a coding agent
+
+Projects with [TypeGPU instructions for agents](/TypeGPU/tooling/ai-tools/#project-instructions) already point at this page. Otherwise, start with this prompt:
+
+```md
+Upgrade TypeGPU in this project to the latest version.
+
+First read https://docs.swmansion.com/TypeGPU/migrations.md and follow it.
+Go one minor version at a time, and read the guide of each version before changing code.
+Apply every section of a guide that matches this project, even when there is no type error.
+Don't add casts or `any` to make the types pass.
+```

@@ -30,6 +30,10 @@ Before writing or fixing TypeGPU code, read node_modules/typegpu/skills/typegpu/
 and the references it names. They match the installed version, and the .d.ts files in
 node_modules/typegpu are the exact API.
 
+Before upgrading TypeGPU, read https://docs.swmansion.com/TypeGPU/migrations.md. Go one
+minor version at a time and apply the guide of each one. Passing types are not enough:
+some changes only affect the generated shader.
+
 In 'use gpu' functions:
 
 - Vectors, matrices, structs and arrays are references. Copy them (d.vec3f(v)) before

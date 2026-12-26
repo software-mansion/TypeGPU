@@ -1,0 +1,187 @@
+---
+title: Migrating to 0.9
+description: Changes required when upgrading from TypeGPU 0.8 to 0.9, including reference semantics in TypeGPU functions, which change results without a type error.
+---
+
+TypeGPU 0.9 makes `'use gpu'` functions treat vectors, matrices, structs and arrays the way JavaScript does: as references. This is the change to look out for, because some of the affected code still compiles.
+
+Update `typegpu`, `unplugin-typegpu` and all `@typegpu/*` packages to `^0.9.0` together. If you're upgrading across more than one version, read [Upgrading TypeGPU](/TypeGPU/migrations/) first.
+
+## Copy values that should not change
+
+:::caution
+This change causes no type error and no runtime error. Look through every `const` in your TypeGPU functions that holds a vector, matrix, struct or array.
+:::
+
+In 0.8, assigning a vector, matrix, struct or array to a `const` copied it on the GPU. In 0.9, the `const` refers to the original value, as it does in JavaScript. If either of them is modified later, both change.
+
+To keep the previous behavior, copy the value by calling its schema.
+
+```diff lang=ts
+const main = tgpu['~unstable'].computeFn({ workgroupSize: [1] })(() => {
+-  const previous = boids.$[0].position;
++  const previous = d.vec3f(boids.$[0].position);
+  boids.$[0].position.x += 1;
+  const delta = boids.$[0].position.sub(previous);
+  // ...
+});
+```
+
+The same applies to modifying the `const` itself. In 0.8, the following code left the buffer untouched, now it writes to it:
+
+```diff lang=ts
+-const boid = boids.$[0];
++const boid = Boid(boids.$[0]);
+boid.position.x += 1;
+```
+
+A copy is not needed when neither value is modified while the `const` is in use. Scalars, swizzles (`position.xy`) and results of expressions (`a.add(b)`, `d.vec3f(1)`) are not references, so they work as before.
+
+## Copy references explicitly
+
+Other uses of references that used to copy the value implicitly now throw an error when the shader is generated. The error message includes the suggested fix.
+
+```diff lang=ts
+// Declaring a variable with 'let'
+-let position = boids.$[0].position;
++let position = d.vec3f(boids.$[0].position);
+
+// Assigning to an existing value
+-boids.$[0].position = boids.$[1].position;
++boids.$[0].position = d.vec3f(boids.$[1].position);
+
+-boids.$[0] = boid;
++boids.$[0] = Boid(boid);
+
+// Creating an array
+-const corners = [min, max];
++const corners = [d.vec3f(min), d.vec3f(max)];
+```
+
+Returning a reference from a function without a shell, or returning an argument from any function other than an entry point, needs a copy as well.
+
+```diff lang=ts
+const getPosition = (idx: number) => {
+  'use gpu';
+-  return boids.$[idx].position;
++  return d.vec3f(boids.$[idx].position);
+};
+
+const identity = tgpu.fn([d.vec3f], d.vec3f)((v) => {
+-  return v;
++  return d.vec3f(v);
+});
+```
+
+## Do not modify function arguments
+
+Arguments are immutable in WGSL. Modifying them used to generate an invalid shader, and now throws an error earlier, when the shader is generated. Copy the argument to a local variable first.
+
+```diff lang=ts
+const flatten = tgpu.fn([d.vec3f, d.f32], d.vec3f)((dir, speed) => {
+-  dir.y = 0;
+-  speed *= 2;
+-  return dir.mul(speed);
++  const flatDir = d.vec3f(dir);
++  flatDir.y = 0;
++  let doubleSpeed = speed;
++  doubleSpeed *= 2;
++  return flatDir.mul(doubleSpeed);
+});
+```
+
+## Use `d.ref` for pointer arguments
+
+Arguments declared with `d.ptrFn`, `d.ptrPrivate`, `d.ptrWorkgroup`, `d.ptrStorage` and `d.ptrUniform` are now typed as `d.ref`. Access the value through `.$`, and wrap the value in `d.ref` when calling the function.
+
+```diff lang=ts
+const move = tgpu.fn([d.ptrFn(d.vec3f), d.vec3f])((position, velocity) => {
+-  position.x += velocity.x;
++  position.$.x += velocity.x;
+});
+
+const main = tgpu.fn([])(() => {
+  const position = d.vec3f();
+-  move(position, d.vec3f(1));
++  move(d.ref(position), d.vec3f(1));
+});
+```
+
+For scalars, create the reference first and store it in a `const`.
+
+```diff lang=ts
+const increment = tgpu.fn([d.ptrFn(d.u32)])((count) => {
+-  count += 1;
++  count.$ += 1;
+});
+
+const main = tgpu.fn([], d.u32)(() => {
+-  let count = d.u32(0);
++  const count = d.ref(d.u32(0));
+  increment(count);
+-  return count;
++  return count.$;
+});
+```
+
+Do not silence the type errors with a cast here. For scalars, the previous syntax generates an invalid shader.
+
+## Replace `.does()` on entry functions
+
+The deprecated `.does()` method has been removed from `vertexFn`, `fragmentFn` and `computeFn`. Call the shell directly.
+
+```diff lang=ts
+-const main = tgpu['~unstable'].computeFn({ workgroupSize: [1] }).does(() => {
++const main = tgpu['~unstable'].computeFn({ workgroupSize: [1] })(() => {
+  // ...
+});
+```
+
+## Pass an array to `tgpu.resolve`
+
+Calling `tgpu.resolve` or `tgpu.resolveWithContext` without a template is deprecated and logs a warning. Pass an array of the items to resolve instead.
+
+```diff lang=ts
+-const code = tgpu.resolve({ externals: { Boid, main } });
++const code = tgpu.resolve([Boid, main]);
+```
+
+Options other than `externals` and `template` go in the second argument. Calls with a `template` do not change.
+
+## Do not modify values from `tgpu.const`
+
+Values accessed through `tgpu.const` are now deeply read-only, both in types and at runtime. The object passed as the initial value is frozen too, so if you modify it later, pass a copy.
+
+```diff lang=ts
+const offset = d.vec3f(1);
+-const offsetConst = tgpu.const(d.vec3f, offset);
++const offsetConst = tgpu.const(d.vec3f, d.vec3f(offset));
+
+offset.x = 2; // throws if 'offset' was passed directly
+```
+
+A function that takes a constant array has to accept a `readonly` array, for example `readonly number[]` instead of `number[]`.
+
+## Do not rely on numbered names in WGSL
+
+Names in the generated code no longer get a numeric suffix, unless it is needed to avoid a conflict. For example, `Boid_0` is now `Boid`. This affects you if you compare the generated code with a snapshot, or have raw WGSL that refers to a generated name.
+
+Refer to definitions by the name they have in `externals`, and let TypeGPU replace it.
+
+```diff lang=ts
+const code = tgpu.resolve({
+-  template: 'fn update(boid: Boid_0) { /* ... */ }',
++  template: 'fn update(boid: Boid) { /* ... */ }',
+  externals: { Boid },
+});
+```
+
+The previous naming is still available with `names: 'random'` in `tgpu.resolve`, and `unstable_names: 'random'` in `tgpu.init` and `tgpu.initFromDevice`.
+
+## Replace `==` with `===`
+
+Using `==` in a TypeGPU function now throws an error when the shader is generated. Use `===`.
+
+## Remove uses of `texture.aspects`
+
+The `aspects` property has been removed from textures. If you need it, derive it from `texture.props.format`.
