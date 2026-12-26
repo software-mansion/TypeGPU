@@ -2,6 +2,8 @@ packages:
   - packages/*
   - apps/*
 
+shellEmulator: true
+
 allowBuilds:
   '@rolldown/browser': true
   bun: true
