@@ -35,22 +35,16 @@ describe('lines combinations example', () => {
         radius: f32,
       }
 
-      fn item(vertexIndex: u32, time: f32) -> LineControlPoint {
+      fn sample(vertexIndex: u32, time: f32, _arg_2: u32) -> LineControlPoint {
         let s = sin(time);
         let c = cos(time);
         const r = 0.25;
         let points = array<vec2f, 4>(vec2f(((r * s) - 0.25f), (r * c)), vec2f(-0.25, 0), vec2f(0.25, 0), vec2f(((-(r) * s) + 0.25f), (r * c)));
-        let i = clamp((i32(vertexIndex) - 1i), 0i, 3i);
-        return LineControlPoint(points[i], 0.2f);
+        return LineControlPoint(points[vertexIndex], 0.2f);
       }
 
-      struct mainVertex_Output {
-        @builtin(position) outPos: vec4f,
-        @location(0) position: vec2f,
-        @location(1) uv: vec2f,
-        @location(2) @interpolate(flat) instanceIndex: u32,
-        @location(3) @interpolate(flat) vertexIndex: u32,
-        @location(4) @interpolate(flat) situationIndex: u32,
+      fn pointAt(path: u32, i: u32) -> LineControlPoint {
+        return sample(i, uniforms.time, path);
       }
 
       struct LineSegmentOutput {
@@ -267,25 +261,48 @@ describe('lines combinations example', () => {
         return LineSegmentOutput(vertexPosition, w);
       }
 
-      @vertex fn mainVertex(@builtin(vertex_index) vertexIndex: u32, @builtin(instance_index) instanceIndex: u32) -> mainVertex_Output {
-        let t = uniforms.time;
-        let A = item(instanceIndex, t);
-        let B = item((instanceIndex + 1u), t);
-        let C = item((instanceIndex + 2u), t);
-        let D = item((instanceIndex + 3u), t);
-        if (((((A.radius < 0f) || (B.radius < 0f)) || (C.radius < 0f)) || (D.radius < 0f))) {
-          return mainVertex_Output();
-        }
-        let result = polylineVariableWidth(A, B, C, D, vertexIndex, 6u);
-        return mainVertex_Output(vec4f((result.vertexPosition * result.w), 0f, result.w), result.vertexPosition, vec2f(0f, select(0f, 1f, (vertexIndex > 1u))), instanceIndex, vertexIndex, 0u);
+      fn segmentAt(v: u32, path: u32, i: u32) -> LineSegmentOutput {
+        let b = pointAt(path, i);
+        let c = pointAt(path, (i + 1u));
+        let a = pointAt(path, (max(i, 1u) - 1u));
+        let next = pointAt(path, min((i + 2u), 3u));
+        return polylineVariableWidth(a, b, c, next, v, 6u);
+      }
+
+      struct ExpandedVertex {
+        vertexPosition: vec2f,
+        w: f32,
+        clipPosition: vec4f,
+        pathIndex: u32,
+        segmentIndex: u32,
+        across: f32,
+      }
+
+      fn vertexAt(vertexIndex: u32, instanceIndex: u32) -> ExpandedVertex {
+        let pathIndex = (instanceIndex / 3u);
+        let segmentIndex = (instanceIndex % 3u);
+        let p = segmentAt(vertexIndex, pathIndex, segmentIndex);
+        return ExpandedVertex(p.vertexPosition, p.w, vec4f((p.vertexPosition * p.w), 0f, p.w), pathIndex, segmentIndex, select(0f, 1f, (vertexIndex > 1u)));
+      }
+
+      struct vertex_Output {
+        @builtin(position) position: vec4f,
+        @location(0) @interpolate(flat) instanceIndex: u32,
+        @location(1) @interpolate(flat) vertexIndex: u32,
+        @location(2) xy: vec2f,
+        @location(3) across: f32,
+      }
+
+      @vertex fn vertex(@builtin(vertex_index) vertexIndex: u32, @builtin(instance_index) instanceIndex: u32) -> vertex_Output {
+        let p = vertexAt(vertexIndex, instanceIndex);
+        return vertex_Output(p.clipPosition, instanceIndex, vertexIndex, p.vertexPosition, p.across);
       }
 
       struct mainFragment_Input {
-        @location(2) @interpolate(flat) instanceIndex: u32,
-        @location(3) @interpolate(flat) vertexIndex: u32,
-        @location(4) @interpolate(flat) situationIndex: u32,
-        @location(0) position: vec2f,
-        @location(1) uv: vec2f,
+        @location(0) @interpolate(flat) instanceIndex: u32,
+        @location(1) @interpolate(flat) vertexIndex: u32,
+        @location(2) xy: vec2f,
+        @location(3) across: f32,
       }
 
       @fragment fn mainFragment(_arg_0: mainFragment_Input, @builtin(front_facing) frontFacing: bool, @builtin(position) screenPosition: vec4f) -> @location(0) vec4f {
@@ -293,10 +310,10 @@ describe('lines combinations example', () => {
         var color = vec3f();
         let colors = array<vec3f, 9>(vec3f(1, 0, 0), vec3f(0, 1, 0), vec3f(0, 0, 1), vec3f(1, 0, 1), vec3f(1, 1, 0), vec3f(0, 1, 1), vec3f(0.75, 0.25, 0.25), vec3f(0.25, 0.75, 0.25), vec3f(0.25, 0.25, 0.75));
         if ((fillType == 1u)) {
-          color = mix(vec3f(0.7699999809265137, 0.38999998569488525, 1), vec3f(0.10999999940395355, 0.4399999976158142, 0.9399999976158142), ((_arg_0.position.x * 0.5f) + 0.5f));
+          color = mix(vec3f(0.7699999809265137, 0.38999998569488525, 1), vec3f(0.10999999940395355, 0.4399999976158142, 0.9399999976158142), ((_arg_0.xy.x * 0.5f) + 0.5f));
         }
         if ((fillType == 2u)) {
-          var t = cos((_arg_0.uv.y * 10f));
+          var t = cos((_arg_0.across * 10f));
           t = clamp((t / fwidth(t)), 0f, 1f);
           color = mix(vec3f(0.7699999809265137, 0.38999998569488525, 1), vec3f(0.10999999940395355, 0.4399999976158142, 0.9399999976158142), t);
         }
@@ -306,10 +323,7 @@ describe('lines combinations example', () => {
         if ((fillType == 4u)) {
           color = colors[(_arg_0.instanceIndex % 9u)];
         }
-        if ((fillType == 5u)) {
-          color = colors[(_arg_0.situationIndex % 9u)];
-        }
-        color = (color * (0.8f + (0.2f * smoothstep(1f, 0.5f, _arg_0.uv.y))));
+        color = (color * (0.8f + (0.2f * smoothstep(1f, 0.5f, _arg_0.across))));
         if (frontFacing) {
           return vec4f(color, 0.5f);
         }

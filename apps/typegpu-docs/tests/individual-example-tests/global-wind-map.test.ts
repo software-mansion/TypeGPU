@@ -59,25 +59,21 @@ describe('global wind map example', () => {
 
       @group(0) @binding(0) var<uniform> uniforms: Uniforms;
 
-      struct mainVertex_Output {
-        @builtin(position) outPos: vec4f,
-        @location(0) position: vec2f,
-        @location(1) trailPosition: f32,
-      }
-
       struct ParticleTrail {
         positions: array<vec2f, 20>,
       }
 
       @group(0) @binding(1) var<storage, read> particles: array<ParticleTrail>;
 
-      fn lineWidth(x: f32) -> f32 {
-        return (4e-3f * (1f - x));
-      }
-
       struct LineControlPoint {
         position: vec2f,
         radius: f32,
+      }
+
+      fn pointAt(particle: u32, i: u32) -> LineControlPoint {
+        let head = (uniforms.frameCount % 20u);
+        let index = (((head + 20u) - i) % 20u);
+        return LineControlPoint(particles[particle].positions[index], (4e-3f * (1f - (f32(i) / 20f))));
       }
 
       struct LineSegmentOutput {
@@ -310,26 +306,39 @@ describe('global wind map example', () => {
         return LineSegmentOutput(vertexPosition, w);
       }
 
+      fn segmentAt(v: u32, path: u32, i: u32) -> LineSegmentOutput {
+        let b = pointAt(path, i);
+        let c = pointAt(path, (i + 1u));
+        let a = pointAt(path, (max(i, 1u) - 1u));
+        let next = pointAt(path, min((i + 2u), 19u));
+        return polylineVariableWidth(a, b, c, next, v, 3u);
+      }
+
+      struct ExpandedVertex {
+        vertexPosition: vec2f,
+        w: f32,
+        clipPosition: vec4f,
+        pathIndex: u32,
+        segmentIndex: u32,
+        across: f32,
+      }
+
+      fn vertexAt(vertexIndex: u32, instanceIndex: u32) -> ExpandedVertex {
+        let pathIndex = (instanceIndex / 19u);
+        let segmentIndex = (instanceIndex % 19u);
+        let p = segmentAt(vertexIndex, pathIndex, segmentIndex);
+        return ExpandedVertex(p.vertexPosition, p.w, vec4f((p.vertexPosition * p.w), 0f, p.w), pathIndex, segmentIndex, select(0f, 1f, (vertexIndex > 1u)));
+      }
+
+      struct mainVertex_Output {
+        @builtin(position) outPos: vec4f,
+        @location(0) position: vec2f,
+        @location(1) trailPosition: f32,
+      }
+
       @vertex fn mainVertex(@builtin(vertex_index) vertexIndex: u32, @builtin(instance_index) instanceIndex: u32) -> mainVertex_Output {
-        let frameCount = uniforms.frameCount;
-        let particleIndex = u32((f32(instanceIndex) / 20f));
-        let trailIndexOriginal = (instanceIndex % 20u);
-        let currentPosIndex = (frameCount % 20u);
-        let trailIndex = (i32(((20u + currentPosIndex) - trailIndexOriginal)) % 20i);
-        if ((trailIndexOriginal == 19u)) {
-          return mainVertex_Output(vec4f(), vec2f(), 0f);
-        }
-        let particle = (&particles[particleIndex]);
-        let iA = select(((trailIndex + 1i) % 20i), trailIndex, (trailIndexOriginal == 0u));
-        let iB = trailIndex;
-        let iC = (((20i + trailIndex) - 1i) % 20i);
-        let iD = (((20i + trailIndex) - 2i) % 20i);
-        let A = LineControlPoint((*particle).positions[iA], lineWidth((f32(trailIndexOriginal) / 19f)));
-        let B = LineControlPoint((*particle).positions[iB], lineWidth((f32((trailIndexOriginal + 1u)) / 19f)));
-        let C = LineControlPoint((*particle).positions[iC], lineWidth((f32((trailIndexOriginal + 2u)) / 19f)));
-        let D = LineControlPoint((*particle).positions[iD], lineWidth((f32((trailIndexOriginal + 3u)) / 19f)));
-        let result = polylineVariableWidth(A, B, C, D, vertexIndex, 3u);
-        return mainVertex_Output(vec4f(result.vertexPosition, 0f, 1f), result.vertexPosition, (f32(trailIndexOriginal) / 19f));
+        let p = vertexAt(vertexIndex, instanceIndex);
+        return mainVertex_Output(vec4f(p.vertexPosition, 0f, 1f), p.vertexPosition, (f32(p.segmentIndex) / 19f));
       }
 
       struct mainFragment_Input {
