@@ -16,6 +16,7 @@ import type {
 } from '../../shared/repr.ts';
 import { $internal, $soul } from '../../shared/symbols.ts';
 import type { Assume, Mutable, OmitProps, Prettify } from '../../shared/utilityTypes.ts';
+import type { TgpuVertexAttrib } from '../../shared/vertexFormat.ts';
 import type {
   ExtractBindGroupInputFromLayout,
   TgpuBindGroup,
@@ -220,6 +221,24 @@ export interface WithBinding extends Withable<WithBinding> {
       targets?: undefined;
     },
   ): TgpuRenderPipeline<Void>;
+  createRenderPipeline<
+    TAttribs extends Record<string, TgpuVertexAttrib>,
+    TFragmentIn extends TgpuFragmentFn.In,
+    TFragmentOut extends TgpuFragmentFn.Out,
+  >(
+    descriptor: TgpuRenderPipeline.DescriptorBase & {
+      attribs?: TAttribs;
+      // Scalar GPU values share a TypeScript representation. Check the callback's
+      // return values against the fragment input's value types.
+      vertex: (
+        input: AutoVertexIn<
+          Assume<InferGPURecord<AttribRecordToDefaultDataTypes<TAttribs>>, AnyAutoCustoms>
+        >,
+      ) => AutoVertexOut<AnyAutoCustoms> & NoInfer<InferGPURecord<TFragmentIn>>;
+      fragment: TgpuFragmentFn<TFragmentIn, TFragmentOut>;
+      targets?: FragmentOutToTargets<NoInfer<TFragmentOut>>;
+    },
+  ): TgpuRenderPipeline<NormalizeOutput<TFragmentOut>>;
   createRenderPipeline<
     // oxlint-disable-next-line typescript/no-explicit-any -- if the shelled entry function is not provided, the default lets TAttribs be inferred
     TVertexIn extends TgpuVertexFn.In = Record<string, any>,

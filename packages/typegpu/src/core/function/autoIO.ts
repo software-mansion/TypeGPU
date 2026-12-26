@@ -1,9 +1,11 @@
 import { builtin, type OmitBuiltins } from '../../builtin.ts';
+import { isBuiltin } from '../../data/attributes.ts';
 import { AutoStruct } from '../../data/autoStruct.ts';
+import { undecorate } from '../../data/dataTypes.ts';
 import type { ResolvedSnippet } from '../../data/snippet.ts';
 import { vec4f } from '../../data/vector.ts';
 import type { FormatToWGSLType } from '../../data/vertexFormatData.ts';
-import type { BaseData, v4f } from '../../data/wgslTypes.ts';
+import { type BaseData, isNumericSchema, type v4f } from '../../data/wgslTypes.ts';
 import { getName, setName } from '../../shared/meta.ts';
 import type { InferGPU, InferGPURecord, InferRecord } from '../../shared/repr.ts';
 import { $internal, $resolve } from '../../shared/symbols.ts';
@@ -130,6 +132,7 @@ export class AutoVertexFn implements SelfResolvable {
     impl: AutoVertexFnImpl,
     attribs: Record<string, BaseData>,
     locations?: Record<string, number>,
+    fragmentIn?: Record<string, BaseData>,
   ) {
     // If the implementation is not named, we can fallback to "vertexFn"
     if (!getName(impl)) {
@@ -138,8 +141,13 @@ export class AutoVertexFn implements SelfResolvable {
     this.#core = createFnCore(impl, 'vertex');
     this.autoIn = new AutoStruct({ ...builtinVertexIn, ...attribs }, undefined);
     setName(this.autoIn, 'VertexIn');
+    const scalarVaryings = Object.fromEntries(
+      Object.entries(fragmentIn ?? {}).filter(
+        ([, schema]) => !isBuiltin(schema) && isNumericSchema(undecorate(schema)),
+      ),
+    );
     this.autoOut = new AutoStruct(
-      builtinVertexOut,
+      { ...scalarVaryings, ...builtinVertexOut },
       undefined,
       locations,
       /* autoInterpolateIntegers */ true,
