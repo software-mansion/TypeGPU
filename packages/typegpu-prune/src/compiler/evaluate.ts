@@ -65,6 +65,32 @@ function resolveFromUserFile(arrowFile: string, userDir: string): Plugin {
   };
 }
 
+const packages = new Map<string, Promise<boolean>>();
+/**
+ * Whether a file belongs to a library made for TypeGPU, by its `peerDependencies`. What it does with
+ * GPU objects can be in any of its files, also in those that import TypeGPU just for types
+ */
+function isOfTypegpuLibrary(path: string): Promise<boolean> {
+  const dir = dirname(path);
+  const known = packages.get(dir);
+  if (known) {
+    return known;
+  }
+  const result = readFile(join(dir, 'package.json'), 'utf8').then(
+    (text) => {
+      const { name, peerDependencies = {} } = JSON.parse(text) as {
+        name?: string;
+        peerDependencies?: object;
+      };
+      // What runs this doesn't have to
+      return name !== '@typegpu/prune' && 'typegpu' in peerDependencies;
+    },
+    () => dirname(dir) !== dir && isOfTypegpuLibrary(dir),
+  );
+  packages.set(dir, result);
+  return result;
+}
+
 export interface RuntimeFunctionsOptions {
   typegpu?: TypegpuOptions | undefined;
   /**
@@ -87,14 +113,21 @@ export function runtimeFunctions({
     setup(ctx) {
       ctx.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (args) => {
         const code = await readFile(args.path, 'utf8');
-        const always = include?.(args.path) ?? false;
+        const library = await isOfTypegpuLibrary(args.path);
+        const always = library || (include?.(args.path) ?? false);
         if (!always && !mayHaveRuntimeFunctions(code)) {
           return undefined;
         }
         const marked = await markRuntimeFunctions(code, args.path, {
           always,
+          library,
           usesTypegpu(path) {
-            const known = usage.get(path) ?? readFile(path, 'utf8').then(usesTypegpu, () => false);
+            const known =
+              usage.get(path) ??
+              readFile(path, 'utf8').then(
+                async (text) => usesTypegpu(text) || (await isOfTypegpuLibrary(path)),
+                () => false,
+              );
             usage.set(path, known);
             return known;
           },

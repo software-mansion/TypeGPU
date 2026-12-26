@@ -140,3 +140,33 @@ export function hydrateCodec(codec: CodecArtifact): Codec {
   }
   return codec;
 }
+
+/** As `readFromArrayBuffer` of `typegpu`, for a precompiled schema */
+export function readFromArrayBuffer(buffer: ArrayBuffer, { read }: Codec, offset = 0): unknown {
+  if (!read) {
+    throw new Error('[@typegpu/prune] This schema has no precompiled reader.');
+  }
+  return read(new DataView(buffer), offset);
+}
+
+/** As `writeToArrayBuffer` of `typegpu`, for a precompiled schema */
+export function writeToArrayBuffer(
+  buffer: ArrayBuffer,
+  { write, size, elementCount }: Codec,
+  data: unknown,
+  options: { startOffset?: number; endOffset?: number } = {},
+): void {
+  const { startOffset = 0 } = options;
+  const natural = elementCount && Array.isArray(data) ? data.length * (size / elementCount) : size;
+  const endOffset = options.endOffset ?? Math.min(startOffset + natural, size);
+  if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+    const from = ArrayBuffer.isView(data) ? data : new Uint8Array(data);
+    const length = Math.min(from.byteLength, endOffset - startOffset);
+    new Uint8Array(buffer).set(new Uint8Array(from.buffer, from.byteOffset, length), startOffset);
+    return;
+  }
+  if (!write) {
+    throw new Error('[@typegpu/prune] This schema has no precompiled writer.');
+  }
+  write(new DataView(buffer), startOffset, data, true, endOffset);
+}

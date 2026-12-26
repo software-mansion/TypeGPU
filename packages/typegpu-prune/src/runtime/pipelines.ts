@@ -12,9 +12,19 @@ import {
   type PrunedColorAttachment,
   type PrunedDepthStencilAttachment,
   type PrunedRoot,
-  stencilReferences,
   toView,
 } from './root.ts';
+import {
+  type IndexBufferEntry,
+  type IndirectStart,
+  type PassState,
+  PrunedComputePass,
+  PrunedRenderPass,
+  type RenderCommands,
+  toGPUBuffer,
+  toOffset,
+  type VertexBufferEntry,
+} from './passes.ts';
 
 /** What a pipeline needs from the attach context that created it */
 export interface PipelineHost {
@@ -46,14 +56,12 @@ function createPipelineLayout(host: PipelineHost, groups: (GroupArtifact | null)
   });
 }
 
-/** What render pipelines record into: a pass, or a render bundle */
-type RenderCommands = GPURenderPassEncoder | GPURenderBundleEncoder;
-
 function setBindGroups(
   host: PipelineHost,
   pass: GPUComputePassEncoder | RenderCommands,
   groups: (GroupArtifact | null)[],
   bound: BoundGroups,
+  ofPass?: BoundGroups,
 ) {
   groups.forEach((group, idx) => {
     if (!group) {
@@ -61,6 +69,7 @@ function setBindGroups(
     }
     const layout = host.layoutObject(group.layout);
     const bindGroup =
+      ofPass?.get(layout) ??
       bound.get(layout) ??
       (group.bindGroup !== undefined ? host.bindGroup(group.bindGroup) : undefined);
     if (!bindGroup) {
@@ -110,11 +119,11 @@ function unwrapEncoder(encoder: GPUCommandEncoder | PrunedCommandEncoder): GPUCo
 
 /** Where a compute pipeline records its dispatches, as set with `.with(pass)` or `.with(encoder)` */
 interface ComputeTarget {
-  readonly pass?: GPUComputePassEncoder | undefined;
+  readonly pass?: GPUComputePassEncoder | PrunedComputePass | undefined;
   readonly encoder?: GPUCommandEncoder | undefined;
 }
 
-function isComputePass(value: unknown): value is GPUComputePassEncoder {
+function isComputePass(value: unknown): value is GPUComputePassEncoder | PrunedComputePass {
   const maybe = value as { dispatchWorkgroups?: unknown; beginRenderPass?: unknown } | null;
   return (
     typeof maybe?.dispatchWorkgroups === 'function' &&
@@ -189,7 +198,12 @@ export class PrunedComputePipeline {
    * compute pass or command encoder instead of submitting them on their own.
    */
   with(
-    target: PrunedBindGroup | GPUComputePassEncoder | GPUCommandEncoder | PrunedCommandEncoder,
+    target:
+      | PrunedBindGroup
+      | GPUComputePassEncoder
+      | PrunedComputePass
+      | GPUCommandEncoder
+      | PrunedCommandEncoder,
   ): PrunedComputePipeline {
     if (target instanceof PrunedBindGroup) {
       return this.#derive(withBindGroup(this.#bound, target), this.#target);
@@ -208,25 +222,39 @@ export class PrunedComputePipeline {
   }
 
   dispatchWorkgroups(x: number, y = 1, z = 1): void {
+    this.#record((pass) => pass.dispatchWorkgroups(x, y, z));
+  }
+
+  dispatchWorkgroupsIndirect(buffer: PrunedBuffer | GPUBuffer, start?: IndirectStart): void {
+    this.#record((pass) => pass.dispatchWorkgroupsIndirect(toGPUBuffer(buffer), toOffset(start)));
+  }
+
+  #record(record: (pass: GPUComputePassEncoder) => void): void {
     const { pass: sharedPass, encoder: sharedEncoder } = this.#target;
+    if (sharedPass instanceof PrunedComputePass) {
+      sharedPass._emit(record, this);
+      return;
+    }
     if (sharedPass) {
-      this.#record(sharedPass, x, y, z);
+      this._apply(sharedPass);
+      record(sharedPass);
       return;
     }
     const device = this.#host.root.device;
     const encoder = sharedEncoder ?? device.createCommandEncoder();
     const pass = encoder.beginComputePass();
-    this.#record(pass, x, y, z);
+    this._apply(pass);
+    record(pass);
     pass.end();
     if (!sharedEncoder) {
       device.queue.submit([encoder.finish()]);
     }
   }
 
-  #record(pass: GPUComputePassEncoder, x: number, y: number, z: number): void {
+  /** @internal */
+  _apply(pass: GPUComputePassEncoder, state?: PassState): void {
     pass.setPipeline(this.unwrap());
-    setBindGroups(this.#host, pass, this.#art.groups, this.#bound);
-    pass.dispatchWorkgroups(x, y, z);
+    setBindGroups(this.#host, pass, this.#art.groups, this.#bound, state?.groups);
   }
 }
 
@@ -299,9 +327,9 @@ interface RenderState {
   vertexBuffers: Map<PrunedVertexLayout, PrunedBuffer | GPUBuffer>;
   color?: ColorAttachment | ColorAttachment[] | undefined;
   depthStencil?: DepthStencilAttachment | undefined;
-  index?: { buffer: PrunedBuffer | GPUBuffer; format: GPUIndexFormat } | undefined;
+  index?: IndexBufferEntry | undefined;
   /** Set with `.with(pass)` or `.with(bundleEncoder)`: draws record into it */
-  commands?: RenderCommands | undefined;
+  commands?: RenderCommands | PrunedRenderPass | undefined;
   /** Set with `.with(encoder)`: draws begin their pass on it, and nothing is submitted */
   encoder?: GPUCommandEncoder | undefined;
 }
@@ -310,17 +338,13 @@ function isRenderPass(commands: RenderCommands): commands is GPURenderPassEncode
   return typeof (commands as Partial<GPURenderPassEncoder>).setStencilReference === 'function';
 }
 
-function isRenderCommands(value: unknown): value is RenderCommands {
+function isRenderCommands(value: unknown): value is RenderCommands | PrunedRenderPass {
   const maybe = value as { draw?: unknown; beginRenderPass?: unknown } | null;
   return (
     typeof maybe?.draw === 'function' &&
     maybe.beginRenderPass === undefined &&
     !(value instanceof PrunedRenderPipeline)
   );
-}
-
-function toGPUBuffer(buffer: PrunedBuffer | GPUBuffer): GPUBuffer {
-  return 'unwrap' in buffer ? buffer.unwrap() : buffer;
 }
 
 function withPreferredFormat(
@@ -415,6 +439,7 @@ export class PrunedRenderPipeline {
       | GPUCommandEncoder
       | PrunedCommandEncoder
       | GPURenderPassEncoder
+      | PrunedRenderPass
       | GPURenderBundleEncoder,
     buffer?: PrunedBuffer | GPUBuffer,
   ): PrunedRenderPipeline {
@@ -460,8 +485,18 @@ export class PrunedRenderPipeline {
 
   #pass(record: (pass: RenderCommands) => void): void {
     const state = this.#state;
+    if (state.commands instanceof PrunedRenderPass) {
+      state.commands._emit(record, this);
+      return;
+    }
     if (state.commands) {
-      this.#record(state.commands, record);
+      this._apply(state.commands);
+      // A pass the app began may hold any stencil reference, so it is reset to the default, as in
+      // TypeGPU. A pass begun here is known to be at it.
+      if (isRenderPass(state.commands)) {
+        state.commands.setStencilReference(0);
+      }
+      record(state.commands);
       return;
     }
     const device = this.#host.root.device;
@@ -487,34 +522,42 @@ export class PrunedRenderPipeline {
         },
       }),
     });
-    this.#record(pass, record);
+    this._apply(pass);
+    record(pass);
     pass.end();
     if (!state.encoder) {
       device.queue.submit([encoder.finish()]);
     }
   }
 
-  #record(pass: RenderCommands, record: (pass: RenderCommands) => void): void {
+  /** @internal */
+  _apply(pass: RenderCommands, ofPass?: PassState): void {
     const host = this.#host;
     const state = this.#state;
     pass.setPipeline(this.unwrap());
-    setBindGroups(host, pass, this.#art.groups, state.bound);
+    setBindGroups(host, pass, this.#art.groups, state.bound, ofPass?.groups);
     this.#art.vertexSlots.forEach((layoutId, slot) => {
-      const buffer = state.vertexBuffers.get(host.vertexLayout(layoutId));
-      if (!buffer) {
+      const layout = host.vertexLayout(layoutId);
+      const buffer = state.vertexBuffers.get(layout);
+      const entry: VertexBufferEntry | undefined =
+        ofPass?.vertexBuffers.get(layout) ?? (buffer && { buffer });
+      if (!entry) {
         throw new Error(`[@typegpu/prune] Missing vertex buffer for slot ${slot}.`);
       }
-      pass.setVertexBuffer(slot, toGPUBuffer(buffer));
+      pass.setVertexBuffer(slot, toGPUBuffer(entry.buffer), entry.offset, entry.size);
     });
-    if (state.index) {
-      pass.setIndexBuffer(toGPUBuffer(state.index.buffer), state.index.format);
+    const index = ofPass?.index ?? state.index;
+    if (index) {
+      pass.setIndexBuffer(toGPUBuffer(index.buffer), index.format, index.offset, index.size);
     }
-    // A pass the app began may hold any stencil reference, so it is reset to the default, as in
-    // TypeGPU. A pass begun here, or on root.createCommandEncoder(), is known to be at it.
-    if (pass === state.commands && isRenderPass(pass) && stencilReferences.get(pass) !== 0) {
-      pass.setStencilReference(0);
-    }
-    record(pass);
+  }
+
+  drawIndirect(buffer: PrunedBuffer | GPUBuffer, start?: IndirectStart): void {
+    this.#pass((pass) => pass.drawIndirect(toGPUBuffer(buffer), toOffset(start)));
+  }
+
+  drawIndexedIndirect(buffer: PrunedBuffer | GPUBuffer, start?: IndirectStart): void {
+    this.#pass((pass) => pass.drawIndexedIndirect(toGPUBuffer(buffer), toOffset(start)));
   }
 
   draw(vertexCount: number, instanceCount = 1, firstVertex = 0, firstInstance = 0): void {
@@ -537,4 +580,15 @@ export class PrunedRenderPipeline {
       pass.drawIndexed(indexCount, instanceCount, firstIndex, baseVertex, firstInstance),
     );
   }
+}
+
+/** As `isPipeline` of `typegpu`, which runtime functions importing it get instead */
+export function isPipeline(
+  value: unknown,
+): value is PrunedComputePipeline | PrunedGuardedComputePipeline | PrunedRenderPipeline {
+  return (
+    value instanceof PrunedComputePipeline ||
+    value instanceof PrunedGuardedComputePipeline ||
+    value instanceof PrunedRenderPipeline
+  );
 }

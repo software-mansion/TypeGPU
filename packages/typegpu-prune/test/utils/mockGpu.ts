@@ -26,6 +26,14 @@ function bytesOf(data: BufferSource, dataOffset = 0, size?: number): number[] {
 }
 
 const limits = {
+  maxTextureDimension1D: 8192,
+  maxTextureDimension2D: 8192,
+  maxTextureDimension3D: 2048,
+  maxTextureArrayLayers: 256,
+  maxColorAttachments: 8,
+  maxColorAttachmentBytesPerSample: 32,
+  maxInterStageShaderVariables: 16,
+  maxVertexBufferArrayStride: 2048,
   maxBindGroups: 4,
   maxBindGroupsPlusVertexBuffers: 24,
   maxStorageBuffersPerShaderStage: 8,
@@ -191,6 +199,23 @@ export function installMockGpu(options: { frames?: number } = {}): LogEntry[] {
           id: buffer.__id,
           desc: { offset, bytes: bytesOf(data, dataOffset, size) },
         }),
+      writeTexture: (
+        to: { texture: MockObject },
+        data: BufferSource,
+        layout: unknown,
+        size: unknown,
+      ) =>
+        log.push({
+          kind: 'queue.writeTexture',
+          id: to.texture.__id,
+          desc: serialize([to, bytesOf(data), layout, size]),
+        }),
+      copyExternalImageToTexture: (from: unknown, to: { texture: MockObject }, size: unknown) =>
+        log.push({
+          kind: 'queue.copyExternalImage',
+          id: to.texture.__id,
+          desc: serialize([to, size]),
+        }),
       submit: (buffers: unknown[]) =>
         log.push({ kind: 'queue.submit', id: -1, desc: buffers.map(ref) }),
       onSubmittedWorkDone: async () => {},
@@ -239,10 +264,21 @@ export function installMockGpu(options: { frames?: number } = {}): LogEntry[] {
       return obj('renderPipeline', desc);
     },
     createSampler: (desc: unknown) => obj('sampler', desc),
+    createQuerySet: (desc: unknown) => obj('querySet', desc, { destroy() {} }),
     createCommandEncoder: () => encoderLike('commandEncoder'),
     createRenderBundleEncoder: (desc: unknown) => encoderLike('renderBundleEncoder', desc),
     createTexture: (desc: GPUTextureDescriptor) => {
+      const size = desc.size as GPUExtent3DDict | number[];
+      const [width, height = 1, depth = 1] = Array.isArray(size)
+        ? size
+        : [size.width, size.height, size.depthOrArrayLayers];
       const texture: MockObject & object = obj('texture', desc, {
+        width,
+        height,
+        depthOrArrayLayers: depth,
+        mipLevelCount: desc.mipLevelCount ?? 1,
+        sampleCount: desc.sampleCount ?? 1,
+        dimension: desc.dimension ?? '2d',
         format: desc.format,
         usage: desc.usage,
         createView: (viewDesc?: GPUTextureViewDescriptor) =>

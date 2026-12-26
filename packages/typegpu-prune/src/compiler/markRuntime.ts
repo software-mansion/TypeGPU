@@ -217,6 +217,8 @@ export interface MarkOptions {
   resolve?: ((source: string) => Promise<string | undefined>) | undefined;
   /** Gives functions their IR even if the module uses neither TypeGPU nor `runtime()` */
   always?: boolean | undefined;
+  /** Whether the module belongs to a library made for TypeGPU */
+  library?: boolean | undefined;
   /** Whether a module, by its resolved path, uses TypeGPU */
   usesTypegpu?: ((path: string) => Promise<boolean>) | undefined;
 }
@@ -319,7 +321,11 @@ export async function markRuntimeFunctions(
       sources.set(path.node.source.value, path.node.source.value);
     },
     Function(path) {
-      if (hasUseGpu(path.node)) {
+      if (
+        hasUseGpu(path.node) ||
+        // What unplugin-typegpu put around one
+        (path.parentPath && path.key === 'callee' && isTransformedGpuFunction(path.parentPath))
+      ) {
         path.skip();
         return;
       }
@@ -633,6 +639,7 @@ export async function markRuntimeFunctions(
     const parts = [
       `location: ${JSON.stringify(locate(path.node))}`,
       `explicit: ${explicit}`,
+      ...(options.library ? ['library: true'] : []),
       ...(notes.length > 0 ? ['notes: __tgpuNotes'] : []),
       error !== undefined
         ? `error: ${JSON.stringify(error)}, captures: {}`

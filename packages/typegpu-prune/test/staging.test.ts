@@ -72,6 +72,15 @@ describe('resources of staged functions', async () => {
   });
 });
 
+describe('what modules are made of', async () => {
+  const runs = await runBoth('runtime/stagedModule/index.ts');
+
+  it('works the same precompiled', () => {
+    expect(runs.dev.work.length).toBeGreaterThan(0);
+    expectSame(runs);
+  });
+});
+
 describe('buffers of any length', async () => {
   const runs = await runBoth('runtime/stagedBuffer/index.ts');
 
@@ -146,7 +155,7 @@ export const app = precompile((root) => {
     ],
     [
       'a GPU function that uses a variable that changes',
-      /a GPU function uses 'k'/,
+      /'k' changes after a GPU function that uses it was made/,
       `let k = 1; const fn = () => { 'use gpu'; u.$ = k; }; k = 2; pipeline(fn).dispatchWorkgroups(1);`,
     ],
     [
@@ -155,7 +164,6 @@ export const app = precompile((root) => {
       `const s = options.scale; pipeline(() => { 'use gpu'; u.$ = s; }).dispatchWorkgroups(x);`,
       `const options = { scale: 1 }; others.set = runtime((v: number) => { options.scale = v; });`,
     ],
-    ['making getters', /getters and setters can't be staged/, 'return { get x() { return x; } };'],
     [
       'leaving a loop known at build time, at runtime',
       /'break' depends on a value known only at runtime/,

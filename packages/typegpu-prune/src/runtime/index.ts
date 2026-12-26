@@ -19,6 +19,7 @@ export {
   PrunedVertexLayout,
 } from './root.ts';
 export {
+  isPipeline,
   PrunedComputePipeline,
   PrunedGuardedComputePipeline,
   PrunedRenderPipeline,
@@ -30,3 +31,4 @@ export function precompile(): never {
       'Make sure the call is a direct call of the imported `precompile` with an inline arrow function.',
   );
 }
+export { readFromArrayBuffer, writeToArrayBuffer } from './codecs.ts';

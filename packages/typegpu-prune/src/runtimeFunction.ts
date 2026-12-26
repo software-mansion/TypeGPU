@@ -26,6 +26,8 @@ export interface RuntimeFunctionMeta {
   /** Marked with `runtime()`, not just instrumented since a runtime function may call it */
   explicit: boolean;
   ir?: Func;
+  /** Whether it belongs to a library made for TypeGPU, instead of the app */
+  library?: boolean | undefined;
   /** Given to `runtime.staged()` */
   staged?: boolean | undefined;
   /** Types of the buffers it's given, as `runtime.staged()` was told */

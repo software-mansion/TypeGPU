@@ -24,6 +24,10 @@ export interface Codec {
   readonly u16?: boolean | undefined;
   readonly write?: Writer | undefined;
   readonly read?: Reader | undefined;
+  /** Of structs, for `buffer.patch()`: where each field is, up to the next one, and its codec */
+  readonly fields?:
+    | Readonly<Record<string, readonly [offset: number, end: number, codec: CodecArtifact]>>
+    | undefined;
   /** Of arrays, as on their schemas */
   readonly elementCount?: number | undefined;
 }
@@ -225,6 +229,17 @@ export type SurfaceNode =
   | { readonly kind: 'vector'; readonly type: string; readonly values: NumberArtifact[] }
   | { readonly kind: 'map'; readonly entries: [SurfaceNode, SurfaceNode][] }
   | { readonly kind: 'set'; readonly items: SurfaceNode[] }
+  /** Told apart by its id, as in `[Symbol()]: value` */
+  | { readonly kind: 'symbol'; readonly id: number; readonly description: string }
+  | { readonly kind: 'weakMap'; readonly id: number }
+  | {
+      readonly kind: 'regexp';
+      readonly id: number;
+      readonly source: string;
+      readonly flags: string;
+    }
+  /** What there is only at build time, though runtime code refers to it. Any use of it is an error */
+  | { readonly kind: 'buildOnly'; readonly name: string }
   /** The root the result gets attached to */
   | { readonly kind: 'root' }
   /** Something of the device of that root, or the device itself */
@@ -319,6 +334,10 @@ export interface AttachContext {
   make(key: string): (value?: never) => unknown;
   makeArray(count: number, element: (value?: never) => unknown): (value?: never) => unknown;
   vector(type: string, values: (number | boolean)[]): unknown;
+  buildOnly(name: string): unknown;
+  symbol(id: number, description: string): symbol;
+  regexp(id: number, source: string, flags: string): RegExp;
+  weakMap(id: number): WeakMap<object, unknown>;
   readonly root: unknown;
   /** A context with its own `entries`, and the rest shared */
   fork(entries: TemplateEntries): AttachContext;

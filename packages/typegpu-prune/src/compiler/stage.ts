@@ -8,7 +8,7 @@
  */
 
 import { NodeTypeCatalog as N } from 'tinyest';
-import { d } from 'typegpu';
+import { d, std, tgpu } from 'typegpu';
 import { getName, setName } from 'typegpu/~internal';
 import { type Expr, type Func, FuncFlag, JsNodeTypeCatalog as J } from '../ir/nodes.ts';
 import {
@@ -20,6 +20,8 @@ import {
 
 type Node = readonly unknown[] | string | boolean;
 type Key = string | number;
+/** Fields by name, or by symbol, as in `[Symbol.dispose]` */
+type Fields = Map<string | symbol, unknown>;
 
 /** A value known only at runtime, as the code that reads it, and what it comes from for diagnostics */
 class Dyn {
@@ -34,12 +36,21 @@ class Dyn {
 }
 /** An object made while staging, with something in it known only at runtime */
 class Rec {
-  readonly fields: Map<string, unknown>;
+  readonly fields: Fields;
   /** An object of the residual code with the fields that aren't in `fields`, when it can't be told which ones */
   readonly rest: Dyn | undefined;
-  constructor(fields: Map<string, unknown>, rest?: Dyn) {
+  constructor(fields: Fields, rest?: Dyn) {
     this.fields = fields;
     this.rest = rest;
+  }
+}
+/** A field of a `Rec` that has a getter or a setter */
+class Accessor {
+  readonly get: Closure | undefined;
+  readonly set: Closure | undefined;
+  constructor(get: Closure | undefined, set: Closure | undefined) {
+    this.get = get;
+    this.set = set;
   }
 }
 /** As `Rec`, for arrays */
@@ -76,6 +87,8 @@ interface Region {
   readonly code: unknown[];
   /** The one it became a part of */
   merged?: Region;
+  /** Where TypeGPU calls functions of the staged code from, which can't have any code */
+  readonly isNative?: true;
 }
 
 const UNSET = Symbol('unset');
@@ -85,6 +98,12 @@ class Var {
   value: unknown;
   /** The variable that holds it in the residual code */
   residual: string | undefined;
+  /** Whether residual code may have changed it since */
+  isStale = false;
+  /** Whether a GPU function was made with the value it had */
+  isTaken = false;
+  /** Whether functions see each other's changes to it */
+  isShared = false;
   /** A loop's variable, or the copy an iteration has of it */
   readonly isLoop: boolean;
   constructor(name: string, region: Region, value: unknown = UNSET, isLoop = false) {
@@ -156,6 +175,20 @@ class Cycle {
 
 export class StageError extends Error {}
 
+/**
+ * Whether something a runtime function uses is left an import: functions of modules that have nothing
+ * to do with TypeGPU, or objects of them, like `mat4` of `wgpu-matrix`
+ */
+export function staysImport(source: CaptureSource, value: unknown): boolean {
+  const own = (item: unknown) => typeof item === 'function' && !metaOf(item) && !d.isData(item);
+  return (
+    !!source.import &&
+    !source.import.gpu &&
+    !/^typegpu(\/|$)/.test(source.import.source) &&
+    (own(value) || (isPlain(value) && valuesOf(value).some(own)))
+  );
+}
+
 export type StagedCapture = { value: unknown } | { source: CaptureSource; name: string };
 
 export interface Staged {
@@ -163,6 +196,8 @@ export interface Staged {
   captures: Map<string, StagedCapture>;
   /** GPU resources each call has its own of */
   resources: { buffers: Set<object>; textures: Set<object>; guarded: Set<object> };
+  /** Whether code of libraries is a part of it, which may use some things just at build time */
+  usesLibraries: boolean;
 }
 
 /** What staged functions of one capture assumed of the objects around them */
@@ -182,7 +217,12 @@ const PURE_GLOBALS: Record<string, unknown> = {
   Array,
   Object,
   JSON,
+  Error,
+  TypeError,
+  RangeError,
+  WeakMap,
   BigInt,
+  Symbol,
   Map,
   Set,
   Float32Array,
@@ -201,6 +241,7 @@ const PURE_GLOBALS: Record<string, unknown> = {
 const CONSTRUCTED = new Set<unknown>([
   Map,
   Set,
+  WeakMap,
   Float32Array,
   Float64Array,
   Uint8Array,
@@ -219,6 +260,8 @@ const IMPURE_STATICS = new Set<unknown>([
   Object.setPrototypeOf,
   Object.freeze,
   Object.seal,
+  Symbol,
+  Symbol.for,
 ]);
 /** Code for reading a value of the environment */
 const GLOBAL_CODE = new Map<unknown, Expr>();
@@ -227,7 +270,11 @@ for (const [name, value] of Object.entries(PURE_GLOBALS)) {
   if (value === Math || value === JSON || typeof value === 'function') {
     for (const key of Object.getOwnPropertyNames(value)) {
       const item = (value as Record<string, unknown>)[key];
-      if (typeof item === 'function' && !GLOBAL_CODE.has(item) && key !== 'constructor') {
+      if (
+        (typeof item === 'function' || typeof item === 'symbol') &&
+        !GLOBAL_CODE.has(item) &&
+        key !== 'constructor'
+      ) {
         GLOBAL_CODE.set(item, [N.memberAccess, name, key] as unknown as Expr);
       }
     }
@@ -250,6 +297,8 @@ const MUTATORS = new Set([
   'clear',
 ]);
 const CALLBACK_METHODS = new Set(['map', 'forEach', 'flatMap']);
+/** Methods with a callback that only answers yes or no */
+const PREDICATE_METHODS = new Set(['filter', 'find', 'findIndex', 'some', 'every']);
 
 /** Methods of TypeGPU objects that only describe things, so they can run at build time */
 const BUILDERS = new Set([
@@ -272,14 +321,33 @@ const BUILDERS = new Set([
   '$name',
   '$idx',
   'as',
+  'unwrap',
 ]);
 const PIPELINE_BUILDERS = /^create(Compute|Render|GuardedCompute)Pipeline$/;
 /** What runtime functions may import from `typegpu`, as the pruned runtime has its own version of it */
-export const RUNTIME_COUNTERPARTS = new Set(['isTexture']);
+export const RUNTIME_COUNTERPARTS = new Set([
+  'isTexture',
+  'isPipeline',
+  'readFromArrayBuffer',
+  'writeToArrayBuffer',
+]);
 const RESOURCE_BUILDERS = /^create(Buffer|Uniform|Mutable|Readonly|Texture)$/;
 
+/** A GPU function that uses variables defined after it, made once something reads it */
+class Lazy {
+  readonly make: () => unknown;
+  made: { value: unknown } | undefined;
+  constructor(make: () => unknown) {
+    this.make = make;
+  }
+}
+
 const isAbstract = (value: unknown) =>
-  value instanceof Dyn || value instanceof Rec || value instanceof Arr || value instanceof Closure;
+  value instanceof Dyn ||
+  value instanceof Rec ||
+  value instanceof Arr ||
+  value instanceof Closure ||
+  value instanceof Accessor;
 const isObject = (value: unknown): value is object =>
   (typeof value === 'object' && value !== null) || typeof value === 'function';
 const isVector = (value: unknown): value is number[] & { kind: string } =>
@@ -291,12 +359,20 @@ const isPlain = (value: unknown): value is Record<string, unknown> => {
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 };
+/** Functions of TypeGPU, which modules may have under other names, as in `const shell = tgpu.vertexFn` */
+const OF_TYPEGPU = new Set<unknown>(
+  [tgpu, d, std].flatMap((namespace) =>
+    Object.values(namespace).filter((item) => typeof item === 'function'),
+  ),
+);
 const isContainer = (value: unknown): boolean =>
   isPlain(value) ||
   Array.isArray(value) ||
   value instanceof Map ||
   value instanceof Set ||
   ArrayBuffer.isView(value);
+/** What changes when an object does: typed arrays may share their memory with others */
+const stateOf = (object: object): object => (ArrayBuffer.isView(object) ? object.buffer : object);
 /** The type of elements that a partially applied `d.arrayOf(T)` or `d.disarrayOf(T)` was given */
 function elementOf(sized: unknown): unknown {
   if (typeof sized !== 'function' || d.isData(sized)) {
@@ -324,8 +400,11 @@ const hasAccessors = (value: object): boolean =>
   isPlain(value) &&
   Object.values(Object.getOwnPropertyDescriptors(value)).some(({ get, set }) => get || set);
 /** Objects list integer keys first, in order. `Map`s don't, so entries are sorted for them */
-const isIndex = (key: string) => /^(0|[1-9]\d*)$/.test(key) && Number(key) < 2 ** 32 - 1;
-const inKeyOrder = <T>(entries: (readonly [string, T])[]): (readonly [string, T])[] =>
+const isIndex = (key: string | symbol) =>
+  typeof key === 'string' && /^(0|[1-9]\d*)$/.test(key) && Number(key) < 2 ** 32 - 1;
+const inKeyOrder = <K extends string | symbol, T>(
+  entries: (readonly [K, T])[],
+): (readonly [K, T])[] =>
   entries.some(([key]) => isIndex(key))
     ? [
         ...entries.filter(([key]) => isIndex(key)).toSorted(([a], [b]) => Number(a) - Number(b)),
@@ -371,8 +450,11 @@ function sharedNames(fn: Func): Set<string> {
         nested.add(node);
       }
     } else if (Array.isArray(node)) {
-      const isNested = inNested || node[0] === J.func || node[0] === J.gpuFunction;
-      node.forEach((item) => visit(item, isNested));
+      // GPU functions aren't included, as they take the value once
+      const isNested = inNested || node[0] === J.func;
+      if (node[0] !== J.gpuFunction) {
+        node.forEach((item) => visit(item, isNested));
+      }
     } else if (typeof node === 'object' && node !== null) {
       Object.values(node).forEach((item) => visit(item, inNested));
     }
@@ -409,6 +491,8 @@ function continues(body: unknown): boolean {
 }
 
 export class Stager {
+  /** Why functions of libraries only work at build time */
+  readonly buildOnly = new Set<string>();
   readonly #root: object;
   readonly #assumed: StageAssumptions;
   readonly #captures = new Map<string, StagedCapture>();
@@ -432,6 +516,7 @@ export class Stager {
   #region: Region = { parent: undefined, kind: 'once', code: [] };
   #frame!: Frame;
   #names = 0;
+  #usesLibraries = false;
   #steps = 0;
 
   constructor(root: object, assumed: StageAssumptions) {
@@ -450,10 +535,24 @@ export class Stager {
     const { params, body } = this.#residualFunction(
       new Closure(node, this.#ownEnv(fn, node), { meta }, undefined),
     );
+    // Code that was worked out and then dropped has used some too
+    const used = new Set<string>();
+    const visit = (code: unknown): void => {
+      if (Array.isArray(code)) {
+        if (code[0] === J.captured) {
+          used.add(code[1] as string);
+        }
+        code.forEach(visit);
+      } else if (isObject(code)) {
+        Object.values(code).forEach(visit);
+      }
+    };
+    visit([params, body]);
     return {
       ir: [J.func, null, params as never, block(body) as never, node[4]],
-      captures: this.#captures,
+      captures: new Map([...this.#captures].filter(([id]) => used.has(id))),
       resources: this.#resources,
+      usesLibraries: this.#usesLibraries,
     };
   }
 
@@ -588,8 +687,10 @@ export class Stager {
   // Objects
 
   /** What a value is now, as objects may have become a part of the residual code */
-  #now(value: unknown): unknown {
-    return (isObject(value) && this.#residual.get(value)) || value;
+  #now(given: unknown): unknown {
+    const value = given instanceof Lazy ? (given.made ??= { value: given.make() }).value : given;
+    const closure = typeof value === 'function' ? this.#closures.get(value) : undefined;
+    return (isObject(value) && this.#residual.get(closure ?? value)) || (closure ?? value);
   }
 
   /** Whether a value is known in full, so that code of TypeGPU can use it at build time */
@@ -597,7 +698,7 @@ export class Stager {
     if (isAbstract(value) || (isObject(value) && this.#residual.has(value))) {
       return false;
     }
-    if (!isObject(value) || seen.has(value) || !(isPlain(value) || Array.isArray(value))) {
+    if (!isObject(value) || seen.has(value) || !isContainer(value)) {
       return true;
     }
     seen.add(value);
@@ -650,6 +751,7 @@ export class Stager {
       isObject(value) &&
       (value === this.#root ||
         this.#gpu.has(value) ||
+        OF_TYPEGPU.has(value) ||
         d.isData(value) ||
         // Such as GPU functions, which are plain objects otherwise
         (isPlain(value) &&
@@ -698,6 +800,11 @@ export class Stager {
       const [type, object, key] = global as unknown as [number, string, string];
       return [type, this.#global(object), key] as unknown as Expr;
     }
+    const wrapped = this.#unwrapped.get(value as object);
+    if (wrapped) {
+      const unwrap = [N.memberAccess, this.#code(this.#root), 'unwrap'];
+      return this.#residualCall(unwrap, [wrapped], 'root.unwrap()').expr;
+    }
     const made = this.#made.get(value as object);
     if (!made) {
       return this.#capture(value);
@@ -734,14 +841,21 @@ export class Stager {
     // As they are now, since it's a part of the residual code from here on
     const entries = isList
       ? [...(value instanceof Arr ? value.items : value).entries()]
-      : [
-          ...((value instanceof Rec ? value.fields : new Map(Object.entries(value))) as Map<
-            string,
-            unknown
-          >),
-        ];
+      : [...((value instanceof Rec ? value.fields : new Map(Object.entries(value))) as Fields)];
     this.#residual.set(value, dyn);
     for (const [key, item] of entries) {
+      if (item instanceof Accessor) {
+        const parts = (['get', 'set'] as const).flatMap((kind) =>
+          item[kind] ? [['p', kind, false, this.#code(item[kind])]] : [],
+        );
+        const flags = ['enumerable', 'configurable'].map((flag) => ['p', flag, false, true]);
+        this.#emit([
+          N.call,
+          [N.memberAccess, this.#global('Object'), 'defineProperty'],
+          [dyn.expr, this.#code(key), [J.object, [...parts, ...flags]]],
+        ]);
+        continue;
+      }
       this.#emit([N.assignmentExpr, this.#access(dyn.expr, key), '=', this.#code(item)]);
     }
     return dyn;
@@ -778,11 +892,32 @@ export class Stager {
       return dyn;
     }
     if (value instanceof Rec || isPlain(value)) {
-      const entries = value instanceof Rec ? [...value.fields] : Object.entries(value);
-      if (value instanceof Rec && value.rest) {
-        const members = entries.map(([key, item]) => ['p', key, false, this.#code(item)]);
-        return settle([J.object, [['...', value.rest.expr], ...members]], 'object');
+      if (value instanceof Rec) {
+        const entries = [...value.fields];
+        const rest = value.rest ? [['...', value.rest.expr]] : [];
+        if (
+          value.rest ||
+          entries.some(([key, item]) => typeof key === 'symbol' || item instanceof Accessor)
+        ) {
+          const members = entries.flatMap(([key, item]) => this.#members(key, item));
+          return settle([J.object, [...rest, ...members]], 'object');
+        }
       }
+      if (!(value instanceof Rec) && hasAccessors(value)) {
+        const members = Object.entries(Object.getOwnPropertyDescriptors(value)).flatMap(
+          ([key, { get, set, value: item }]) =>
+            this.#members(
+              key,
+              get || set
+                ? new Accessor(this.#closures.get(get as never), this.#closures.get(set as never))
+                : item,
+            ),
+        );
+        return settle([J.object, members], 'object');
+      }
+      const entries = (
+        value instanceof Rec ? [...value.fields] : Object.entries(value)
+      ) as (readonly [string, unknown])[];
       return settle(this.#literal(entries.map(([key, item]) => [key, this.#code(item)])), 'object');
     }
     if (value instanceof Arr || (Array.isArray(value) && !isVector(value))) {
@@ -795,6 +930,12 @@ export class Stager {
       return settle([N.call, this.#code(schema), items], 'vector');
     }
     const { name } = value.constructor;
+    if (value instanceof WeakMap) {
+      if (this.#weak.get(value)?.size) {
+        this.#fail('a WeakMap is used both at build time and at runtime');
+      }
+      return settle([J.new, this.#global(name), []], name);
+    }
     if (value instanceof Map || value instanceof Set) {
       const items = Array.from(value as Iterable<unknown>, (item) =>
         value instanceof Map
@@ -808,6 +949,23 @@ export class Stager {
       return settle([J.new, this.#global(name), [[N.arrayExpr, items]]], name);
     }
     return this.#fail(`${Object.prototype.toString.call(value)} can't be made at runtime`);
+  }
+
+  /** A field of an object literal, or the getter and setter of one */
+  #members(key: unknown, item: unknown): unknown[][] {
+    const isName = typeof key === 'string';
+    const name = isName ? key : this.#code(key);
+    return item instanceof Accessor
+      ? (['get', 'set'] as const).flatMap((kind) => {
+          const closure = item[kind];
+          if (!closure) {
+            return [];
+          }
+          const { params, body } = this.#residualFunction(closure);
+          const fn = [J.func, null, params, block(body), closure.node[4]];
+          return [[kind === 'get' ? 'g' : 's', name, !isName, fn]];
+        })
+      : [['p', name, !isName, this.#code(item)]];
   }
 
   #literal(entries: (readonly [string, unknown])[]): unknown {
@@ -854,7 +1012,8 @@ export class Stager {
     this.#env.vars.set(name, variable);
     variable.value = value;
     if (sharedNames(this.#frame.node).has(name) && !variable.isLoop) {
-      this.#demote(variable);
+      // Code that runs later may see a change to it, or make one
+      variable.isShared = true;
     }
   }
 
@@ -874,8 +1033,14 @@ export class Stager {
     const variable = this.#env.find(name);
     if (variable) {
       if (variable.residual !== undefined) {
+        if (this.#region.isNative && !variable.isStale) {
+          return this.#now(variable.value);
+        }
         // It may change after this
         return this.#bind(variable.residual, name, name);
+      }
+      if (variable.isShared && this.#isLater(variable.region)) {
+        throw new Restart(variable, variable.region);
       }
       if (variable.value === UNSET) {
         return this.#fail(`'${name}' is used before it is defined`);
@@ -902,12 +1067,20 @@ export class Stager {
       this.#emit([N.assignmentExpr, this.#global(name), '=', this.#code(value)]);
       return;
     }
+    if (this.#region.isNative && (variable.residual === undefined || !variable.isStale)) {
+      variable.value = value;
+      return;
+    }
     if (variable.residual !== undefined) {
+      variable.isStale = true;
       this.#emit([N.assignmentExpr, variable.residual, '=', this.#code(value)]);
       return;
     }
     if (this.#resolve(variable.region) !== this.#region) {
       throw new Restart(variable, variable.region);
+    }
+    if (variable.isTaken) {
+      this.#fail(`'${name}' changes after a GPU function that uses it was made`);
     }
     variable.value = value;
   }
@@ -921,6 +1094,9 @@ export class Stager {
       return this.#bind(this.#capture(undefined, { source, name }), name, name);
     }
     const value = source.value();
+    if (staysImport(source, value) && typeof value !== 'function') {
+      return new Dyn(this.#capture(value, { source, name }), name);
+    }
     if (isObject(value)) {
       if (typeof value === 'function') {
         this.#origins.set(value, { source, name });
@@ -1033,12 +1209,15 @@ export class Stager {
 
   // Reading and changing objects
 
-  #record(entries: (readonly [string, unknown])[]): unknown {
+  #record(entries: (readonly [string | symbol, unknown])[]): unknown {
     if (entries.some(([key]) => key === '__proto__')) {
       this.#fail("'__proto__' can't be staged");
     }
-    entries.forEach(([key, value]) => this.#autoname(key, value));
-    if (entries.every(([, value]) => !isAbstract(this.#now(value)))) {
+    if (!this.#frame.unit.meta.library) {
+      // Libraries went through unplugin-typegpu already, which names just some of these
+      entries.forEach(([key, value]) => typeof key === 'string' && this.#autoname(key, value));
+    }
+    if (entries.every(([key, value]) => typeof key === 'string' && !isAbstract(this.#now(value)))) {
       return this.#fromHere(Object.fromEntries(entries));
     }
     return this.#object(new Rec(new Map(entries)));
@@ -1064,12 +1243,12 @@ export class Stager {
       isContainer(object) &&
       (isVector(object) || !this.#isGpu(object))
     ) {
-      if (this.#assumed.written.has(object) || hasAccessors(object)) {
+      if (this.#assumed.written.has(stateOf(object)) || hasAccessors(object)) {
         return false;
       }
       const isConstant = Object.isFrozen(object) && (isPlain(object) || Array.isArray(object));
       if (!isConstant) {
-        this.#assumed.read.set(object, this.#frame.unit.meta.location);
+        this.#assumed.read.set(stateOf(object), this.#frame.unit.meta.location);
       }
     }
     return true;
@@ -1084,19 +1263,27 @@ export class Stager {
       }
       return true;
     }
-    const readAt = this.#assumed.read.get(object);
+    const readAt = this.#assumed.read.get(stateOf(object));
     if (readAt !== undefined) {
       this.#fail(
         `this changes an object from outside of the function, which was already read at build time (${readAt})`,
       );
     }
-    this.#assumed.written.add(object);
+    this.#assumed.written.add(stateOf(object));
     return false;
   }
 
   #entries(value: unknown): (readonly [string, unknown])[] | undefined {
     if (value instanceof Rec) {
-      return this.#look(value) && !value.rest ? inKeyOrder([...value.fields]) : undefined;
+      return this.#look(value) && !value.rest
+        ? inKeyOrder(
+            [...value.fields].flatMap(([key, item]) =>
+              typeof key === 'string'
+                ? [[key, item instanceof Accessor ? this.#get(value, key) : item] as const]
+                : [],
+            ),
+          )
+        : undefined;
     }
     if (isPlain(value) && !this.#isGpu(value)) {
       return this.#look(value) ? Object.entries(value) : undefined;
@@ -1175,22 +1362,31 @@ export class Stager {
     if (object instanceof Dyn && object.known?.has(String(key))) {
       return object.known.get(String(key));
     }
-    if (object instanceof Dyn || isAbstract(key) || object === this.#root) {
+    if (
+      object instanceof Dyn ||
+      isAbstract(key) ||
+      object === this.#root ||
+      (ArrayBuffer.isView(object) && key === 'buffer')
+    ) {
       return atRuntime();
     }
     if (object instanceof Rec) {
-      const name = String(key);
+      const name = typeof key === 'symbol' ? key : String(key);
       if (!this.#look(object) || (!object.fields.has(name) && name in {})) {
         return atRuntime();
       }
       if (object.rest && !object.fields.has(name)) {
         return this.#bind(
           this.#access(object.rest.expr, name),
-          `${object.rest.from}.${name}`,
-          name,
+          `${object.rest.from}.${String(name)}`,
+          String(name),
         );
       }
-      return this.#now(object.fields.get(name));
+      const field = object.fields.get(name);
+      if (field instanceof Accessor) {
+        return field.get && this.#now(this.#call(field.get, object, []));
+      }
+      return this.#now(field);
     }
     if (object instanceof Arr) {
       if (!this.#look(object)) {
@@ -1205,9 +1401,12 @@ export class Stager {
       return atRuntime();
     }
     if (object === undefined || object === null) {
-      return this.#fail(`can't read '${String(key)}' of ${object}`);
+      // Fails if it gets there, which only runtime knows
+      return this.#region.parent && !isObject(key)
+        ? atRuntime()
+        : this.#fail(`can't read '${String(key)}' of ${object}`);
     }
-    if (isObject(object) && this.#assumed.written.has(object)) {
+    if (isObject(object) && this.#assumed.written.has(stateOf(object))) {
       const why = 'it can change at runtime, Object.freeze() the object it is in if it does not';
       return this.#bind(
         this.#access(this.#code(object), key),
@@ -1218,7 +1417,22 @@ export class Stager {
     if (isObject(object) && (!this.#look(object) || (key === 'destroyed' && this.#isGpu(object)))) {
       return atRuntime();
     }
-    const value = (object as Record<Key, unknown>)[key as Key];
+    let value: unknown;
+    try {
+      value = (object as Record<Key, unknown>)[key as Key];
+    } catch (error) {
+      // Such as `$` of a buffer, outside of GPU functions
+      return this.#fail((error as Error).message);
+    }
+    if (
+      isObject(object) &&
+      GLOBAL_CODE.has(object) &&
+      typeof value === 'function' &&
+      !GLOBAL_CODE.has(value)
+    ) {
+      // One that was replaced for build time, such as `Math.random()`
+      return atRuntime();
+    }
     if (isObject(value)) {
       if (isObject(object) && this.#made.has(object)) {
         this.#fromHere(value);
@@ -1240,7 +1454,16 @@ export class Stager {
     const here = this.#touch(object);
     if (here && !isAbstract(key)) {
       if (object instanceof Rec) {
-        object.fields.set(String(key), value);
+        const name = typeof key === 'symbol' ? key : String(key);
+        const field = object.fields.get(name);
+        if (field instanceof Accessor) {
+          if (!field.set) {
+            this.#fail(`'${String(name)}' has only a getter`);
+          }
+          this.#call(field.set, object, [value]);
+          return;
+        }
+        object.fields.set(name, value);
         return;
       }
       if (
@@ -1329,7 +1552,16 @@ export class Stager {
       );
     }
     const known = args.every((arg) => !(arg instanceof Spread) && this.#isKnown(arg));
-    if (GLOBAL_CODE.has(callee) && !IMPURE_STATICS.has(callee)) {
+    if (known && args.length === 1 && elementOf(callee)) {
+      return this.#native(() => callee(...args));
+    }
+    if (
+      GLOBAL_CODE.has(callee) &&
+      (callee === Object.defineProperty || !IMPURE_STATICS.has(callee))
+    ) {
+      if (callee === Object.defineProperty) {
+        return this.#globalCall(callee, args);
+      }
       if (known && args.map((arg) => this.#lookInto(arg)).every(Boolean)) {
         return this.#native(() => callee(...args));
       }
@@ -1339,8 +1571,12 @@ export class Stager {
       return this.#sizedArray(callee, args[0]);
     }
     if (this.#isGpu(callee)) {
-      if (known && args.map((arg) => this.#lookInto(arg)).every(Boolean)) {
-        const value = this.#native(() => callee(...args));
+      const given = args.map((arg) => (arg instanceof Spread ? arg : this.#reify(arg)));
+      if (
+        given.every((arg) => !(arg instanceof Spread) && this.#isKnown(arg)) &&
+        given.map((arg) => this.#lookInto(arg)).every(Boolean)
+      ) {
+        const value = this.#native(() => callee(...given));
         args.forEach((arg) => this.#give(arg));
         if (isObject(value) && !this.#made.has(value)) {
           this.#gpu.add(value);
@@ -1370,7 +1606,19 @@ export class Stager {
 
   /** Functions of the environment, given something known only at runtime */
   #globalCall(callee: Function, args: unknown[]): unknown {
-    const [first, second] = args.map((arg) => this.#now(arg));
+    const [first, second, third] = args.map((arg) => this.#now(arg));
+    if (
+      callee === Object.defineProperty &&
+      isPlain(first) &&
+      !this.#isGpu(first) &&
+      !isAbstract(second) &&
+      this.#touch(first)
+    ) {
+      const desc = this.#reify(third);
+      if (this.#isKnown(desc)) {
+        return Object.defineProperty(first, second as string, desc as PropertyDescriptor);
+      }
+    }
     if (
       callee === (Object.keys as unknown) ||
       callee === (Object.values as unknown) ||
@@ -1389,6 +1637,18 @@ export class Stager {
         );
       }
     }
+    if (callee === (Object.fromEntries as unknown)) {
+      const entries = this.#items(first)?.map((entry) => this.#items(entry));
+      if (entries?.every((entry) => entry && !isAbstract(this.#now(entry[0])))) {
+        return this.#record(entries.map((entry) => [String(entry?.[0]), entry?.[1]] as const));
+      }
+    }
+    if (callee === (Object.hasOwn as unknown) && !isAbstract(second)) {
+      const entries = this.#entries(first);
+      if (entries) {
+        return entries.some(([key]) => key === String(second));
+      }
+    }
     if (callee === (Array.isArray as unknown) && !(first instanceof Dyn)) {
       return first instanceof Arr || Array.isArray(first);
     }
@@ -1402,7 +1662,9 @@ export class Stager {
   #invoke(closure: Closure, self: unknown, args: unknown[], original?: Function): unknown {
     const { node } = closure;
     const known = args.every((arg) => !(arg instanceof Spread) && this.#canBeCaptured(arg));
-    const isActive = this.#active.includes(node);
+    // Recursion over what only build time has, such as schemas, ends then too
+    const isActive =
+      this.#active.includes(node) && !args.some((arg) => this.#isGpu(this.#now(arg)));
     const inPlace =
       !(node[4] & FuncFlag.async) &&
       !args.some((arg) => arg instanceof Spread) &&
@@ -1420,6 +1682,7 @@ export class Stager {
     if (this.#active.length > 50) {
       this.#fail('functions call each other too deep to work it out at build time');
     }
+    this.#usesLibraries ||= closure.unit.meta.library ?? false;
     const run = (residual: boolean) => {
       const frame: Frame = {
         unit: closure.unit,
@@ -1553,8 +1816,24 @@ export class Stager {
         this.#frame = caller;
       }
     };
-    const { code } = this.#inRegion(isTop ? 'once' : 'deferred', run);
-    return { params, body: code };
+    try {
+      const { code } = this.#inRegion(isTop ? 'once' : 'deferred', run);
+      return { params, body: code };
+    } catch (error) {
+      if ((isTop && unit.meta.explicit) || !unit.meta.library || !(error instanceof StageError)) {
+        throw error;
+      }
+      // Objects of libraries have functions for pipelines next to those for runtime, which fail when
+      // they are called instead of now
+      const { message } = error;
+      this.buildOnly.add(message);
+      const call = [
+        J.new,
+        this.#global('Error'),
+        [[N.stringLiteral, `[@typegpu/prune] This only works at build time. ${message}`]],
+      ];
+      return { params: [], body: [[J.throw, call]] };
+    }
   }
 
   #method(givenObject: unknown, givenKey: unknown, args: unknown[]): unknown {
@@ -1583,6 +1862,19 @@ export class Stager {
         return result;
       });
     }
+    if (object instanceof WeakMap) {
+      return this.#weakMethod(object, name, args);
+    }
+    if (
+      object instanceof RegExp &&
+      (name === 'test' || name === 'exec') &&
+      // These go on from where they were
+      !object.global &&
+      !object.sticky &&
+      args.every((arg) => typeof this.#now(arg) === 'string')
+    ) {
+      return this.#native(() => object[name](this.#now(args[0]) as string));
+    }
     const isList = object instanceof Arr || (Array.isArray(object) && !isVector(object));
     if (isList && CALLBACK_METHODS.has(name) && !(args[0] instanceof Dyn)) {
       const items = this.#items(object);
@@ -1599,8 +1891,12 @@ export class Stager {
       }
       return atRuntime();
     }
+    if (isList && PREDICATE_METHODS.has(name) && !(args[0] instanceof Dyn)) {
+      const result = this.#predicate(object, name, args);
+      return result ? result.value : atRuntime();
+    }
     if (object instanceof Rec) {
-      return object.fields.has(name)
+      return object.fields.has(typeof key === 'symbol' ? key : name)
         ? this.#call(this.#get(object, key), object, args)
         : atRuntime();
     }
@@ -1618,7 +1914,7 @@ export class Stager {
       return atRuntime();
     }
     if (object instanceof Closure || object === undefined || object === null) {
-      return object instanceof Closure
+      return object instanceof Closure || this.#region.parent
         ? atRuntime()
         : this.#fail(`can't call '${name}' of ${object}`);
     }
@@ -1636,6 +1932,23 @@ export class Stager {
       return own || !(isPlain(object) || typeof object === 'function')
         ? atRuntime()
         : this.#call(this.#get(object, key), object, args);
+    }
+    if (
+      (object instanceof Map || object instanceof Set) &&
+      /^(get|has|set|add|delete)$/.test(name) &&
+      !args.some((arg) => arg instanceof Spread) &&
+      // What is told apart by identity can be told apart now, whatever is in it
+      !(this.#now(args[0]) instanceof Dyn)
+    ) {
+      const changes = MUTATORS.has(name);
+      if (!(changes ? this.#touch(object) : this.#look(object))) {
+        return atRuntime();
+      }
+      const result = (object as unknown as Record<string, Function>)[name]?.apply(
+        object,
+        args.map((arg) => this.#now(arg)),
+      );
+      return name === 'get' ? this.#now(this.#fromHere(result)) : result;
     }
     const known =
       // These depend on where they run
@@ -1655,10 +1968,180 @@ export class Stager {
     );
   }
 
-  #gpuMethod(object: object, name: string, args: unknown[], atRuntime: () => Dyn): unknown {
+  /** What staged code put in a `WeakMap`, as it may not be a value that can be used outside of it */
+  readonly #weak = new Map<WeakMap<object, unknown>, Map<unknown, unknown>>();
+
+  readonly #runtimeMaps = new Set<WeakMap<object, unknown>>();
+
+  /** They can't be looked through to be made at runtime, so each is used either there or here */
+  #weakMethod(map: WeakMap<object, unknown>, name: string, args: unknown[]): unknown {
+    const [key, value] = args.map((arg) => this.#now(arg));
+    const made = this.#made.get(map);
+    const own = this.#weak.get(map) ?? new Map<unknown, unknown>();
+    if (
+      !isObject(key) ||
+      key instanceof Dyn ||
+      !/^(get|set|has|delete)$/.test(name) ||
+      this.#repeats()
+    ) {
+      // An empty one at runtime does for the keys that runtime has
+      this.#runtimeMaps.add(map);
+      const code = [N.memberAccess, this.#code(map), name];
+      return this.#residualCall(code, args, `${name}()`);
+    }
+    if (this.#runtimeMaps.has(map)) {
+      return this.#fail('a WeakMap is used both at build time and at runtime');
+    }
+    if (made && this.#isLater(made)) {
+      throw new Restart(map, made);
+    }
+    this.#weak.set(map, own);
+    switch (name) {
+      case 'get':
+        return own.has(key) ? own.get(key) : this.#fromOutside(map.get(key));
+      case 'has':
+        return own.has(key) || map.has(key);
+      case 'set':
+        own.set(key, value);
+        return map;
+      default:
+        return own.delete(key);
+    }
+  }
+
+  /** `filter()` and such, if all of the answers are known */
+  #predicate(object: unknown, name: string, [fn, self]: unknown[]): { value: unknown } | undefined {
+    const items = this.#items(object);
+    if (!items) {
+      return undefined;
+    }
+    const { value: answers, code } = this.#inRegion('once', () =>
+      items.map((item, idx) => this.#truthy(this.#call(fn, self, [item, idx, object]))),
+    );
+    if (code.length > 0 || answers.includes(undefined)) {
+      return undefined;
+    }
+    const first = answers.indexOf(true);
+    switch (name) {
+      case 'filter':
+        return { value: this.#array(items.filter((_, idx) => answers[idx])) };
+      case 'find':
+        return { value: items[first] };
+      case 'findIndex':
+        return { value: first };
+      case 'some':
+        return { value: first >= 0 };
+      default:
+        return { value: !answers.includes(false) };
+    }
+  }
+
+  readonly #reified = new Map<Closure, Function>();
+  /** The other way around */
+  readonly #closures = new Map<Function, Closure>();
+
+  /**
+   * A value as TypeGPU can use it: functions of the staged code become ones it can call, on their own
+   * or within objects. Returns the value itself if something in it is only known at runtime
+   */
+  #reify(given: unknown, partly = false): unknown {
+    const value = this.#now(given);
+    if (value instanceof Closure) {
+      const existing = this.#reified.get(value);
+      if (existing) {
+        return existing;
+      }
+      const native = (...args: unknown[]) => this.#fromNative(value, args);
+      this.#reified.set(value, native);
+      this.#closures.set(native, value);
+      return native;
+    }
+    if (
+      !(value instanceof Rec || value instanceof Arr) ||
+      (value instanceof Rec && value.rest) ||
+      !this.#look(value)
+    ) {
+      return value;
+    }
+    const items = value instanceof Rec ? [...value.fields.values()] : value.items;
+    const reified = items.map((item) => this.#reify(item, partly));
+    if (!partly && !reified.every((item) => this.#isKnown(item))) {
+      return value;
+    }
+    if (value instanceof Arr) {
+      this.#given.add(value);
+      return reified.every((item) => this.#isKnown(item)) ? reified : value;
+    }
+    const object = {};
+    for (const [idx, key] of [...value.fields.keys()].entries()) {
+      const item = reified[idx];
+      const { location } = this.#frame.unit.meta;
+      Object.defineProperty(object, key, {
+        enumerable: true,
+        configurable: true,
+        ...(item instanceof Accessor
+          ? {
+              ...(item.get && { get: this.#reify(item.get) as () => unknown }),
+              ...(item.set && { set: this.#reify(item.set) as () => void }),
+            }
+          : this.#isKnown(item)
+            ? { value: item, writable: true }
+            : {
+                get: () => {
+                  throw new StageError(
+                    `${location}: a GPU function uses '${String(key)}' from '${this.#from(item)}', known only at runtime. Pass it through a uniform instead`,
+                  );
+                },
+              }),
+      });
+    }
+    return object;
+  }
+
+  /** TypeGPU calls a function of the staged code, possibly after staging is done */
+  #fromNative(closure: Closure, args: unknown[]): unknown {
+    const [region, frame, env] = [this.#region, this.#frame, this.#env];
+    // A call of its own, so what is running around it doesn't count as recursion
+    const active = this.#active.splice(0);
+    this.#region = { parent: undefined, kind: 'once', code: [], isNative: true };
+    this.#frame = {
+      unit: closure.unit,
+      node: closure.node,
+      self: undefined,
+      region: this.#region,
+      residual: false,
+      loops: [],
+      result: undefined,
+    };
+    try {
+      args.forEach((arg) => isObject(arg) && this.#gpu.add(arg));
+      // Even if runtime code has it by now too
+      const result = this.#reify(this.#invoke(closure, undefined, args));
+      if (this.#region.code.length > 0 || !this.#isKnown(result)) {
+        this.#fail(
+          `TypeGPU calls this function at build time, and it gives '${this.#from(result)}', known only at runtime`,
+        );
+      }
+      return result;
+    } catch (error) {
+      if (error instanceof Restart || error instanceof EarlyReturn) {
+        this.#fail('TypeGPU calls this function at build time, and it changes what is around it');
+      }
+      throw error;
+    } finally {
+      [this.#region, this.#frame, this.#env] = [region, frame, env];
+      this.#active.splice(0, Infinity, ...active);
+    }
+  }
+
+  #gpuMethod(object: object, name: string, given: unknown[], atRuntime: () => Dyn): unknown {
     if (!BUILDERS.has(name)) {
       return atRuntime();
     }
+    if (name === 'pipe' && this.#now(given[0]) instanceof Closure) {
+      return this.#call(given[0], undefined, [object]);
+    }
+    const args = given.map((arg) => (arg instanceof Spread ? arg : this.#reify(arg)));
     const type = (object as { resourceType?: string }).resourceType;
     const unknown = args.find(
       (arg) => arg instanceof Spread || !this.#isKnown(arg) || !this.#lookInto(arg),
@@ -1695,8 +2178,14 @@ export class Stager {
       this.#gpu.add(result);
       this.#gpuRegions.set(result, this.#region);
     }
+    if (name === 'unwrap' && isObject(result) && isObject(args[0])) {
+      this.#unwrapped.set(result, args[0]);
+    }
     if (RESOURCE_BUILDERS.test(name)) {
       this.#resources[name === 'createTexture' ? 'textures' : 'buffers'].add(result);
+    }
+    if (PIPELINE_BUILDERS.test(name)) {
+      this.#pipelines.add(result);
     }
     if (name === 'createGuardedComputePipeline') {
       this.#resources.guarded.add(result);
@@ -1704,6 +2193,8 @@ export class Stager {
     return result;
   }
   readonly #gpuRegions = new WeakMap<object, Region>();
+  /** What `root.unwrap()` gave at build time, and of what */
+  readonly #unwrapped = new Map<object, object>();
 
   // Expressions
 
@@ -1876,7 +2367,31 @@ export class Stager {
       }
       case J.gpuFunction: {
         const [name, used] = [a as string, b as string[]];
-        const values = used.map((item) => this.#eval(item));
+        const variables = used.map((item) => this.#env.find(item));
+        if (variables.some((variable) => variable?.value === UNSET)) {
+          const env = this.#env;
+          const { unit } = this.#frame;
+          return new Lazy(() => {
+            const frame = this.#frame;
+            this.#frame = { ...frame, unit };
+            try {
+              return this.#inEnv(env, () => {
+                if (used.some((item) => env.find(item)?.value === UNSET)) {
+                  this.#fail('a GPU function is used before what it uses is defined');
+                }
+                return this.#eval(node);
+              });
+            } finally {
+              this.#frame = frame;
+            }
+          });
+        }
+        for (const variable of variables) {
+          if (variable) {
+            variable.isTaken = true;
+          }
+        }
+        const values = used.map((item) => this.#reify(this.#eval(item), true));
         const unknown = values.findIndex((value) => !this.#isKnown(value));
         if (unknown >= 0) {
           const from = this.#from(values[unknown]);
@@ -2029,8 +2544,20 @@ export class Stager {
       case J.new: {
         const callee = this.#now(this.#eval(a as Node));
         const args = this.#args(b as unknown[]);
-        if (CONSTRUCTED.has(callee) && args.every((arg) => this.#isKnown(arg))) {
-          return this.#native(() => Reflect.construct(callee as Function, args));
+        if (
+          CONSTRUCTED.has(callee) &&
+          // Many arrays can look into one, so it's made at runtime, and they are too
+          callee !== ArrayBuffer &&
+          args.every((arg) => this.#isKnown(arg))
+        ) {
+          const value = this.#native(() => Reflect.construct(callee as Function, args));
+          if (value instanceof WeakMap) {
+            this.#made.set(value, this.#region);
+          }
+          return value;
+        }
+        if (callee === WeakMap) {
+          this.#fail('a WeakMap is made of something known only at runtime');
         }
         const list = args.map((arg) =>
           arg instanceof Spread ? [J.spread, arg.value.expr] : this.#code(arg),
@@ -2067,7 +2594,7 @@ export class Stager {
 
   #objectWithMembers(given: unknown[][]): unknown {
     let members = given;
-    const entries = new Map<string, unknown>();
+    const entries: Fields = new Map();
     const parts: unknown[] = [];
     let known = true;
     const [lead, ...others] = members;
@@ -2092,7 +2619,9 @@ export class Stager {
     for (const [kind, first, computed, value] of members) {
       if (kind === '...') {
         const spread = this.#now(computed ? first : this.#eval(first as Node));
-        const items = spread === undefined || spread === null ? [] : this.#entries(spread);
+        const items =
+          // As in `...(isLayered && { … })`
+          isObject(spread) || typeof spread === 'string' ? this.#entries(spread) : [];
         if (items) {
           items.forEach(([key, item]) => entries.set(key, item));
           parts.push(...items.map(([key, item]) => ['p', key, false, item]));
@@ -2102,25 +2631,28 @@ export class Stager {
         }
         continue;
       }
-      const key = computed ? this.#now(this.#eval(first as Node)) : first;
+      const given = computed ? this.#now(this.#eval(first as Node)) : first;
+      const key = typeof given === 'symbol' || isObject(given) ? given : String(given);
+      let item = this.#eval(value as Node);
       if (kind === 'g' || kind === 's') {
-        this.#fail("getters and setters can't be staged yet");
+        const pair = isObject(key) ? undefined : entries.get(key);
+        const { get, set } = pair instanceof Accessor ? pair : new Accessor(undefined, undefined);
+        item =
+          kind === 'g' ? new Accessor(item as Closure, set) : new Accessor(get, item as Closure);
       }
-      const item = this.#eval(value as Node);
       if (isObject(key)) {
         known = false;
-        parts.push(['p', this.#code(key), true, item]);
       } else {
-        entries.set(String(key), item);
-        parts.push(['p', String(key), false, item]);
+        entries.set(key, item);
       }
+      parts.push(['p', key, isObject(key), item]);
     }
     if (known) {
       return this.#record([...entries]);
     }
-    const code = parts.map((part) => {
-      const [kind, key, computed, item] = part as unknown[];
-      return kind === '...' ? [kind, this.#code(key)] : [kind, key, computed, this.#code(item)];
+    const code = parts.flatMap((part) => {
+      const [kind, key, , item] = part as unknown[];
+      return kind === '...' ? [[kind, this.#code(key)]] : this.#members(key, item);
     });
     return this.#bind([J.object, code], 'an object', 'object');
   }
@@ -2130,6 +2662,9 @@ export class Stager {
   #return(value: unknown): Completion {
     const frame = this.#frame;
     if (frame.residual) {
+      if (this.#active.length === 1) {
+        this.#resolvePipelines();
+      }
       this.#emit(value === undefined ? [N.return] : [N.return, this.#code(value)]);
     } else if (this.#region !== frame.region) {
       throw new EarlyReturn(frame);
@@ -2137,6 +2672,20 @@ export class Stager {
       frame.result = value;
     }
     return 'return';
+  }
+
+  readonly #pipelines = new Set<object>();
+
+  /**
+   * Has TypeGPU write the shaders, before what the staged function made becomes a part of the residual
+   * code, as functions it calls for that may look at any of it
+   */
+  #resolvePipelines(): void {
+    for (const pipeline of this.#pipelines) {
+      const { pipeline: inner = pipeline } = pipeline as { pipeline?: object };
+      (this.#root as { unwrap(pipeline: object): unknown }).unwrap(inner);
+    }
+    this.#pipelines.clear();
   }
 
   /** Names a block declares, not counting functions */
@@ -2454,16 +3003,22 @@ export class Stager {
         this.#eval(update);
       }
     }
-    if (update !== undefined && continues(body)) {
-      this.#fail("'continue' can't be staged in 'for' loops that end at runtime yet");
+    // `continue` would skip an update at the end, so there it goes first, other than the first time
+    const isFirst = update !== undefined && continues(body) ? this.#name('isFirst') : undefined;
+    if (isFirst) {
+      this.#emit([N.let, isFirst, true]);
     }
     const { code } = this.#inRegion('loop', () => {
+      if (isFirst) {
+        const { code: step } = this.#inRegion('once', () => this.#eval(update as Node));
+        this.#emit([N.if, isFirst, block([[N.assignmentExpr, isFirst, '=', false]]), block(step)]);
+      }
       const condition = this.#eval(test);
       if (this.#truthy(condition) !== true) {
         this.#emit([N.if, [N.unaryExpr, '!', this.#code(condition)], block([[N.break]])]);
       }
       const completion = this.#iteration(true, body, copies);
-      if (!completion && update !== undefined) {
+      if (!completion && update !== undefined && !isFirst) {
         this.#eval(update);
       }
     });

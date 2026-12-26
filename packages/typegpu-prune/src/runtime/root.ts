@@ -1,3 +1,5 @@
+import { hydrateCodec } from './codecs.ts';
+import { PrunedComputePass, PrunedRenderPass } from './passes.ts';
 import type { Codec } from '../artifact.ts';
 
 const usageFlags: Record<string, number> = {
@@ -129,6 +131,62 @@ export class PrunedBuffer {
     return result;
   }
 
+  /** As in TypeGPU, writes just the given fields of a struct, those next to each other at once */
+  patch(data: Record<string, unknown>): void {
+    const raw = this.unwrap();
+    this.#host ??= new DataView(new ArrayBuffer(this.dataType.size));
+    const host = this.#host;
+    const runs: { start: number; end: number; next: number }[] = [];
+    const collect = (codec: Codec, value: unknown, start: number, next: number) => {
+      if (value === undefined || value === null) {
+        return;
+      }
+      if (codec.fields) {
+        for (const [key, [offset, until, field]] of Object.entries(codec.fields)) {
+          const given = (value as Record<string, unknown>)[key];
+          collect(hydrateCodec(field), given, start + offset, start + until);
+        }
+        return;
+      }
+      if (!codec.write || (codec.elementCount !== undefined && !isWhole(value, codec))) {
+        throw new Error('[@typegpu/prune] patch() of a part of an array is not supported yet.');
+      }
+      const end = start + codec.size;
+      codec.write(host, start, value, true, end);
+      const last = runs.at(-1);
+      if (last?.next === start) {
+        last.end = end;
+        last.next = next;
+      } else {
+        runs.push({ start, end, next });
+      }
+    };
+    collect(this.dataType, data, 0, this.dataType.size);
+    for (const { start, end } of runs) {
+      this.root.device.queue.writeBuffer(raw, start, host.buffer.slice(start, end));
+    }
+  }
+
+  /** As in TypeGPU, on its own or as a part of `encoder` */
+  clear(encoder?: PrunedCommandEncoder): void {
+    this.#record(encoder, (raw) => raw.clearBuffer(this.unwrap()));
+  }
+
+  copyFrom(source: PrunedBuffer, encoder?: PrunedCommandEncoder): void {
+    this.#record(encoder, (raw) =>
+      raw.copyBufferToBuffer(source.unwrap(), 0, this.unwrap(), 0, this.dataType.size),
+    );
+  }
+
+  #record(encoder: PrunedCommandEncoder | undefined, record: (raw: GPUCommandEncoder) => void) {
+    const { device } = this.root;
+    const raw = encoder?.unwrap() ?? device.createCommandEncoder();
+    record(raw);
+    if (!encoder) {
+      device.queue.submit([raw.finish()]);
+    }
+  }
+
   destroy(): void {
     if (!this.#destroyed) {
       this.#destroyed = true;
@@ -170,7 +228,22 @@ export class PrunedBufferBinding {
   read(): Promise<unknown> {
     return this.buffer.read();
   }
+
+  patch(data: Record<string, unknown>): void {
+    this.buffer.patch(data);
+  }
+
+  clear(encoder?: PrunedCommandEncoder): void {
+    this.buffer.clear(encoder);
+  }
+
+  copyFrom(source: PrunedBuffer, encoder?: PrunedCommandEncoder): void {
+    this.buffer.copyFrom(source, encoder);
+  }
 }
+
+const isWhole = (value: unknown, { elementCount }: Codec) =>
+  Array.isArray(value) && value.length === elementCount;
 
 function toBytes(data: ArrayBuffer | ArrayBufferView): Uint8Array {
   return data instanceof ArrayBuffer
@@ -497,16 +570,8 @@ export interface PrunedRenderPassDescriptor extends Omit<
 }
 
 /**
- * The stencil reference of each render pass begun by a `PrunedCommandEncoder`. Pipelines reset
- * the stencil reference of a pass only when it isn't known to be the default already, as
- * TypeGPU does for its own passes.
- */
-export const stencilReferences = new WeakMap<GPURenderPassEncoder, GPUStencilValue>();
-
-/**
  * Mirrors `TgpuCommandEncoder`: batches passes, and the draws and dispatches that pipelines
- * record into them with `.with(pass)`, into a single submission. Its passes are the raw
- * WebGPU ones, with attachments given the way TypeGPU takes them.
+ * record into them with `.with(pass)`, into a single submission.
  */
 export class PrunedCommandEncoder {
   readonly resourceType = 'command-encoder';
@@ -522,7 +587,7 @@ export class PrunedCommandEncoder {
     return this.#raw;
   }
 
-  beginRenderPass(descriptor: PrunedRenderPassDescriptor): GPURenderPassEncoder {
+  beginRenderPass(descriptor: PrunedRenderPassDescriptor): PrunedRenderPass {
     const { colorAttachments, depthStencilAttachment: depth, ...rest } = descriptor;
     const colors = colorAttachments === undefined ? [] : [colorAttachments].flat();
     const pass = this.#raw.beginRenderPass({
@@ -550,17 +615,11 @@ export class PrunedCommandEncoder {
         },
       }),
     });
-    stencilReferences.set(pass, 0);
-    const setStencilReference = pass.setStencilReference.bind(pass);
-    pass.setStencilReference = (reference) => {
-      stencilReferences.set(pass, reference);
-      setStencilReference(reference);
-    };
-    return pass;
+    return new PrunedRenderPass(pass);
   }
 
-  beginComputePass(descriptor?: GPUComputePassDescriptor): GPUComputePassEncoder {
-    return this.#raw.beginComputePass(descriptor);
+  beginComputePass(descriptor?: GPUComputePassDescriptor): PrunedComputePass {
+    return new PrunedComputePass(this.#raw.beginComputePass(descriptor));
   }
 
   /** Finishes the recording and submits it to the device queue */

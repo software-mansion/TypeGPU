@@ -53,7 +53,8 @@ function isScalarElement(described: SchemaArtifact): boolean {
   return described.type === 'd' && isScalarKind(described.key);
 }
 
-function codec(described: SchemaArtifact): string {
+/** `patched` is whether `buffer.patch()` is used, which needs to know where fields are */
+function codec(described: SchemaArtifact, patched: boolean): string {
   // Texture schemas carry what creating a view of them needs
   if (described.type === 'sampled-texture' || described.type === 'storage-texture') {
     const format = described.type === 'storage-texture' ? described.format : undefined;
@@ -66,7 +67,7 @@ function codec(described: SchemaArtifact): string {
     const element = described.element as SchemaArtifact;
     const elementCodec = isScalarElement(element)
       ? JSON.stringify((element as { key: string }).key)
-      : codec(element);
+      : codec(element, patched);
     return `{ size: 0, align: ${described.align}, runtimeArray: { element: ${elementCodec}, stride: ${described.stride ?? 0} } }`;
   }
   // Fixed-size arrays of scalars are data, read and written by the runtime's array codec
@@ -100,7 +101,16 @@ function codec(described: SchemaArtifact): string {
   }
   const isU16 =
     described.type === 'array' && described.element.type === 'd' && described.element.key === 'u16';
-  return `{ size: ${described.size}, align: ${described.align}, write: ${write}, read: ${read}${isU16 ? ', u16: true' : ''} }`;
+  let fields = '';
+  if (patched && described.type === 'struct') {
+    const { offsets = [] } = described;
+    const each = (described.props as [string, SchemaArtifact][]).map(
+      ([key, field], idx) =>
+        `${JSON.stringify(key)}: [${offsets[idx]}, ${offsets[idx + 1] ?? described.size}, ${codec(field, patched)}]`,
+    );
+    fields = `, fields: { ${each.join(', ')} }`;
+  }
+  return `{ size: ${described.size}, align: ${described.align}, write: ${write}, read: ${read}${isU16 ? ', u16: true' : ''}${fields} }`;
 }
 
 function runtimePipeline({
@@ -420,6 +430,14 @@ export function emitWithImports(
           );
         }
         return `${prefix}h${node.id}`;
+      case 'weakMap':
+        return `${ctx}.weakMap(${node.id})`;
+      case 'regexp':
+        return `${ctx}.regexp(${node.id}, ${JSON.stringify(node.source)}, ${JSON.stringify(node.flags)})`;
+      case 'symbol':
+        return `${ctx}.symbol(${node.id}, ${JSON.stringify(node.description)})`;
+      case 'buildOnly':
+        return `${ctx}.buildOnly(${JSON.stringify(node.name)})`;
       case 'texture':
         return `${ctx}.texture(${node.id})`;
       case 'textureView':
@@ -565,7 +583,15 @@ export function emitWithImports(
   ];
   const value = setup.length > 0 ? `{\n${setup.join('\n')}\nreturn ${surface};\n}` : `(${surface})`;
 
-  const codecs = [...codecIds.keys()].map((id) => codec(artifact.schemas[id] as SchemaArtifact));
+  let patched = false;
+  functions.forEach(({ ir }) =>
+    walk(ir, (node) => {
+      patched ||= node[0] === N.memberAccess && node[2] === 'patch';
+    }),
+  );
+  const codecs = [...codecIds.keys()].map((id) =>
+    codec(artifact.schemas[id] as SchemaArtifact, patched),
+  );
   const tables = `{
   codecs: [${codecs.join(',\n')}],
   shaders: ${JSON.stringify(packShaders(artifact.shaders))},

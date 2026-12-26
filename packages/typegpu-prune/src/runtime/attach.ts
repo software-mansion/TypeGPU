@@ -6,6 +6,7 @@ import type {
   Tables,
   TemplateEntries,
 } from '../artifact.ts';
+import { buildOnly } from './buildOnly.ts';
 import { hydrateCodec, type RuntimeArrayCodec } from './codecs.ts';
 import { callableSchema, construct, constructArray, vector } from './vectors.ts';
 import {
@@ -72,12 +73,18 @@ type RuntimeTables = Omit<Tables, 'codecs'> & { readonly codecs: Codec[] };
 interface RootShared extends Shared {
   shaderModule(id: number): GPUShaderModule;
   sampler(id: number): GPUSampler;
+  symbol(id: number, description: string): symbol;
+  regexp(id: number, source: string, flags: string): RegExp;
+  weakMap(id: number): WeakMap<object, unknown>;
   computeCache(id: number): PipelineCache<GPUComputePipeline>;
   renderCache(id: number): PipelineCache<GPURenderPipeline>;
 }
 
 function createContext(tables: RuntimeTables, shared: Shared, root: PrunedRoot): AttachContext {
   const { device } = root;
+  const symbols: symbol[] = [];
+  const regexps: RegExp[] = [];
+  const weakMaps: WeakMap<object, unknown>[] = [];
   return createFork(
     tables,
     {
@@ -86,6 +93,9 @@ function createContext(tables: RuntimeTables, shared: Shared, root: PrunedRoot):
         device.createShaderModule({ code: shaderCode(tables.shaders, id) }),
       ),
       sampler: memo((id) => device.createSampler(tables.samplers[id])),
+      symbol: (id, description) => (symbols[id] ??= Symbol(description)),
+      weakMap: (id) => (weakMaps[id] ??= new WeakMap()),
+      regexp: (id, source, flags) => (regexps[id] ??= new RegExp(source, flags)),
       // Pipelines derived from one another share the GPU pipeline
       computeCache: memo(() => ({})),
       renderCache: memo(() => ({})),
@@ -169,6 +179,10 @@ function createFork(
     make: construct,
     makeArray: constructArray,
     vector,
+    buildOnly,
+    symbol: shared.symbol,
+    regexp: shared.regexp,
+    weakMap: shared.weakMap,
     texture,
     textureView,
     arrayOf: (id) => {

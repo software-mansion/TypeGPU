@@ -111,6 +111,40 @@ Tracing with a `Proxy` in place of the size instead was tried in `test/tracing.t
 the first `size.width / 8`, and gives wrong results for `===`, `!`, `?:` and `typeof` without any
 sign of it.
 
+## What staging `@typegpu/kit` showed
+
+33 uses of `@typegpu/kit` 0.1.3, unmodified, each inside of one `runtime.staged()`. `exploration/kit/run.ts` compares
+the results, passes, buffer writes and textures of each with full TypeGPU, on the mock GPU.
+
+- **19 are the same**: targets, camera, clock, bloom (2), fxaa, exposure, bloom + finish, taa, dof, ao, sorter,
+  mipmaps, baker, counters, readback, history, live lists and profiler. Their bundles go from 101-139 kB to 9-38 kB,
+  minified and gzipped.
+- **1 differs in the name of a WGSL variable** and the order of the first buffer writes: grid.
+- **13 don't work.**
+
+None did before the evaluator learned what modules of the kit are made of: getters, symbols, `WeakMap`s, functions in
+`Map`s, files that don't import `typegpu`, and TypeGPU calling staged functions back while it resolves shaders. The
+pruned runtime also got passes that hold pipelines, `patch()`, `clear()`, `copyFrom()` and indirect draws.
+
+What stops the others:
+
+| Where | Why |
+| --- | --- |
+| passes, lines, trails, particles, lighting | `passes.create` reads formats and sample counts from `screen.textures`, which are made again when the canvas resizes. `screen.specs` has the same, known at build time. That isn't enough, as its options are read both by functions left for runtime and by the code that makes pipelines later |
+| table (2) | It counts tables within the definition, so the definition changes at runtime. Its parts hold GPU buffers next to state that changes |
+| machines | Reads `~parts` of a definition that runtime code may change |
+| sorter, given a count at runtime | The number of tiles is baked into the shader |
+| mesh pool | A texture made at runtime is a fixed binding of a pipeline |
+| environment | Makes a GPU function within a function left for runtime |
+| picker | Builds, but calls something at runtime that works only at build time |
+
+An object that is both read at build time and used by code left for runtime becomes a runtime object as a whole, since
+nothing says it won't change. That is behind most of the first two rows. Either the evaluator has to prove that a field
+never changes, or modules have to keep what pipelines are made of apart from what changes each frame.
+
+Functions of a library that need build time, such as `inject()`, throw when they are called at runtime, and there is one
+warning about them. Pipelines of the app that use them have to be made in the same staged function.
+
 ## Trying it out
 
 Fixtures are in `test/fixtures/runtime/`. `runBoth()` (`test/utils/runBoth.ts`) runs an app on full
@@ -183,3 +217,4 @@ What seems reasonable to promise to other hosts:
     node packages/typegpu-prune/exploration/adversarial/run.ts [filter] [--shard 1/2]
     node packages/typegpu-prune/exploration/host/compare.ts
     node packages/typegpu-prune/exploration/host/adversarial.ts [filter] [--shard 1/2]
+- `exploration/kit/run.ts`: uses of `@typegpu/kit`, staged. `all.sh` runs them in three processes, and `shaders.sh` shows how the shaders of one differ.
