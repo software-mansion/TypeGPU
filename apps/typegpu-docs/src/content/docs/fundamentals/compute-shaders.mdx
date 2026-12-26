@@ -125,7 +125,15 @@ This time, the shader callback receives two indices. The `x` argument selects th
 
 The dispatch uses the same shape, only now we provide two counts instead of one:
 
-```ts
+```ts twoslash
+import { tgpu } from 'typegpu';
+const root = await tgpu.init();
+const WIDTH = 16;
+const HEIGHT = 16;
+const program = root.createGuardedComputePipeline((x, y) => {
+  'use gpu';
+});
+// ---cut---
 const dispatchWidth = Math.floor(Math.random() * WIDTH) + 1;
 const dispatchHeight = Math.floor(Math.random() * HEIGHT) + 1;
 

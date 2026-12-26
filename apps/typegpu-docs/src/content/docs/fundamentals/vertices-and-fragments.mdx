@@ -96,7 +96,11 @@ This will make the pipeline draw a point for each position returned from the ver
 When dispatching the pipeline later, we'll specify how many vertices to draw.
 The GPU runs this function once per vertex, with `$vertexIndex` going from `0` up to `count - 1`.
 
-   ```ts
+   ```ts twoslash
+   import { tgpu, d } from 'typegpu';
+   const root = await tgpu.init();
+   const pipeline = root.createRenderPipeline({
+   // ---cut---
    vertex: ({ $vertexIndex: vid }) => {
      'use gpu';
 
@@ -108,6 +112,9 @@ The GPU runs this function once per vertex, with `$vertexIndex` going from `0` u
 
      return { $position: d.vec4f(positions[vid], 0, 1) };
    },
+   // ---cut-after---
+   fragment: () => d.vec4f(),
+   });
    ```
 
    The returned position is a 4-dimensional vector in **clip space**: X goes from `-1` on the left to `1` on the right, and Y goes from `-1` on the bottom to `1` on the top. 
@@ -120,31 +127,51 @@ The GPU runs this function once per vertex, with `$vertexIndex` going from `0` u
 For `'point-list'` topology, that's exactly once per returned vertex.
 This particular fragment function always returns red.
 
-   ```ts
-     fragment: () => {
-       'use gpu';
-       return d.vec4f(1, 0, 0, 1);
-     },
+   ```ts twoslash
+   import { tgpu, d } from 'typegpu';
+   const root = await tgpu.init();
+   const pipeline = root.createRenderPipeline({
+   vertex: () => ({ $position: d.vec4f() }),
+   // ---cut---
+   fragment: () => {
+     'use gpu';
+     return d.vec4f(1, 0, 0, 1);
+   },
+   // ---cut-after---
+   });
    ```
 
 5. **Query the canvas.** This example assumes your page has a `<canvas>` element.
 
-   ```ts
+   ```ts twoslash
    const canvas = document.querySelector('canvas') as HTMLCanvasElement;
    ```
 
 6. **Call `root.configureContext`**. This will create and configure a context for the provided canvas.
 This context can be then used to render onto the canvas.
 
-   ```ts
+   ```ts twoslash
+   import { tgpu } from 'typegpu';
+   const root = await tgpu.init();
+   const canvas = document.querySelector('canvas') as HTMLCanvasElement;
+   // ---cut---
    const context = root.configureContext({ canvas });
    ```
 
 7. **Dispatch the pipeline** by providing a color attachment and calling `.draw(count)`, where `count` is the number of vertices to draw.
 The color attachment specifies the draw target, plus optional props like `clearValue` and `loadOp`.
 
-   ```ts
-    pipeline.withColorAttachment({ view: context }).draw(3);
+   ```ts twoslash
+   import { tgpu, d } from 'typegpu';
+   const root = await tgpu.init();
+   const canvas = document.querySelector('canvas') as HTMLCanvasElement;
+   const context = root.configureContext({ canvas });
+   const pipeline = root.createRenderPipeline({
+     vertex: () => ({ $position: d.vec4f() }),
+     fragment: () => d.vec4f(),
+   });
+   // ---cut---
+   pipeline.withColorAttachment({ view: context }).draw(3);
    ```
 </Steps>
 

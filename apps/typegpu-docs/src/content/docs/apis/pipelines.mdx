@@ -219,7 +219,17 @@ console.log(await waterLevelMutable.read());
 `TgpuGuardedComputePipeline` provides getters for the underlying pipeline and the size buffer.
 Those might be useful for `tgpu.resolve`, since you cannot resolve a guarded pipeline directly.
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+const bindGroupLayout = tgpu.bindGroupLayout({ size: { uniform: d.vec2u } });
+const bindGroup1 = root.createBindGroup(bindGroupLayout, {
+  size: root.createBuffer(d.vec2u).$usage('uniform'),
+});
+const doubleUpPipeline = root.createGuardedComputePipeline((x) => {
+  'use gpu';
+});
+// ---cut---
 const innerPipeline = doubleUpPipeline.with(bindGroup1).pipeline;
 tgpu.resolve([innerPipeline]);
 ```
@@ -289,7 +299,21 @@ pipeline.dispatchWorkgroups(1);
 
 ## Execution
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+const context = root.configureContext({ canvas: document.querySelector('canvas')! });
+const renderPipeline = root.createRenderPipeline({
+  vertex: () => ({ $position: d.vec4f() }),
+  fragment: () => d.vec4f(),
+});
+const computePipeline = root.createComputePipeline({
+  compute: tgpu.computeFn({ workgroupSize: [1] })``,
+});
+const guardedComputePipeline = root.createGuardedComputePipeline((x) => {
+  'use gpu';
+});
+// ---cut---
 renderPipeline
   .withColorAttachment({ view: context })
   .draw(3);
@@ -306,7 +330,15 @@ The attachments are specified in the same way as in the WebGPU API (but accept b
 
 For convenience, you can pass the canvas context directly as `view`, instead of calling `context.getCurrentTexture().createView()`.
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+const context = root.configureContext({ canvas: document.querySelector('canvas')! });
+const renderPipeline = root.createRenderPipeline({
+  vertex: () => ({ $position: d.vec4f() }),
+  fragment: () => d.vec4f(),
+});
+// ---cut---
 renderPipeline
   .withColorAttachment({ view: context })
   .draw(3);
@@ -314,7 +346,30 @@ renderPipeline
 
 Similarly, when using `withDepthStencil` it is necessary to pass in a depth stencil attachment, via the `withDepthStencilAttachment` method.
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+const context = root.configureContext({ canvas: document.querySelector('canvas')! });
+const renderPipeline = root.createRenderPipeline({
+  vertex: () => ({ $position: d.vec4f() }),
+  fragment: () => ({ color: d.vec4f(), shadow: d.vec4f() }),
+  depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+  multisample: { count: 4 },
+});
+const createView = (format: GPUTextureFormat) =>
+  root.device
+    .createTexture({
+      size: [256, 256],
+      format,
+      sampleCount: 4,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT,
+    })
+    .createView();
+const msaaTextureView = createView('rgba8unorm');
+const shadowTextureView = createView('rgba8unorm');
+const depthTextureView = createView('depth24plus');
+const vertexCount = 3;
+// ---cut---
 renderPipeline
   .withColorAttachment({
     color: {
@@ -739,7 +794,20 @@ Whenever something is not covered by the typed API, the underlying WebGPU resour
 Raw `GPUCommandEncoder`s and pass encoders can also be passed to `pipeline.with(...)` directly, or wrapped with `root.createCommandEncoder(gpuEncoder)`, `root.createRenderPass(gpuPass)`, or `root.createComputePass(gpuPass)`.
 The same limitations apply, since TypeGPU cannot know when they are submitted, nor what state has been set on them.
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+const pipeline = root.createRenderPipeline({
+  vertex: () => ({ $position: d.vec4f() }),
+  fragment: () => d.vec4f(),
+});
+const targetView = root
+  .createTexture({ size: [256, 256], format: 'rgba8unorm' })
+  .$usage('render')
+  .createView('render');
+const gpuEncoder = root.device.createCommandEncoder();
+const gpuPass = gpuEncoder.beginRenderPass({ colorAttachments: [] });
+// ---cut---
 const encoder = root.createCommandEncoder(gpuEncoder);
 const pass = encoder.beginRenderPass({ colorAttachments: [{ view: targetView }] });
 pipeline.with(pass).draw(3);

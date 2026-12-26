@@ -188,7 +188,10 @@ For render bundles, replace `beginRenderBundleEncoder(descriptor, callback)` wit
 
 `root.createUniform(...)`, `root.createReadonly(...)`, `root.createMutable(...)` and `buffer.as(...)` now return the same kind of object, called a buffer binding. As a result, bindings can be passed directly to matching bind group entries.
 
-```ts
+```ts twoslash
+import { tgpu, d } from 'typegpu';
+const root = await tgpu.init();
+// ---cut---
 const size = root.createUniform(d.vec2u, d.vec2u(800, 600));
 const layout = tgpu.bindGroupLayout({
   size: { uniform: d.vec2u },
@@ -234,7 +237,11 @@ useFrame(({ elapsedSeconds }) => {
 
 If you want to keep frame callbacks on the RN thread, opt out for that subtree instead:
 
-```tsx
+```tsx twoslash
+import React from 'react';
+import { Root } from '@typegpu/react';
+declare const App: () => React.ReactNode;
+// ---cut---
 <Root disableWorklets>
   <App />
 </Root>

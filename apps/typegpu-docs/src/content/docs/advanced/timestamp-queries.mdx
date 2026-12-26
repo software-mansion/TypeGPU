@@ -159,7 +159,11 @@ The `querySet.available` property returns `true` once the last resolve has compl
 
 `querySet.resolve(encoder)` records the resolve into a [command encoder](/TypeGPU/apis/pipelines/#command-encoders-and-passes) instead of submitting it on its own, so it lands in the same command buffer as the passes it measures. Submit the encoder before calling `read()`:
 
-```ts
+```ts twoslash
+import { tgpu } from 'typegpu';
+const root = await tgpu.init();
+const querySet = root.createQuerySet('timestamp', 2);
+// ---cut---
 const encoder = root.createCommandEncoder();
 // ...passes that write timestamps...
 querySet.resolve(encoder);

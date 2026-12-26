@@ -57,7 +57,13 @@ And that's it! You just ran your first GPU program from JavaScript. Of course, i
 
 3. **Dispatch threads**, or a single thread in this case. This tells TypeGPU to compile the program, attach any resources (there are none here), and submit the work to the GPU:
 
-   ```ts
+   ```ts twoslash
+   import { tgpu } from 'typegpu';
+   const root = await tgpu.init();
+   const program = root.createGuardedComputePipeline(() => {
+     'use gpu';
+   });
+   // ---cut---
    program.dispatchThreads();
    ```
 

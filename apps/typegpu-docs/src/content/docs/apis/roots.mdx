@@ -89,7 +89,10 @@ Additionally, it releases internal resource caches,
 so it is still worth calling `root.destroy()` on a root created via `tgpu.initFromDevice()`
 if the device outlives the root.
 
-```ts
+```ts twoslash
+import { tgpu } from 'typegpu';
+const root = await tgpu.init();
+// ---cut---
 root.destroy();
 ```
 
@@ -215,7 +218,10 @@ function getOrInitRoot(device: GPUDevice): TgpuRoot {
 If you reuse the same `getOrInitRoot` function across code that has to create resources, the root will be shared
 across them.
 
-```ts
+```ts twoslash
+import type { TgpuRoot } from 'typegpu';
+declare function getOrInitRoot(device: GPUDevice): TgpuRoot;
+// ---cut---
 class GameObject {
   constructor(device: GPUDevice) {
     const root = getOrInitRoot(device);

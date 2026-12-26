@@ -269,7 +269,9 @@ If you'd like to handle these cases yourself, you can use `useRootOrError` or
 
 ### useConfigureContext
 
-```ts
+```ts twoslash
+import { useConfigureContext } from '@typegpu/react';
+// ---cut---
 const { ref, ctxRef } = useConfigureContext({ /* options */ });
 ```
 
@@ -340,7 +342,11 @@ latest values of each declaration in the React component.
 
 ### useUniform
 
-```ts
+```ts twoslash
+import { d } from 'typegpu';
+import { useUniform } from '@typegpu/react';
+const schema = d.f32;
+// ---cut---
 const foo = useUniform(schema, { /* options */ });
 ```
 
@@ -369,7 +375,11 @@ const updateTime = useCallback((value: number) => {
 
 ### useMutable
 
-```ts
+```ts twoslash
+import { d } from 'typegpu';
+import { useMutable } from '@typegpu/react';
+const schema = d.f32;
+// ---cut---
 const foo = useMutable(schema, { /* options */ });
 ```
 
@@ -410,7 +420,11 @@ const increment = useEffectEvent(async (value: number) => {
 
 ### useReadonly
 
-```ts
+```ts twoslash
+import { d } from 'typegpu';
+import { useReadonly } from '@typegpu/react';
+const schema = d.f32;
+// ---cut---
 const foo = useReadonly(schema, { /* options */ });
 ```
 
@@ -421,7 +435,12 @@ const foo = useReadonly(schema, { /* options */ });
 
 ### useMirroredUniform
 
-```ts
+```ts twoslash
+import { d } from 'typegpu';
+import { useMirroredUniform } from '@typegpu/react';
+const schema = d.f32;
+const valueToMirror = 1;
+// ---cut---
 const foo = useMirroredUniform(schema, valueToMirror);
 ```
 
@@ -449,7 +468,11 @@ const primaryColor = useMirroredUniform(d.vec3f, d.vec3f(...theme.primaryColor))
 
 ## useBindGroup
 
-```ts
+```ts twoslash
+import { tgpu } from 'typegpu';
+import { useBindGroup } from '@typegpu/react';
+const layout = tgpu.bindGroupLayout({});
+// ---cut---
 const group = useBindGroup(layout, { /* entries */ });
 ```
 
