@@ -1,10 +1,15 @@
-import { buildReader, buildWriter, deserializeDataSchema } from 'typegpu/~internal';
+/**
+ * Prints an artifact as the TypeGPU calls that recreate it, with shaders as WGSL.
+ * `EMITTED_IMPORTS` in transform.ts imports what they refer to (`__d`, `__tgpu`, ...).
+ */
+
 import type {
-  ArrayCodecArtifact,
   Artifact,
-  ComputePipelineArtifact,
+  BindGroupArtifact,
+  BufferArtifact,
+  GroupArtifact,
+  LayoutArtifact,
   RenderPipelineArtifact,
-  ScalarKind,
   SchemaArtifact,
   SurfaceNode,
 } from '../artifact.ts';
@@ -15,107 +20,262 @@ export interface EmitOptions {
   async: boolean;
 }
 
-function literal(value: unknown): string {
-  return value === undefined ? 'undefined' : JSON.stringify(value);
-}
+const BUFFER_USAGES = { index: 0x10, vertex: 0x20, uniform: 0x40, storage: 0x80, indirect: 0x100 };
+const COPY_SRC_DST = 0x4 | 0x8;
+const SHADER_STAGES = { vertex: 0x1, fragment: 0x2, compute: 0x4 };
 
-const SCALARS: readonly string[] = ['f32', 'f16', 'u32', 'i32'] satisfies ScalarKind[];
+const json = (value: unknown) => JSON.stringify(value);
+/** `texture_storage_2d` to `textureStorage2d`, as schemas and builtins are named in `d` */
+const camelCase = (name: string) => name.replace(/_(.)/g, (_, char: string) => char.toUpperCase());
+const named = (expr: string, name: string | undefined) =>
+  name === undefined ? expr : `${expr}.$name(${json(name)})`;
+const record = (entries: [string, string][]) =>
+  `{ ${entries.map(([key, value]) => `${json(key)}: ${value}`).join(', ')} }`;
+const namesOf = (flags: Record<string, number>, value: number) =>
+  Object.keys(flags).filter((name) => value & (flags[name] as number));
 
-function isScalarKind(key: string): key is ScalarKind {
-  return SCALARS.includes(key);
-}
+/** `items` as an array, with holes for groups no shader uses, as TypeGPU has them */
+const sparseArray = (items: (string | null)[]) => `[${items.map((item) => item ?? '').join(', ')}]`;
 
-function isScalarElement(described: SchemaArtifact): boolean {
-  return described.type === 'd' && isScalarKind(described.key);
-}
+class Emitter {
+  readonly #artifact: Artifact;
+  readonly #lines: string[] = [];
+  /** Variables of schemas, by the expression that makes them */
+  readonly #schemas = new Map<string, string>();
 
-function codec(described: SchemaArtifact): string {
-  // Texture schemas carry what creating a view of them needs
-  if (described.type === 'sampled-texture' || described.type === 'storage-texture') {
-    const format = described.type === 'storage-texture' ? described.format : undefined;
-    return `{ size: 0, align: 0, dimension: ${JSON.stringify(described.dimension)}${
-      format !== undefined ? `, format: ${JSON.stringify(format)}` : ''
-    } }`;
+  constructor(artifact: Artifact) {
+    this.#artifact = artifact;
   }
-  // Runtime-sized arrays are data, each length read and written per element by the runtime
-  if ((described.type === 'array' || described.type === 'disarray') && described.count === 0) {
-    const element = described.element as SchemaArtifact;
-    const elementCodec = isScalarElement(element)
-      ? JSON.stringify((element as { key: string }).key)
-      : codec(element);
-    return `{ size: 0, align: ${described.align}, runtimeArray: { element: ${elementCodec}, stride: ${described.stride ?? 0} } }`;
+
+  emit({ async }: EmitOptions): string {
+    const art = this.#artifact;
+    const shaders = packShaders(art.shaders);
+    if (Array.isArray(shaders)) {
+      shaders.forEach((code, id) => this.#const(`shader${id}`, json(code)));
+    } else {
+      this.#const('chunks', json(shaders.chunks));
+      shaders.shaders.forEach((ids, id) =>
+        this.#const(`shader${id}`, `${json(ids)}.map((id) => chunks[id]).join('')`),
+      );
+    }
+    art.layouts.forEach((layout, id) => this.#const(`layout${id}`, this.#layout(layout)));
+    art.vertexLayouts.forEach(({ schema, packed, stepMode, name }, id) => {
+      const array = `__d.${packed ? 'disarrayOf' : 'arrayOf'}(${this.#schema(schema)})`;
+      this.#const(
+        `vertexLayout${id}`,
+        named(`__tgpu.vertexLayout(${array}, ${json(stepMode)})`, name),
+      );
+    });
+    art.buffers.forEach((buffer, id) => this.#const(`buffer${id}`, this.#buffer(buffer)));
+    art.samplers.forEach(({ label, ...props }, id) => {
+      const create = props.compare === undefined ? 'createSampler' : 'createComparisonSampler';
+      const name = label === '<unnamed>' ? undefined : label;
+      this.#const(`sampler${id}`, named(`root.${create}(${json(props)})`, name));
+    });
+    art.bindGroups.forEach((group, id) => this.#const(`bindGroup${id}`, this.#bindGroup(group)));
+    art.computePipelines.forEach(({ shader, groups, name }, id) =>
+      this.#const(
+        `computePipeline${id}`,
+        named(
+          `__computePipeline(root, { code: shader${shader}, bindGroupLayouts: ${this.#layouts(groups)} })`,
+          name,
+        ) + this.#bound(groups),
+      ),
+    );
+    art.guardedPipelines.forEach(({ pipeline, sizeBuffer, workgroupSize }, id) =>
+      this.#const(
+        `guardedPipeline${id}`,
+        `__guardedPipeline(root, computePipeline${pipeline}, buffer${sizeBuffer}.as('uniform'), ${json(workgroupSize)})`,
+      ),
+    );
+    art.renderPipelines.forEach((pipeline, id) =>
+      this.#const(`renderPipeline${id}`, this.#renderPipeline(pipeline)),
+    );
+    const result = this.#surface(art.surface, 'result');
+    return `${async ? 'async ' : ''}(root) => {\n${this.#lines.join('\n')}\nreturn ${result};\n}`;
   }
-  // Fixed-size arrays of scalars are data, read and written by the runtime's array codec
-  if (
-    described.type === 'array' &&
-    described.count > 0 &&
-    described.element.type === 'd' &&
-    isScalarKind(described.element.key)
-  ) {
-    const array: ArrayCodecArtifact['array'] = {
-      element: described.element.key,
-      count: described.count,
-      stride: described.stride ?? 0,
+
+  #const(name: string, expr: string): string {
+    this.#lines.push(`const ${name} = ${expr};`);
+    return name;
+  }
+
+  #schema(id: number): string {
+    return this.#describedSchema(this.#artifact.schemas[id] as SchemaArtifact);
+  }
+
+  #describedSchema(schema: SchemaArtifact): string {
+    if (schema.type === 'd') {
+      return `__d.${schema.key}`;
+    }
+    const expr = this.#schemaCall(schema);
+    let name = this.#schemas.get(expr);
+    if (name === undefined) {
+      name = this.#const(`schema${this.#schemas.size}`, expr);
+      this.#schemas.set(expr, name);
+    }
+    return name;
+  }
+
+  #schemaCall(schema: Exclude<SchemaArtifact, { type: 'd' }>): string {
+    switch (schema.type) {
+      case 'struct':
+      case 'unstruct': {
+        const props = schema.props.map(([key, prop]): [string, string] => [
+          key,
+          this.#describedSchema(prop),
+        ]);
+        return named(`__d.${schema.type}(${record(props)})`, schema.name);
+      }
+      case 'array':
+      case 'disarray':
+        return `__d.${schema.type}Of(${this.#describedSchema(schema.element)}, ${schema.count})`;
+      case 'atomic':
+        return `__d.atomic(${this.#describedSchema(schema.inner)})`;
+      case 'buffer':
+        return `__d.buffer(${schema.byteSize})`;
+      case 'decorated':
+        return schema.attribs.reduceRight((inner, attrib) => {
+          if (attrib.type === 'builtin') {
+            return `__d.builtin.${camelCase(attrib.value)}`;
+          }
+          return attrib.type === 'invariant'
+            ? `__d.invariant(${inner})`
+            : `__d.${attrib.type}(${json(attrib.value)}, ${inner})`;
+        }, this.#describedSchema(schema.inner));
+      case 'sampled-texture':
+        return `__d.${camelCase(schema.kind)}(${
+          schema.kind.startsWith('texture_depth') ? '' : this.#describedSchema(schema.sampleType)
+        })`;
+      case 'storage-texture':
+        return `__d.${camelCase(schema.kind)}(${json(schema.format)}, ${json(schema.access)})`;
+      case 'external-texture':
+        return '__d.textureExternal()';
+    }
+  }
+
+  #layout({ keys, entries, schemas, index, name }: LayoutArtifact): string {
+    const props = keys.map((key, binding): [string, string] => {
+      const entry = entries.find((entry) => entry.binding === binding);
+      if (!entry) {
+        return [key ?? `_${binding}`, 'null'];
+      }
+      if (key === null) {
+        throw new PrecompileError(
+          "Bind group layouts created on the raw device can't be precompiled. Create them with tgpu.bindGroupLayout().",
+        );
+      }
+      const schemaId = schemas?.[binding];
+      const schema = typeof schemaId === 'number' ? this.#schema(schemaId) : '';
+      return [
+        key,
+        record([
+          ...layoutEntry(entry, schema),
+          ['visibility', json(namesOf(SHADER_STAGES, entry.visibility))],
+        ]),
+      ];
+    });
+    const layout = named(`__tgpu.bindGroupLayout(${record(props)})`, name);
+    return index === undefined ? layout : `${layout}.$idx(${index})`;
+  }
+
+  #buffer({ codec, size, usage, bytes, name }: BufferArtifact): string {
+    // Buffers created on the raw device have no schema
+    const schema = codec === undefined ? `__d.arrayOf(__d.u32, ${size / 4})` : this.#schema(codec);
+    // Without the padding that makes the size of GPU buffers a multiple of 4
+    const contentSize = (codec !== undefined && this.#artifact.schemas[codec]?.size) || size;
+    const initial =
+      bytes === undefined
+        ? ''
+        : `, (buffer) => buffer.write(Uint8Array.from(atob(${json(btoa(atob(bytes).slice(0, contentSize)))}), (char) => char.charCodeAt(0)))`;
+
+    const usages = namesOf(BUFFER_USAGES, usage);
+    const known = usages.reduce(
+      (flags, name) => flags | BUFFER_USAGES[name as keyof typeof BUFFER_USAGES],
+      COPY_SRC_DST,
+    );
+    return named(
+      [
+        `root.createBuffer(${schema}${initial})`,
+        usages.length > 0 ? `.$usage(${usages.map(json).join(', ')})` : '',
+        usage & ~known ? `.$addFlags(${usage & ~known})` : '',
+      ].join(''),
+      name,
+    );
+  }
+
+  #bindGroup({ layout, entries }: BindGroupArtifact): string {
+    const { keys } = this.#artifact.layouts[layout] as LayoutArtifact;
+    const props = entries.flatMap((ref, binding): [string, string][] => {
+      if (!ref) {
+        return [];
+      }
+      if ('buffer' in ref && (ref.offset !== undefined || ref.size !== undefined)) {
+        throw new PrecompileError("Bind groups of a part of a buffer can't be precompiled yet.");
+      }
+      const resource = 'buffer' in ref ? `buffer${ref.buffer}` : `sampler${ref.sampler}`;
+      return [[keys[binding] as string, resource]];
+    });
+    return `root.createBindGroup(layout${layout}, ${record(props)})`;
+  }
+
+  #layouts(groups: (GroupArtifact | null)[]): string {
+    return sparseArray(groups.map((group) => group && `layout${group.layout}`));
+  }
+
+  /** Binds the bind groups that are already known */
+  #bound(groups: (GroupArtifact | null)[]): string {
+    return groups
+      .filter((group) => group?.bindGroup !== undefined)
+      .map((group) => `.with(layout${group?.layout}, bindGroup${group?.bindGroup})`)
+      .join('');
+  }
+
+  #renderPipeline(pipeline: RenderPipelineArtifact): string {
+    const { shader, groups, vertexSlots, vertexBuffers, targetKeys, name } = pipeline;
+    const { vertex, fragment, primitive, depthStencil, multisample } = pipeline.descriptor;
+    const targets =
+      fragment &&
+      [...fragment.targets].map(
+        (target, idx) => target && { key: targetKeys?.[idx] ?? undefined, target },
+      );
+    const states = Object.entries({ targets, primitive, depthStencil, multisample })
+      .filter(([, state]) => state !== undefined)
+      .map(([key, state]): [string, string] => [key, json(state)]);
+    const resolved = record([
+      ['code', `shader${shader}`],
+      ['bindGroupLayouts', this.#layouts(groups)],
+      ['vertexLayouts', `[${vertexSlots.map((id) => `vertexLayout${id}`).join(', ')}]`],
+      ['vertexBuffers', json(vertex.buffers ?? [])],
+      ...states,
+    ]);
+    const bound = vertexBuffers.map(
+      ([layout, buffer]) => `.with(vertexLayout${layout}, buffer${buffer})`,
+    );
+    return [named(`__renderPipeline(root, ${resolved})`, name), this.#bound(groups), ...bound].join(
+      '',
+    );
+  }
+
+  #surface(node: SurfaceNode, path: string): string {
+    const { computePipelines, guardedPipelines, renderPipelines, schemas } = this.#artifact;
+    const rejectImmediate = (pipeline: { immediate?: unknown } | undefined) => {
+      if (pipeline?.immediate) {
+        throw new PrecompileError(`${path}: immediates are not supported yet.`);
+      }
     };
-    return `{ size: ${described.size}, align: ${described.align}, array: { element: ${JSON.stringify(array.element)}, count: ${array.count}, stride: ${array.stride} } }`;
-  }
-  const schema = deserializeDataSchema(described);
-  let write = 'undefined';
-  let read = 'undefined';
-  try {
-    const full = buildWriter(schema, 'offset', 'value', 0, false);
-    const partial = buildWriter(schema, 'offset', 'value', 0, true);
-    write = `function (output, offset, value, littleEndian = true, endOffset = output.byteLength) {\nif (offset > 0 || endOffset < output.byteLength) {\n${partial}} else {\n${full}}\n}`;
-  } catch {
-    // Not every schema can be written by a generated writer (e.g. runtime-sized arrays)
-  }
-  try {
-    read = `function (input, offset, littleEndian = true) {\nreturn ${buildReader(schema, 'offset')};\n}`;
-  } catch {
-    // Same as above
-  }
-  return `{ size: ${described.size}, align: ${described.align}, write: ${write}, read: ${read} }`;
-}
-
-function runtimePipeline({
-  immediate: _immediate,
-  logs: _logs,
-  targetKeys: _targetKeys,
-  ...rest
-}: ComputePipelineArtifact & Partial<RenderPipelineArtifact>): object {
-  return rest;
-}
-
-export function emit(artifact: Artifact, options: EmitOptions): string {
-  const codecIds = new Map<number, number>();
-  const codecOf = (schema: number) => {
-    let id = codecIds.get(schema);
-    if (id === undefined) {
-      id = codecIds.size;
-      codecIds.set(schema, id);
-    }
-    return id;
-  };
-  const buffers = artifact.buffers.map((buffer) =>
-    buffer.codec === undefined ? buffer : { ...buffer, codec: codecOf(buffer.codec) },
-  );
-
-  const rejectImmediate = (pipeline: { immediate?: unknown } | undefined, path: string) => {
-    if (pipeline?.immediate) {
-      throw new PrecompileError(`${path}: immediates are not supported yet.`);
-    }
-  };
-
-  const expression = (node: SurfaceNode, path: string): string => {
     switch (node.kind) {
       case 'object':
-        return `{ ${Object.entries(node.entries)
-          .map(([key, item]) => `${JSON.stringify(key)}: ${expression(item, `${path}.${key}`)}`)
-          .join(', ')} }`;
+        return record(
+          Object.entries(node.entries).map(([key, item]) => [
+            key,
+            this.#surface(item, `${path}.${key}`),
+          ]),
+        );
       case 'array':
-        return `[${node.items.map((item, idx) => expression(item, `${path}[${idx}]`)).join(', ')}]`;
+        return `[${node.items.map((item, idx) => this.#surface(item, `${path}[${idx}]`)).join(', ')}]`;
       case 'value':
-        return literal(node.value);
+        return json(node.value);
       case 'number':
         return node.value;
       case 'undefined':
@@ -123,51 +283,51 @@ export function emit(artifact: Artifact, options: EmitOptions): string {
       case 'bigint':
         return `${node.value}n`;
       case 'typedArray':
-        return `new ${node.type}(${JSON.stringify(node.values)})`;
+        return `new ${node.type}(${json(node.values)})`;
       case 'schema':
-        return `c.codec(${codecOf(node.id)})`;
-      case 'arrayOf':
-        return `c.arrayOf(${codecOf(node.id)})`;
+        return this.#schema(node.id);
+      case 'arrayOf': {
+        const array = schemas[node.id] as Extract<SchemaArtifact, { type: 'array' | 'disarray' }>;
+        return `__d.${array.type}Of(${this.#describedSchema(array.element)})`;
+      }
       case 'buffer':
-        return `c.buffer(${node.id})`;
-      case 'sampler':
-        return `c.sampler(${node.id})`;
-      case 'layout':
-        return `c.layout(${node.id})`;
-      case 'bindGroup':
-        return `c.bindGroup(${node.id})`;
-      case 'vertexLayout':
-        return `c.vertexLayout(${node.id})`;
+        return node.as ? `buffer${node.id}.as(${json(node.as)})` : `buffer${node.id}`;
       case 'computePipeline':
-        rejectImmediate(artifact.computePipelines[node.id], path);
-        return `c.compute(${node.id})`;
+        rejectImmediate(computePipelines[node.id]);
+        break;
       case 'guardedPipeline':
-        rejectImmediate(
-          artifact.computePipelines[artifact.guardedPipelines[node.id]?.pipeline ?? -1],
-          path,
-        );
-        return `c.guarded(${node.id})`;
+        rejectImmediate(computePipelines[guardedPipelines[node.id]?.pipeline ?? -1]);
+        break;
       case 'renderPipeline':
-        rejectImmediate(artifact.renderPipelines[node.id], path);
-        return `c.render(${node.id})`;
+        rejectImmediate(renderPipelines[node.id]);
+        break;
     }
-  };
-  const value = expression(artifact.surface, 'result');
+    return `${node.kind}${node.id}`;
+  }
+}
 
-  const codecs = [...codecIds.keys()].map((id) => codec(artifact.schemas[id] as SchemaArtifact));
-  const tables = `{
-  codecs: [${codecs.join(',\n')}],
-  shaders: ${JSON.stringify(packShaders(artifact.shaders))},
-  buffers: ${JSON.stringify(buffers)},
-  samplers: ${JSON.stringify(artifact.samplers)},
-  layouts: ${JSON.stringify(artifact.layouts.map(({ keys, entries }) => ({ keys, entries })))},
-  bindGroups: ${JSON.stringify(artifact.bindGroups)},
-  vertexLayouts: ${JSON.stringify(
-    artifact.vertexLayouts.map(({ arrayStride, stepMode }) => ({ arrayStride, stepMode })),
-  )},
-  computePipelines: ${JSON.stringify(artifact.computePipelines.map(runtimePipeline))},
-  guardedPipelines: ${JSON.stringify(artifact.guardedPipelines)},
-  renderPipelines: ${JSON.stringify(artifact.renderPipelines.map(runtimePipeline))},
-}`;
-  return `__tgpuPruneAttach(${tables}, (c) => (${value}), ${options.async})`;
+function layoutEntry(entry: GPUBindGroupLayoutEntry, schema: string): [string, string][] {
+  if (entry.buffer) {
+    const { type } = entry.buffer;
+    return type === 'uniform'
+      ? [['uniform', schema]]
+      : [
+          ['storage', schema],
+          ['access', json(type === 'storage' ? 'mutable' : 'readonly')],
+        ];
+  }
+  if (entry.sampler) {
+    return [['sampler', json(entry.sampler.type)]];
+  }
+  if (entry.texture) {
+    return [
+      ['texture', schema],
+      ['sampleType', json(entry.texture.sampleType)],
+    ];
+  }
+  return [[entry.storageTexture ? 'storageTexture' : 'externalTexture', schema]];
+}
+
+export function emit(artifact: Artifact, options: EmitOptions): string {
+  return new Emitter(artifact).emit(options);
 }

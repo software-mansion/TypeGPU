@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { packShaders } from '../src/compiler/shaderChunks.ts';
-import { shaderCode } from '../src/runtime/attach.ts';
 import { buildFixture } from './utils/build.ts';
 import { describeGpuWork } from './utils/compare.ts';
 import { installMockGpu } from './utils/mockGpu.ts';
 
 const unpack = (shaders: string[]) => {
   const packed = packShaders(shaders);
-  return shaders.map((_, id) => shaderCode(packed, id));
+  return Array.isArray(packed)
+    ? packed
+    : packed.shaders.map((ids) => ids.map((id) => packed.chunks[id]).join(''));
 };
 
 describe('packShaders', () => {
@@ -93,7 +94,7 @@ describe('shader variants', async () => {
   const pruned = await buildFixture('shaderVariants/index.ts', { precompile: true });
 
   it('emits shared declarations once', () => {
-    expect(pruned.code).toMatch(/shaders: \{\s*"chunks":/);
+    expect(pruned.code).toContain('chunks = [');
     expect(pruned.code.match(/fn noise\(/g)).toHaveLength(1);
   });
 

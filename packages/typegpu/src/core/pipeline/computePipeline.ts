@@ -3,7 +3,7 @@ import type { TgpuQuerySet } from '../querySet/querySet.ts';
 import { type ResolvedSnippet, snip } from '../../data/snippet.ts';
 import type { AnyWgslData } from '../../data/wgslTypes.ts';
 import { Void } from '../../data/wgslTypes.ts';
-import { resolve } from '../../resolutionCtx.ts';
+import { resolve, type ResolvedShader } from '../../resolutionCtx.ts';
 import type { TgpuNamable } from '../../shared/meta.ts';
 import { getName, PERF, setName } from '../../shared/meta.ts';
 import type { InferInput } from '../../shared/repr.ts';
@@ -43,7 +43,7 @@ import { wgslEnableExtensions, wgslEnableExtensionToFeatureName } from '../../wg
 import type { IORecord } from '../function/fnTypes.ts';
 import type { TgpuComputeFn } from '../function/tgpuComputeFn.ts';
 import { namespace } from '../resolve/namespace.ts';
-import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
+import type { ExperimentalTgpuRoot, TgpuRoot } from '../root/rootTypes.ts';
 import type { TgpuSlot } from '../slot/slotTypes.ts';
 
 import type { PrimitiveOffsetInfo } from '../../data/offsetUtils.ts';
@@ -177,6 +177,26 @@ export function INTERNAL_createComputePipeline(
   descriptor: TgpuComputePipeline.Descriptor,
 ) {
   return new TgpuComputePipelineImpl(new ComputePipelineCore(root, slotBindings, descriptor), {});
+}
+
+export interface ResolvedComputePipeline {
+  code: string;
+  bindGroupLayouts: TgpuBindGroupLayout[];
+}
+
+/** Creates a pipeline out of a shader resolved ahead of time, e.g. by `@typegpu/prune` at build time */
+export function INTERNAL_createResolvedComputePipeline(
+  root: TgpuRoot,
+  { code, bindGroupLayouts }: ResolvedComputePipeline,
+): TgpuComputePipeline {
+  const core = new ComputePipelineCore(root as ExperimentalTgpuRoot, [], undefined, {
+    code,
+    usedBindGroupLayouts: bindGroupLayouts,
+    catchall: undefined,
+    logResources: undefined,
+    usedImmediate: undefined,
+  });
+  return new TgpuComputePipelineImpl(core, {});
 }
 
 export function INTERNAL_restoreComputePipeline(
@@ -442,16 +462,19 @@ class ComputePipelineCore implements SelfResolvable {
 
   #slotBindings: [TgpuSlot<unknown>, unknown][];
   #descriptor: TgpuComputePipeline.Descriptor | undefined;
+  #resolved: ResolvedShader | undefined;
   #performanceCallbackQuerySet: TgpuQuerySet<'timestamp'> | undefined;
 
   constructor(
     root: ExperimentalTgpuRoot,
     slotBindings: [TgpuSlot<unknown>, unknown][],
     descriptor: TgpuComputePipeline.Descriptor | undefined,
+    resolved?: ResolvedShader,
   ) {
     this.root = root;
     this.#slotBindings = slotBindings;
     this.#descriptor = descriptor;
+    this.#resolved = resolved;
     this.#performanceTracker = PERF?.enabled
       ? new PerformanceTrackerImpl()
       : new NullPerformanceTracker();
@@ -562,15 +585,14 @@ class ComputePipelineCore implements SelfResolvable {
     return this.#memo as Memo;
   }
 
-  private resolveAndCreateShaderModule() {
-    const device = this.root.device;
+  #resolve(): ResolvedShader {
     const enableExtensions = wgslEnableExtensions.filter((extension) =>
       this.root.enabledFeatures.has(wgslEnableExtensionToFeatureName[extension]),
     );
 
     // Resolving code
     const ns = namespace({ names: this.root.nameRegistrySetting });
-    const resolutionResult = this.#performanceTracker.measureResolve(() =>
+    return this.#performanceTracker.measureResolve(() =>
       resolve(this, {
         namespace: ns,
         minify: this.root.minify,
@@ -581,6 +603,11 @@ class ComputePipelineCore implements SelfResolvable {
         root: this.root,
       }),
     );
+  }
+
+  private resolveAndCreateShaderModule() {
+    const device = this.root.device;
+    const resolutionResult = this.#resolved ?? this.#resolve();
     const { code, usedBindGroupLayouts, catchall, usedImmediate } = resolutionResult;
 
     if (catchall !== undefined) {

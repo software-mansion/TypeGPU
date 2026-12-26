@@ -1,6 +1,6 @@
 // Draws and dispatches batched with root.createCommandEncoder(), as an app written against TypeGPU does
 import { common, d, tgpu } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
 
 const gpu = precompile((root) => {
   const layout = tgpu.bindGroupLayout({ data: { storage: d.arrayOf(d.f32), access: 'mutable' } });
@@ -20,9 +20,9 @@ const gpu = precompile((root) => {
     double: root.createComputePipeline({ compute: double }),
     draw: root.createRenderPipeline({ vertex: common.fullScreenTriangle, fragment }),
   };
-})(await init());
+})(await tgpu.init());
 
-const root = await init();
+const root = await tgpu.init();
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const context = root.configureContext({ canvas, alphaMode: 'premultiplied' });
 const group = root.createBindGroup(gpu.layout, { data: gpu.data });

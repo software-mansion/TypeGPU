@@ -3,11 +3,11 @@
 > Work in progress.
 
 Write TypeGPU as usual, mark the parts to compile at build time with `precompile()`, and ship
-WGSL, layouts and generated buffer codecs instead of TypeGPU.
+WGSL instead of the code it is generated from.
 
 ```ts
 import { tgpu, d } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
 
 const sim = precompile((root) => {
   const Params = d.struct({ speed: d.f32 });
@@ -18,14 +18,29 @@ const sim = precompile((root) => {
   return { Params, params, render };
 });
 
-const root = await init();
+const root = await tgpu.init();
 const gpu = sim(root);
 gpu.params.write({ speed: 2 });
 ```
 
 - **In dev** (or without the plugin), the arrow runs at runtime on full TypeGPU.
-- **In a precompiling build**, the plugin evaluates the arrow in Node, replaces the call with the
-  result, and points `@typegpu/prune` imports at `@typegpu/prune/runtime`.
+- **In a precompiling build**, the plugin evaluates the arrow in Node, and replaces it with one that
+  recreates the same result by calling TypeGPU:
+
+```ts
+const sim = precompile((root) => {
+  const shader0 = '@group(0) @binding(0) var<uniform> params: Params; /* ... */';
+  const schema0 = d.struct({ speed: d.f32 }).$name('Params');
+  const layout0 = tgpu.bindGroupLayout({ 0: { uniform: schema0 } });
+  const buffer0 = root.createBuffer(schema0, /* ... */).$usage('uniform');
+  // ...
+  return { Params: schema0, params: buffer0.as('uniform'), render: renderPipeline0 };
+});
+```
+
+The arrow returns regular TypeGPU objects either way. Only pipelines are made in a special way:
+`createResolvedComputePipeline` and `createResolvedRenderPipeline` of `typegpu/~internal` take WGSL
+and the layouts it uses, and skip generating the shader.
 
 ## Rules for the arrow
 
@@ -42,25 +57,13 @@ gpu.params.write({ speed: 2 });
   without a count. Call them with a length at runtime, as in TypeGPU:
   `root.createBuffer(gpu.Particles(count))`. Functions of one parameter are tried as such arrays,
   and rejected unless they are one.
-- Textures are created at runtime, not in the arrow (see below).
+- Textures are created at runtime, not in the arrow.
 - `console.log` in shaders is compiled out.
 
-## At runtime
+## Bundle size
 
-The result is used the way TypeGPU is, on a smaller root. Next to buffers, bind groups and the
-returned pipelines, it creates textures:
-
-```ts
-const texture = root.createTexture({ size: [256, 256], format: 'rgba8unorm' }).$usage('storage', 'sampled');
-const group = root.createBindGroup(gpu.layout, {
-  output: texture.createView(gpu.Output), // a texture schema returned from the arrow
-  image: texture, // a view as the layout describes it
-});
-```
-
-`createView()` takes a returned texture schema or `'render'`, and textures and their views can be
-bound, attached to render passes and unwrapped. Raw `GPUTextureView`s can be bound too. Writing
-texels, mipmaps and copies aren't there yet, use `root.unwrap(texture)` and the device for those.
+TypeGPU itself is still in the bundle, including the parts that generate shaders, which precompiled
+pipelines never run. Making those possible to leave out is up to TypeGPU.
 
 ## Setup
 

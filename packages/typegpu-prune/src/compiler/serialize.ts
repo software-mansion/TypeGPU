@@ -1,6 +1,5 @@
 /**
- * Runs a `precompile()` arrow on a recording root and turns its result into JS code
- * for the pruned runtime. Bundled together with the user's arrow by the evaluator,
+ * Runs a `precompile()` arrow on a recording root and turns its result into TypeGPU calls. Bundled together with the user's arrow by the evaluator,
  * so that it shares the same `typegpu` instance.
  */
 
@@ -15,7 +14,7 @@ export interface SerializeOptions {
 }
 
 export interface SerializeResult {
-  /** An expression calling `__tgpuPruneAttach`, to replace the `precompile()` call with */
+  /** An arrow function that recreates the result, to replace the one given to `precompile()` with */
   code: string;
   warnings: string[];
 }

@@ -1,6 +1,6 @@
 // Pipelines created ahead of their first use, with initAsync()
 import { tgpu, d } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
 
 const kernels = precompile((root) => {
   const layout = tgpu.bindGroupLayout({ data: { storage: d.arrayOf(d.f32), access: 'mutable' } });
@@ -17,7 +17,7 @@ const kernels = precompile((root) => {
   };
 });
 
-const root = await init();
+const root = await tgpu.init();
 const gpu = kernels(root);
 await gpu.double.initAsync();
 // A second call shares the first one's creation

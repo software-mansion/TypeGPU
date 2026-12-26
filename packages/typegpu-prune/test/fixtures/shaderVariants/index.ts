@@ -1,6 +1,6 @@
 // Variants of one compute pipeline, differing only in the function plugged into a slot
 import { d, tgpu } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
 import { add, max, min, mul, noise } from './shared.ts';
 
 const gpu = precompile((root) => {
@@ -22,7 +22,7 @@ const gpu = precompile((root) => {
     min: root.with(opSlot, min).createComputePipeline({ compute: main }),
     max: root.with(opSlot, max).createComputePipeline({ compute: main }),
   };
-})(await init());
+})(await tgpu.init());
 
 for (const variant of [gpu.add, gpu.mul, gpu.min, gpu.max]) {
   variant.dispatchWorkgroups(1);

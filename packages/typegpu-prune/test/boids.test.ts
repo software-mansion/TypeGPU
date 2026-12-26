@@ -18,10 +18,11 @@ describe('boids example', async () => {
   const dev = await buildFixture('boids/index.ts', { precompile: false, minify: true });
   const pruned = await buildFixture('boids/index.ts', { precompile: true, minify: true });
 
-  it('leaves TypeGPU out of the pruned bundle', () => {
-    expect(dev.code).toContain('Resolution of the following tree failed');
-    expect(pruned.code).not.toContain('Resolution of the following tree failed');
-    expect(pruned.code.length).toBeLessThan(dev.code.length / 10);
+  it('ships shaders as WGSL, without the code they were generated from', () => {
+    expect(dev.code).not.toContain('fn getRotationFromVelocity(');
+    expect(pruned.code).toContain('fn getRotationFromVelocity(');
+    expect(dev.code).toContain('__TYPEGPU_META__');
+    expect(pruned.code.length).toBeLessThan(dev.code.length);
   });
 
   it('does the same GPU work in both builds', async () => {

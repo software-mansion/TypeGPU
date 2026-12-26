@@ -1,6 +1,6 @@
 /**
- * Finds `precompile()` calls in a module, evaluates them at build time,
- * and replaces them with code for the pruned runtime.
+ * Finds `precompile()` calls in a module, evaluates their arrows at build time,
+ * and replaces the arrows with ones that recreate their result out of WGSL.
  */
 
 import * as parser from '@babel/parser';
@@ -17,8 +17,15 @@ if (typeof (traverse as unknown as { default: typeof traverse }).default === 'fu
 }
 
 export const PACKAGE_NAME = '@typegpu/prune';
-export const RUNTIME_ENTRY = '@typegpu/prune/runtime';
-const ATTACH = '__tgpuPruneAttach';
+
+/** What the emitted code refers to, see emit.ts */
+const EMITTED_IMPORTS = `import { d as __d, tgpu as __tgpu } from 'typegpu';
+import {
+  createResolvedComputePipeline as __computePipeline,
+  createResolvedGuardedComputePipeline as __guardedPipeline,
+  createResolvedRenderPipeline as __renderPipeline,
+} from 'typegpu/~internal';
+`;
 
 export interface TransformOptions {
   typegpuOptions?: TypegpuOptions | undefined;
@@ -102,7 +109,8 @@ function isPrecompileCallee(path: NodePath<t.CallExpression>): boolean {
 }
 
 interface FoundCall {
-  node: t.CallExpression;
+  /** The arrow passed into `precompile()` */
+  node: t.ArrowFunctionExpression | t.FunctionExpression;
   moduleSource: string;
 }
 
@@ -192,12 +200,11 @@ function collectCall(path: NodePath<t.CallExpression>, code: string, filename: s
     `export const options = ${options ? `(${slice(options)})` : 'undefined'};`,
   ].join('\n');
 
-  return { node: path.node, moduleSource };
+  return { node: fn, moduleSource };
 }
 
 /**
- * Precompiles every `precompile()` call of a module. Also points imports of
- * `@typegpu/prune` at the pruned runtime. Returns `undefined` if nothing changed.
+ * Precompiles every `precompile()` call of a module. Returns `undefined` if there are none.
  */
 export async function transformPrecompile(
   code: string,
@@ -219,7 +226,6 @@ export async function transformPrecompile(
   });
 
   const calls: FoundCall[] = [];
-  const pruneImports: t.ImportDeclaration[] = [];
   const moduleBindings: Binding[] = [];
 
   traverse(ast, {
@@ -230,11 +236,6 @@ export async function transformPrecompile(
         }
       }
     },
-    ImportDeclaration(declPath) {
-      if (declPath.node.source.value === PACKAGE_NAME) {
-        pruneImports.push(declPath.node);
-      }
-    },
     CallExpression(callPath) {
       if (isPrecompileCallee(callPath)) {
         calls.push(collectCall(callPath, code, filename));
@@ -243,7 +244,7 @@ export async function transformPrecompile(
     },
   });
 
-  if (pruneImports.length === 0) {
+  if (calls.length === 0) {
     return undefined;
   }
 
@@ -270,8 +271,8 @@ export async function transformPrecompile(
     s.overwrite(call.node.start ?? 0, call.node.end ?? 0, result.code);
   }
 
-  // Imports only the precompiled arrows used are not needed anymore
-  const inCall = (node: t.Node) =>
+  // Imports only the original arrows used are not needed anymore
+  const inArrow = (node: t.Node) =>
     calls.some(
       (call) =>
         (node.start ?? 0) >= (call.node.start ?? 0) && (node.end ?? 0) <= (call.node.end ?? 0),
@@ -280,7 +281,7 @@ export async function transformPrecompile(
   for (const binding of moduleBindings) {
     if (
       binding.referencePaths.length > 0 &&
-      binding.referencePaths.every((ref) => inCall(ref.node))
+      binding.referencePaths.every((ref) => inArrow(ref.node))
     ) {
       unused.add(binding.path.node);
     }
@@ -291,16 +292,12 @@ export async function transformPrecompile(
       const decl = declPath.node;
       const kept = decl.specifiers.filter((spec) => !unused.has(spec));
       if (kept.length === decl.specifiers.length) {
-        if (decl.source.value === PACKAGE_NAME) {
-          s.overwrite(decl.source.start ?? 0, decl.source.end ?? 0, JSON.stringify(RUNTIME_ENTRY));
-        }
         return;
       }
       if (kept.length === 0) {
         s.remove(decl.start ?? 0, decl.end ?? 0);
         return;
       }
-      const source = decl.source.value === PACKAGE_NAME ? RUNTIME_ENTRY : decl.source.value;
       const specs = kept.map((spec) => code.slice(spec.start ?? 0, spec.end ?? 0));
       const defaults = kept.filter((spec) => !t.isImportSpecifier(spec));
       const named = specs.filter((_, idx) => t.isImportSpecifier(kept[idx]));
@@ -312,14 +309,12 @@ export async function transformPrecompile(
       s.overwrite(
         decl.start ?? 0,
         decl.end ?? 0,
-        `import ${typeOnly}${clauses.join(', ')} from ${JSON.stringify(source)};`,
+        `import ${typeOnly}${clauses.join(', ')} from ${JSON.stringify(decl.source.value)};`,
       );
     },
   });
 
-  if (calls.length > 0) {
-    s.prepend(`import { ${ATTACH} } from ${JSON.stringify(RUNTIME_ENTRY)};\n`);
-  }
+  s.prepend(EMITTED_IMPORTS);
 
   return {
     code: s.toString(),

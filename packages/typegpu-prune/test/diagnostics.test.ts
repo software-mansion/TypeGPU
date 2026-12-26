@@ -28,7 +28,7 @@ describe('precompile() diagnostics', () => {
       const COUNT = 16;
       export const gpu = precompile(() => ({ Data: d.arrayOf(d.f32, COUNT) }));
     `);
-    expect(result?.code).toContain('size: 64');
+    expect(result?.code).toContain('__d.arrayOf(__d.f32, 16)');
   });
 
   it('rejects functions that are not inline', async () => {
@@ -66,8 +66,8 @@ describe('precompile() diagnostics', () => {
       import { precompile } from '@typegpu/prune';
       export const gpu = precompile(() => ({ Data: d.arrayOf(d.f32), Packed: d.disarrayOf(d.vec3f) }));
     `);
-    expect(result?.code).toContain('c.arrayOf(0)');
-    expect(result?.code).toContain('c.arrayOf(1)');
+    expect(result?.code).toContain('"Data": __d.arrayOf(__d.f32)');
+    expect(result?.code).toContain('"Packed": __d.disarrayOf(__d.vec3f)');
   });
 
   it('rejects textures, which are created at runtime', async () => {
@@ -109,10 +109,10 @@ describe('precompile() diagnostics', () => {
       });
     `);
     const code = result?.code ?? '';
-    expect(code.match(/shaders: (\[.*\]),/)?.[1]).toMatch(/^\["[^"]*"\]$/);
+    expect(code.match(/const shader\d+ =/g)).toHaveLength(1);
     expect(code).toContain('{"format":"bgra8unorm"}');
     expect(code).toContain('{"format":"rgba8unorm"}');
-    expect(code).toContain('"bgra": c.render(0), "rgba": c.render(1)');
+    expect(code).toContain('"bgra": renderPipeline0, "rgba": renderPipeline1');
   });
 
   it('leaves the preferred canvas format of targets without one to the runtime', async () => {
@@ -134,8 +134,9 @@ describe('precompile() diagnostics', () => {
       });
     `);
     const code = result?.code ?? '';
-    expect(code).toContain('"targets":[{},{"format":"r8unorm"}]');
-    expect(code).toContain('"preferredFormatTargets":[0]');
+    expect(code).toContain(
+      '"targets": [{"key":"a","target":{}},{"key":"b","target":{"format":"r8unorm"}}]',
+    );
     expect(code).not.toContain('__typegpu_prune_preferred_canvas_format__');
   });
 
@@ -160,16 +161,23 @@ describe('precompile() diagnostics', () => {
         return { pipeline: root.createComputePipeline({ compute: main }) };
       });
     `);
-    expect(result?.code).toContain('shaders: ["@compute@workgroup_size(1)fn main(){;}"]');
+    expect(result?.code).toContain('"@compute@workgroup_size(1)fn main(){;}"');
   });
 
-  it('points imports of @typegpu/prune at the pruned runtime', async () => {
+  it('replaces the arrow, and drops imports only it used', async () => {
     const result = await transform(`
-      import { init, precompile } from '@typegpu/prune';
-      export const gpu = precompile(() => ({ count: 1 }));
-      export const root = await init();
+      import { tgpu, d } from 'typegpu';
+      import { precompile } from '@typegpu/prune';
+      export const gpu = precompile(() => ({ Data: d.struct({ a: d.f32 }) }), { features: ['shader-f16'] });
+      export const root = await tgpu.init();
     `);
-    expect(result?.code).toContain(`import { init } from "@typegpu/prune/runtime";`);
-    expect(result?.code).not.toContain(`from '@typegpu/prune'`);
+    expect(result?.code).toContain('import { tgpu } from "typegpu";');
+    expect(result?.code).toMatch(
+      /precompile\(\(root\) => \{[^]*\}, \{ features: \['shader-f16'\] \}\)/,
+    );
+  });
+
+  it('leaves modules without precompile() calls alone', async () => {
+    expect(await transform(`export { precompile } from '@typegpu/prune';`)).toBeUndefined();
   });
 });

@@ -1,4 +1,4 @@
-import { tgpu, type TgpuRoot } from 'typegpu';
+import type { TgpuRoot } from 'typegpu';
 
 export interface PrecompileOptions {
   /**
@@ -20,9 +20,8 @@ export type PrecompiledFactory<TResult> = (root: TgpuRoot) => TResult;
  * Marks TypeGPU code to be compiled at build time.
  *
  * With the `@typegpu/prune` build plugin in a precompiling build, the arrow is evaluated
- * at build time and the call is replaced with WGSL, layouts and generated buffer codecs,
- * so that TypeGPU never reaches the bundle. Without the plugin (e.g. in dev), the arrow
- * runs at runtime on full TypeGPU.
+ * at build time and replaced with one that recreates its result with TypeGPU, out of
+ * already resolved WGSL. Without the plugin (e.g. in dev), the arrow runs as written.
  *
  * The arrow may use imports and module-level constants with literal values. Schemas,
  * layouts and shader functions have to be created inside of it, or imported. It receives
@@ -38,7 +37,7 @@ export type PrecompiledFactory<TResult> = (root: TgpuRoot) => TResult;
  *   return { params, render };
  * });
  *
- * const root = await init();
+ * const root = await tgpu.init();
  * const gpu = boids(root);
  * ```
  */
@@ -57,9 +56,3 @@ export function precompile<TResult>(
     return result;
   };
 }
-
-/** Requests a device and creates a root. Same as `tgpu.init()`, swapped for the pruned runtime in precompiled builds. */
-export const init: typeof tgpu.init = (options) => tgpu.init(options);
-
-/** Creates a root around an existing device. Same as `tgpu.initFromDevice()`, swapped for the pruned runtime in precompiled builds. */
-export const initFromDevice: typeof tgpu.initFromDevice = (options) => tgpu.initFromDevice(options);

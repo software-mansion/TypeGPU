@@ -212,8 +212,8 @@ export function createRecordingDevice(features: Set<string> = new Set()): GPUDev
 }
 
 /**
- * Stands in for the canvas format TypeGPU defaults color targets to. Replaced with
- * `navigator.gpu.getPreferredCanvasFormat()` by the pruned runtime.
+ * Stands in for the canvas format TypeGPU defaults color targets to. Left out of
+ * the artifact, for TypeGPU to default the format again at runtime.
  */
 export const PREFERRED_FORMAT = '__typegpu_prune_preferred_canvas_format__';
 

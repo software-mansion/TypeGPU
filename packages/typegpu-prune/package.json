@@ -2,7 +2,7 @@
   "name": "@typegpu/prune",
   "version": "0.0.0",
   "private": true,
-  "description": "Precompile TypeGPU code at build time, so that TypeGPU itself never reaches the bundle.",
+  "description": "Precompile TypeGPU code at build time, so that shaders ship as WGSL.",
   "keywords": [
     "precompile",
     "typegpu",
@@ -20,7 +20,6 @@
   "exports": {
     "./package.json": "./package.json",
     ".": "./src/index.ts",
-    "./runtime": "./src/runtime/index.ts",
     "./capture": "./src/capture.ts",
     "./vite": "./src/plugin/vite.ts",
     "./rollup": "./src/plugin/rollup.ts",
@@ -36,10 +35,6 @@
       ".": {
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
-      },
-      "./runtime": {
-        "types": "./dist/runtime.d.ts",
-        "default": "./dist/runtime.js"
       },
       "./capture": {
         "types": "./dist/capture.d.ts",

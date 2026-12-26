@@ -1,6 +1,6 @@
 // The boids example, written against @typegpu/prune
 import { tgpu, d, std } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
 import { getRotationFromVelocity, rotate, TriangleData } from './shared.ts';
 
 const triangleAmount = 1000;
@@ -134,7 +134,7 @@ const boids = precompile((root) => {
 
 // --- runtime code, the same in dev and in pruned builds
 
-const root = await init();
+const root = await tgpu.init();
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const context = root.configureContext({ canvas, alphaMode: 'premultiplied' });
 const gpu = boids(root);

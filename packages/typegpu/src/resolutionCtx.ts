@@ -1312,6 +1312,9 @@ export interface ResolutionResult {
   usedImmediate: TgpuImmediateVar | undefined;
 }
 
+/** What pipelines are created from: a shader, and what it reads */
+export type ResolvedShader = Omit<ResolutionResult, 'declarations'>;
+
 export function resolve(item: Wgsl, options: ResolutionCtxImplOptions): ResolutionResult {
   const ctx = new ResolutionCtxImpl(options);
   const snippet = options.config

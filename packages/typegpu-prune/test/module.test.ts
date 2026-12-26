@@ -9,16 +9,12 @@ async function runApp(path: string) {
   return log;
 }
 
-describe('a module instantiated on the pruned root', async () => {
+describe('a module instantiated from a precompiled definition', async () => {
   const dev = await buildFixture('module/index.ts', { precompile: false });
   const pruned = await buildFixture('module/index.ts', { precompile: true });
   // A bundle runs once, when first imported
   const devLog = await runApp(dev.path);
   const prunedLog = await runApp(pruned.path);
-
-  it('drops TypeGPU from the bundle', () => {
-    expect(pruned.code).not.toContain('typegpu/src');
-  });
 
   it('records the same work as in TypeGPU', () => {
     const work = describeGpuWork(prunedLog);
@@ -50,7 +46,7 @@ describe('a module instantiated on the pruned root', async () => {
         .map(({ desc }) => desc);
 
     expect(writes(prunedLog)).toHaveLength(3);
-    // Every value made it through the codecs, none written as NaN
+    // Every value was written, none written as NaN
     expect(JSON.stringify(writes(prunedLog))).not.toContain('192,127');
     expect(writes(prunedLog)).toStrictEqual(writes(devLog));
   });

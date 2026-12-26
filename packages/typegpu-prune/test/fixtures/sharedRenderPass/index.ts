@@ -1,6 +1,6 @@
 // A render pipeline drawing into an encoder and a render pass the app owns
 import { common, d, tgpu } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
 
 const gpu = precompile((root) => {
   const fragment = tgpu.fragmentFn({ in: { uv: d.vec2f }, out: d.vec4f })((input) => {
@@ -10,9 +10,9 @@ const gpu = precompile((root) => {
   return {
     draw: root.createRenderPipeline({ vertex: common.fullScreenTriangle, fragment }),
   };
-})(await init());
+})(await tgpu.init());
 
-const root = await init();
+const root = await tgpu.init();
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const context = root.configureContext({ canvas, alphaMode: 'premultiplied' });
 const pipelines = gpu;

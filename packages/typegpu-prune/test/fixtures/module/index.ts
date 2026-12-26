@@ -10,7 +10,7 @@ import {
   type TgpuComputePass,
   type TgpuRenderCommands,
 } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
 
 const define = precompile((root) => {
   const Particle = d.struct({ position: d.vec2f, velocity: d.vec2f, mass: d.f32 });
@@ -58,7 +58,7 @@ const define = precompile((root) => {
 
 // --- The instance: only buffers, textures, bind groups and recording
 
-const root = await init();
+const root = await tgpu.init();
 const definition = define(root);
 const count = 5;
 
@@ -74,7 +74,7 @@ const weights = root.createReadonly(
   definition.Weights(count),
   Array.from({ length: count }, (_, i) => i * 1.5),
 );
-// Never bound, but written: a disarray codec of a runtime length
+// Never bound, but written: a disarray of a runtime length
 root.unwrap(
   root
     .createBuffer(definition.Positions(3), [
@@ -102,7 +102,7 @@ const rawViewGroup = root.createBindGroup(definition.drawLayout, {
   image: root.unwrap(image).createView(),
 });
 
-// What a module's recording methods are handed, in dev and on the pruned root
+// What a module's recording methods are handed, in dev and in pruned builds
 type Encoder = GPUCommandEncoder | TgpuCommandEncoder;
 type ComputeTarget = GPUComputePassEncoder | TgpuComputePass | Encoder;
 type RenderTarget = GPURenderPassEncoder | GPURenderBundleEncoder | TgpuRenderCommands | Encoder;

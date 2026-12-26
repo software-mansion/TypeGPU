@@ -1,4 +1,11 @@
-import type { ShaderChunks } from '../artifact.ts';
+/**
+ * Shaders with their distinct top-level declarations (chunks) emitted once, and each shader
+ * as the list of its chunks, in order
+ */
+export interface ShaderChunks {
+  readonly chunks: string[];
+  readonly shaders: number[][];
+}
 
 /**
  * Splits WGSL after every top-level declaration (a `;` or `}` outside of braces and comments).

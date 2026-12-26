@@ -77,7 +77,7 @@ type Layout = { entries: Record<string, unknown>; index?: number | undefined };
 type VertexLayout = {
   stride: number;
   stepMode: GPUVertexStepMode;
-  schemaForCount(n: number): { elementType: d.BaseData };
+  schemaForCount(n: number): { type: string; elementType: d.BaseData };
 };
 type Pipeline = TgpuComputePipeline | TgpuRenderPipeline;
 
@@ -112,8 +112,11 @@ function data<T>(value: T): T {
 }
 
 function entrySchema(entry: unknown): d.BaseData | undefined {
-  const { uniform, storage } = (entry ?? {}) as { uniform?: unknown; storage?: unknown };
-  const schema = uniform ?? storage;
+  const { uniform, storage, texture, storageTexture, externalTexture } = (entry ?? {}) as Record<
+    string,
+    unknown
+  >;
+  const schema = uniform ?? storage ?? texture ?? storageTexture ?? externalTexture;
   if (schema === undefined) {
     return undefined;
   }
@@ -269,17 +272,34 @@ class Capturer {
   }
 
   bindGroup(bindGroup: unknown): number {
-    const raw = recordOf(bindGroup) ? bindGroup : this.root.unwrap(bindGroup as never);
-    return this.rawBindGroup(raw);
+    if (recordOf(bindGroup)) {
+      return this.rawBindGroup(bindGroup);
+    }
+    const { layout, entries } = bindGroup as { layout: Layout; entries: Record<string, unknown> };
+    this.layout(layout);
+    // The raw bind group knows nothing of the schemas of its buffers
+    for (const resource of Object.values(entries)) {
+      const type = resourceTypeOf(resource);
+      if (type === 'buffer') {
+        this.buffer(resource as { dataType: d.BaseData });
+      } else if (type === 'uniform' || type === 'mutable' || type === 'readonly') {
+        this.buffer(snapshotBuffer(resource));
+      }
+    }
+    return this.rawBindGroup(this.root.unwrap(bindGroup as never));
   }
 
   vertexLayout(layout: VertexLayout): number {
-    return this.#memo(layout, this.vertexLayouts, () => ({
-      arrayStride: layout.stride,
-      stepMode: layout.stepMode,
-      name: getName(layout),
-      schema: this.schema(layout.schemaForCount(0).elementType),
-    }));
+    return this.#memo(layout, this.vertexLayouts, () => {
+      const array = layout.schemaForCount(0);
+      return {
+        arrayStride: layout.stride,
+        stepMode: layout.stepMode,
+        name: getName(layout),
+        schema: this.schema(array.elementType),
+        ...(array.type === 'disarray' && { packed: true as const }),
+      };
+    });
   }
 
   #groups(
@@ -304,7 +324,9 @@ class Capturer {
     groups: (GroupArtifact | null)[],
   ): PipelineInputs {
     const logs = getLogResources(pipeline);
+    const name = getName(pipeline);
     return {
+      ...(name !== undefined && { name }),
       ...(immediate && {
         immediate: {
           name: getName(immediate) ?? 'immediate',
@@ -501,15 +523,16 @@ class Capturer {
       return { kind: 'bindGroup', id: this.rawBindGroup(value) };
     }
 
-    const resourceType = (value as { resourceType?: string }).resourceType;
+    const resourceType = resourceTypeOf(value);
     switch (resourceType) {
       case 'buffer':
         return { kind: 'buffer', id: this.buffer(value as { dataType: d.BaseData }) };
       case 'uniform':
       case 'mutable':
       case 'readonly':
-        return { kind: 'buffer', id: this.buffer(snapshotBuffer(value)) };
+        return { kind: 'buffer', id: this.buffer(snapshotBuffer(value)), as: resourceType };
       case 'sampler':
+      case 'sampler-comparison':
         return { kind: 'sampler', id: this.rawSampler(this.root.unwrap(value as never)) };
       case 'bind-group-layout':
         return { kind: 'layout', id: this.layout(value as Layout) };
@@ -598,6 +621,10 @@ function runtimeSizedArray(fn: Function): d.BaseData | undefined {
   return probe(0);
 }
 
+function resourceTypeOf(value: unknown): string | undefined {
+  return (value as { resourceType?: string } | undefined)?.resourceType;
+}
+
 function snapshotBuffer(usage: unknown): { dataType: d.BaseData } {
   return (snapshotResource(usage) as unknown as { buffer: { dataType: d.BaseData } }).buffer;
 }
@@ -608,8 +635,11 @@ function describeSchema(schema: d.BaseData): SchemaArtifact {
 
 function annotate(schema: d.BaseData, serialized: object): object {
   const node = serialized as Record<string, unknown>;
+  if (node.type === 'external-texture') {
+    return node;
+  }
   if (node.type === 'sampled-texture' || node.type === 'storage-texture') {
-    // No memory layout, but the view dimension, which the runtime creates views of
+    // No memory layout, but the view dimension, which hosts create views of
     return { ...node, dimension: (schema as unknown as { dimension: string }).dimension };
   }
   const size = d.sizeOf(schema as d.AnyData);
