@@ -163,8 +163,7 @@ const renderRoundedBox = tgpu.fn(
   'use gpu';
   const p = uv - 0.5;
   const dist = sdf.sdRoundedBox2d(p, d.vec2f(0.26, 0.12), 0.04);
-  const edge = std.max(std.fwidth(dist), 0.001);
-  const alpha = 1 - std.smoothstep(-edge, edge, dist);
+  const alpha = sdf.fill(dist);
   const glow = std.exp(-std.abs(dist) * 28) * 0.2;
 
   const bg = std.mix(d.vec3f(0.93, 0.95, 0.97), d.vec3f(0.74, 0.82, 0.95), uv.y);
