@@ -36,7 +36,13 @@ import {
   metaOf,
   type RuntimeFunctionMeta,
 } from '../runtimeFunction.ts';
-import { RUNTIME_COUNTERPARTS, type StageAssumptions, StageError, Stager } from './stage.ts';
+import {
+  RUNTIME_COUNTERPARTS,
+  type StageAssumptions,
+  StageError,
+  Stager,
+  staysImport,
+} from './stage.ts';
 import {
   createRecordingDevice,
   installRecordingNavigator,
@@ -86,6 +92,9 @@ export class PrecompileError extends Error {
     this.name = 'PrecompileError';
   }
 }
+
+/** Something that TypeGPU uses to make pipelines, and there is no use for afterwards */
+class BuildOnlyError extends PrecompileError {}
 
 type Layout = { entries: Record<string, unknown>; index?: number | undefined };
 type VertexLayout = {
@@ -199,6 +208,10 @@ class Capturer {
   readonly cells: CellArtifact[] = [];
   readonly heap: SurfaceNode[] = [];
   readonly inits: number[] = [];
+  /** What staged functions can't do at runtime, and values that they can't use then */
+  readonly buildOnly = new Set<string>();
+  /** Whether what is captured is for staged code of libraries */
+  #isOfLibrary = false;
   readonly #mutable = new Set<object>();
   readonly #assumed: StageAssumptions;
   /** Where each object was first described, for the second reference to move it to the heap */
@@ -206,6 +219,10 @@ class Capturer {
   /** The first array seen over each piece of memory */
   readonly #memory = new Map<ArrayBufferLike, object>();
 
+  readonly #symbols: symbol[] = [];
+  readonly #regexps: RegExp[] = [];
+  readonly #namespaces = new Map<object, object>();
+  readonly #weakMaps: WeakMap<object, unknown>[] = [];
   readonly #ids = new Map<unknown, number>();
   /** The first entry of each GPU pipeline */
   readonly #rawPipelines = new Map<unknown, number>();
@@ -407,19 +424,26 @@ class Capturer {
   /** The part of a function that's left for runtime */
   #staged(fn: Function, meta: RuntimeFunctionMeta): FunctionArtifact {
     let staged;
+    const stager = new Stager(this.root, this.#assumed);
     try {
-      staged = new Stager(this.root, this.#assumed).stage(fn);
+      staged = stager.stage(fn);
     } catch (error) {
       throw error instanceof StageError ? new PrecompileError(error.message) : error;
     }
+    stager.buildOnly.forEach((reason) => this.buildOnly.add(reason));
+    const outer = this.#isOfLibrary;
+    this.#isOfLibrary = staged.usesLibraries || (meta.library ?? false);
     const captures = Object.fromEntries(
-      Array.from(staged.captures, ([id, item]) => [
-        id,
-        'source' in item
-          ? this.#capture(item.source, `${meta.location}: '${item.name}'`, item.name)
-          : this.surface(item.value, `${meta.location}: something used at runtime`, true),
-      ]),
+      Array.from(staged.captures, ([id, item]) => {
+        return [
+          id,
+          'source' in item
+            ? this.#capture(item.source, `${meta.location}: '${item.name}'`, item.name)
+            : this.surface(item.value, `${meta.location}: something used at runtime`, true),
+        ];
+      }),
     );
+    this.#isOfLibrary = outer;
     // Only what was captured above has an id
     const { buffers, textures, guarded } = staged.resources;
     const ids = (raws: unknown[]) =>
@@ -449,7 +473,9 @@ class Capturer {
 
   /** Objects that staged functions took for constant, though something could change them at runtime */
   wrongAssumptions(): object[] {
-    return [...this.#assumed.read.keys()].filter((object) => this.#objects.has(object));
+    return [...this.#assumed.read.keys()].filter(
+      (object) => this.#objects.has(object) || this.#memory.has(object as ArrayBuffer),
+    );
   }
 
   #capture(source: CaptureSource, path: string, name: string): CaptureNode {
@@ -475,6 +501,26 @@ class Capturer {
       return { kind: 'cell', id };
     }
     const value = source.value();
+    if (
+      source.import?.name === '*' &&
+      !source.import.gpu &&
+      !/^typegpu(\/|$)/.test(source.import.source)
+    ) {
+      return { kind: 'import', source: source.import.source, name: '*' };
+    }
+    if (
+      source.import?.name === '*' &&
+      isPlainObject(value) &&
+      Object.values(value).every((item) => typeof item === 'function')
+    ) {
+      // Bundlers make namespaces out of getters
+      let members = this.#namespaces.get(value);
+      if (!members) {
+        members = { ...value };
+        this.#namespaces.set(value, members);
+      }
+      return this.surface(members, path, true);
+    }
     if (source.import?.source === 'typegpu' && RUNTIME_COUNTERPARTS.has(source.import.name)) {
       return { kind: 'import', source: '@typegpu/prune/runtime', name: source.import.name };
     }
@@ -482,15 +528,10 @@ class Capturer {
       // Small and on its own, so it doesn't bring TypeGPU along
       return { kind: 'import', source: 'typegpu', name: 'runtime' };
     }
-    if (
-      typeof value === 'function' &&
-      source.import &&
-      !/^typegpu(\/|$)/.test(source.import.source) &&
-      !source.import.gpu &&
-      !metaOf(value) &&
-      !d.isData(value)
-    ) {
-      return { kind: 'import', source: source.import.source, name: source.import.name };
+    if (source.import && staysImport(source, value)) {
+      // Members of a namespace are captured one at a time, as in `module.create`
+      const member = source.import.name === '*' ? name.split('.')[1] : undefined;
+      return { kind: 'import', source: source.import.source, name: member ?? source.import.name };
     }
     return this.surface(value, path, true);
   }
@@ -760,6 +801,18 @@ class Capturer {
 
   /** `inRuntime` is whether a runtime function leads to the value, so that functions in it needn't be marked */
   surface(value: unknown, path: string, inRuntime = false): SurfaceNode {
+    try {
+      return this.#surface(value, path, inRuntime);
+    } catch (error) {
+      if (!inRuntime || !this.#isOfLibrary || !(error instanceof BuildOnlyError)) {
+        throw error;
+      }
+      this.buildOnly.add(error.message);
+      return { kind: 'buildOnly', name: error.message };
+    }
+  }
+
+  #surface(value: unknown, path: string, inRuntime: boolean): SurfaceNode {
     if (value === this.root) {
       return { kind: 'root' };
     }
@@ -781,6 +834,10 @@ class Capturer {
       return { kind: 'number', value: numberArtifact(value) as SpecialNumber };
     }
     if (typeof value === 'symbol') {
+      if (inRuntime && Symbol.keyFor(value) === undefined) {
+        const id = this.#memo(value, this.#symbols, () => value);
+        return { kind: 'symbol', id, description: value.description ?? '' };
+      }
       throw new PrecompileError(`${path}: symbols can't be kept for runtime.`);
     }
     if (d.isData(value)) {
@@ -795,7 +852,7 @@ class Capturer {
       if (sized) {
         return { kind: 'arrayOf', id: this.schema(sized) };
       }
-      throw new PrecompileError(
+      throw new (inRuntime ? BuildOnlyError : PrecompileError)(
         inRuntime
           ? `${path}: this function can't be used at runtime. Mark it with runtime(), or import it from a module that doesn't use TypeGPU.`
           : `${path}: functions can't be returned from precompile() unless they are marked with runtime(). For GPU functions, return pipelines built from them instead.`,
@@ -814,6 +871,44 @@ class Capturer {
         }),
         () => {},
       );
+    }
+    if (inRuntime && value instanceof WeakMap) {
+      this.#warn(
+        `${path}: this WeakMap starts empty at runtime, without what was put in it at build time.`,
+      );
+      return { kind: 'weakMap', id: this.#memo(value, this.#weakMaps, () => value) };
+    }
+    if (inRuntime && value instanceof RegExp && Object.getPrototypeOf(value) === RegExp.prototype) {
+      const id = this.#memo(value, this.#regexps, () => value);
+      return { kind: 'regexp', id, source: value.source, flags: value.flags };
+    }
+    const lost =
+      Array.isArray(value) || isPlainObject(value) ? lostWithin(value as object) : undefined;
+    if (
+      inRuntime &&
+      lost !== undefined &&
+      /Symbol\(typegpu:.*\$internal\)/.test(lost) &&
+      !('resourceType' in (value as object))
+    ) {
+      throw new BuildOnlyError(`${path}: slots, accessors and such can't be used at runtime.`);
+    }
+    // Resources of TypeGPU are told apart further down
+    if (lost !== undefined && (value as { resourceType?: string }).resourceType === undefined) {
+      throw new PrecompileError(
+        `${path}: ${lost} can't be kept for runtime.${
+          lost.startsWith('getters')
+            ? " They come from a module that uses neither TypeGPU nor runtime(), so what they do isn't known."
+            : ''
+        }`,
+      );
+    }
+    const frozen = Object.isFrozen(value) && { frozen: true as const };
+    if (
+      (Array.isArray(value) && Object.getPrototypeOf(value) !== Array.prototype) ||
+      (value instanceof Map && Object.getPrototypeOf(value) !== Map.prototype) ||
+      (value instanceof Set && Object.getPrototypeOf(value) !== Set.prototype)
+    ) {
+      throw new PrecompileError(`${path}: ${describeInstance(value)} can't be kept for runtime.`);
     }
     if (Array.isArray(value)) {
       const items: SurfaceNode[] = [];
@@ -913,7 +1008,7 @@ class Capturer {
       case undefined:
         break;
       default:
-        throw new PrecompileError(`${path}: '${resourceType}' can't be precompiled yet.`);
+        throw new BuildOnlyError(`${path}: '${resourceType}' can't be precompiled yet.`);
     }
 
     if (isPlainObject(value)) {
@@ -1055,10 +1150,11 @@ function annotate(schema: d.BaseData, serialized: object): object {
     // No memory layout, but the view dimension, which hosts create views of
     return { ...node, dimension: (schema as unknown as { dimension: string }).dimension };
   }
-  const size = d.sizeOf(schema as d.AnyData);
+  const isVoid = (schema as { type: string }).type === 'void';
+  const size = isVoid ? 0 : d.sizeOf(schema as d.AnyData);
   const layout = {
     size: Number.isFinite(size) ? size : 0,
-    align: d.alignmentOf(schema as d.AnyData),
+    align: isVoid ? 1 : d.alignmentOf(schema as d.AnyData),
   };
   switch (node.type) {
     case 'struct':
@@ -1162,6 +1258,14 @@ export async function capture(
     if (JSON.stringify(artifact).includes(PREFERRED_FORMAT)) {
       throw new PrecompileError(
         'Internal: the preferred canvas format was used outside of render pipeline targets.',
+      );
+    }
+    if (capturer.buildOnly.size > 0) {
+      const [first, ...others] = capturer.buildOnly;
+      capturer.warnings.push(
+        `Some of what libraries give works only at build time, and throws when it's used at runtime. ${first}${
+          others.length > 0 ? ` (and ${others.length} more)` : ''
+        }`,
       );
     }
     return { artifact, async: isAsync, warnings: capturer.warnings };
