@@ -66,6 +66,9 @@ export async function isPublished(name: string, version?: string): Promise<boole
       ? `https://registry.npmjs.org/${encodedName}/${encodeURIComponent(version)}`
       : `https://registry.npmjs.org/${encodedName}`,
   );
+  if (!response.ok && response.status !== 404) {
+    throw new Error(`npm responded with ${response.status} for ${name}`);
+  }
   return response.ok;
 }
 
@@ -73,7 +76,7 @@ export function getTag(version: string): string {
   if (version.includes('-alpha.')) return 'alpha';
   if (version.includes('-beta.')) return 'beta';
   if (version.includes('-rc.')) return 'rc';
-  if (version.includes('-nightly.')) return 'nightly';
+  if (version.includes('-nightly-')) return 'nightly';
   if (!version.includes('-')) return 'latest';
   throw new Error(`Invalid version: ${version}`);
 }
