@@ -102,26 +102,25 @@ function applyBindGroups(
   resolveBindGroup: (layout: TgpuBindGroupLayout) => TgpuBindGroup | GPUBindGroup | undefined,
   getProvidedLayouts: () => Iterable<TgpuBindGroupLayout>,
 ): void {
-  const missingBindGroups = new Set(usedBindGroupLayouts);
+  let missingBindGroups: Set<TgpuBindGroupLayout> | undefined;
 
   usedBindGroupLayouts.forEach((layout, idx) => {
     if (catchall && idx === catchall[0]) {
       encoder.setBindGroup(idx, root.unwrap(catchall[1]));
-      missingBindGroups.delete(layout);
+      return;
+    }
+
+    const bindGroup = resolveBindGroup(layout);
+    if (bindGroup === undefined) {
+      (missingBindGroups ??= new Set()).add(layout);
+    } else if (isBindGroup(bindGroup)) {
+      encoder.setBindGroup(idx, root.unwrap(bindGroup));
     } else {
-      const bindGroup = resolveBindGroup(layout);
-      if (bindGroup !== undefined) {
-        missingBindGroups.delete(layout);
-        if (isBindGroup(bindGroup)) {
-          encoder.setBindGroup(idx, root.unwrap(bindGroup));
-        } else {
-          encoder.setBindGroup(idx, bindGroup);
-        }
-      }
+      encoder.setBindGroup(idx, bindGroup);
     }
   });
 
-  if (missingBindGroups.size > 0) {
+  if (missingBindGroups) {
     const usedSet = new Set(usedBindGroupLayouts);
     const unusedProvidedLayouts = [...getProvidedLayouts()].filter(
       (layout) => !usedSet.has(layout),
@@ -136,12 +135,12 @@ function applyVertexBuffers(
   usedVertexLayouts: TgpuVertexLayout[],
   resolveVertexBuffer: (layout: TgpuVertexLayout) => VertexBufferEntry | undefined,
 ): void {
-  const missingVertexLayouts = new Set<TgpuVertexLayout>();
+  let missingVertexLayouts: Set<TgpuVertexLayout> | undefined;
 
   usedVertexLayouts.forEach((vertexLayout, idx) => {
     const entry = resolveVertexBuffer(vertexLayout);
     if (!entry || !entry.buffer) {
-      missingVertexLayouts.add(vertexLayout);
+      (missingVertexLayouts ??= new Set()).add(vertexLayout);
     } else if (isBuffer(entry.buffer)) {
       encoder.setVertexBuffer(idx, root.unwrap(entry.buffer), entry.offset, entry.size);
     } else {
@@ -149,7 +148,7 @@ function applyVertexBuffers(
     }
   });
 
-  if (missingVertexLayouts.size > 0) {
+  if (missingVertexLayouts) {
     throw new MissingVertexBuffersError(missingVertexLayouts);
   }
 }

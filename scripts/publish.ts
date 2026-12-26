@@ -51,12 +51,12 @@ async function main() {
   for (const pkg of toPublish) {
     const { dir, name, version } = pkg;
     const tag = getTag(version);
-    console.log(`Publishing ${name}@${version} [tag: ${tag}]...`);
+    console.log(`Preparing ${name}@${version}...`);
 
     const env = {
       ...process.env,
       SKIP_TESTS: 'true',
-      ...(tag === 'latest' ? {} : { npm_config_tag: tag }),
+      ...(tag === 'latest' ? {} : { pnpm_config_tag: tag }),
     };
 
     // prepublishOnly is the only publish-time transform used by public packages.
@@ -64,6 +64,11 @@ async function main() {
     // publishes with all lifecycle scripts disabled.
     await $`pnpm run --if-present prepublishOnly`.cwd(dir).env(env);
     await $`pnpm dlx ${PUBLINT_PACKAGE} ${getPublintArgs(pkg)}`;
+  }
+
+  for (const { dir, name, version } of toPublish) {
+    const tag = getTag(version);
+    console.log(`Publishing ${name}@${version} [tag: ${tag}]...`);
 
     const args = [
       'publish',
@@ -74,7 +79,7 @@ async function main() {
       ...(isDryRun ? ['--dry-run'] : []),
     ];
 
-    await $`pnpm ${args}`.cwd(dir).env(env);
+    await $`pnpm ${args}`.cwd(dir);
 
     console.log();
   }
