@@ -49,10 +49,11 @@ export default (root) => {
   return { main: runtime(async () => { ${item.use} }) };
 };`,
     'index.ts': `// @ts-nocheck
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
+import { tgpu } from 'typegpu';
 import arrow from './arrow.ts';
 const app = precompile((root) => arrow(root));
-globalThis.result = (async () => (await app(await init())).main())();`,
+globalThis.result = (async () => (await app(await tgpu.init())).main())();`,
   };
   for (const [name, code] of Object.entries(files)) {
     await writeFile(join(dir, name), code);

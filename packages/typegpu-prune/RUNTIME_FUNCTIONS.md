@@ -20,7 +20,7 @@ export function createBlur({ root, radius }: { root: TgpuRoot; radius: number })
   };
 }
 
-const blur = precompile((root) => createBlur({ root, radius: 4 })); // pruned
+const blur = precompile((root) => createBlur({ root, radius: 4 })); // shaders resolved at build time
 const blur = createBlur({ root, radius: 4 });                       // the same function, on full TypeGPU
 ```
 
@@ -37,7 +37,10 @@ exist while a build evaluates an arrow. A bundle that uses the marker without th
 3. `src/compiler/capture.ts` runs the arrow, then follows captures from what it returned.
    Plain values are inlined, GPU objects become table entries, objects keep their identity, and
    variables that change become `cells`, one per scope that was entered.
-4. `src/compiler/emit.ts` prints the IR back to JS in a closure per root it is attached to.
+4. `src/compiler/emit.ts` prints the IR back to JS in the arrow that replaces the original one, next to
+   the TypeGPU calls that recreate what the functions use. There is no other runtime: `root`, buffers, passes,
+   schemas and vectors that runtime functions see are the ones of TypeGPU. `buildOnly()` of
+   `typegpu/~internal` is the one helper it has for this, and stands for what's gone after the build.
 
 - `d.*` calls in runtime functions that only use what's known at build time are evaluated then.
   `d.arrayOf(T, n)` with an `n` from runtime becomes `d.arrayOf(T)(n)`.
@@ -87,7 +90,7 @@ time, along with every function it calls, with parameters standing for unknown v
   runtime could see them change.
 - Pipelines have to be known. If one depends on a parameter, it's an error that names the parameter.
 - Buffers and textures that pipelines or bind groups hold on to are a template, which each call has
-  its own copy of (`c.fork()`). Pipelines, layouts and samplers are shared by all calls.
+  its own copy of, declared at the start of the function. Pipelines, layouts and samplers are shared by all calls.
 - Objects from outside of the function are taken for constant, unless something returned from the
   arrow could change them. Those are read at runtime, and `Object.freeze()` says that they won't.
 - Data TypeGPU was given at build time is frozen if the residual code uses it too.
@@ -117,14 +120,13 @@ sign of it.
 the results, passes, buffer writes and textures of each with full TypeGPU, on the mock GPU.
 
 - **19 are the same**: targets, camera, clock, bloom (2), fxaa, exposure, bloom + finish, taa, dof, ao, sorter,
-  mipmaps, baker, counters, readback, history, live lists and profiler. Their bundles go from 101-139 kB to 9-38 kB,
-  minified and gzipped.
+  mipmaps, baker, counters, readback, history, live lists and profiler. Their bundles go from 101-140 kB to 101-130 kB,
+  minified and gzipped, as all of TypeGPU still ships with them.
 - **1 differs in the name of a WGSL variable** and the order of the first buffer writes: grid.
 - **13 don't work.**
 
 None did before the evaluator learned what modules of the kit are made of: getters, symbols, `WeakMap`s, functions in
-`Map`s, files that don't import `typegpu`, and TypeGPU calling staged functions back while it resolves shaders. The
-pruned runtime also got passes that hold pipelines, `patch()`, `clear()`, `copyFrom()` and indirect draws.
+`Map`s, files that don't import `typegpu`, and TypeGPU calling staged functions back while it resolves shaders.
 
 What stops the others:
 
@@ -144,6 +146,10 @@ never changes, or modules have to keep what pipelines are made of apart from wha
 
 Functions of a library that need build time, such as `inject()`, throw when they are called at runtime, and there is one
 warning about them. Pipelines of the app that use them have to be made in the same staged function.
+
+`passes`, `lines`, `trails`, `particles` and `lighting` stop at a `tgpu.bindGroupLayout()` given something known only
+at runtime. The evaluator still reports calls like this one, from when there was no TypeGPU at runtime to make them.
+Now it could leave them in the residual code, unless a pipeline needs the result. Not tried yet.
 
 ## Trying it out
 
@@ -205,8 +211,9 @@ What seems reasonable to promise to other hosts:
 - Variables and objects of modules are copied. State shared with the rest of the app, with another
   `precompile()` or another root, is not shared anymore. Warns when a function changes a variable.
 - These still differ silently: `root.enabledFeatures` in the arrow, objects of a module the app uses
-  too, state of a module that stays an import, `Object.keys()` of a vector, and
-  `typeof root.createComputePipeline` through a variable.
+  too, and state of a module that stays an import.
+- Functions of `typegpu` that a runtime function calls are run at build time or reported, other than `isTexture()`,
+  `isPipeline()`, `readFromArrayBuffer()` and `writeToArrayBuffer()`, which stay imports. More of them could.
 - Not kept, with an error: class instances, `Date`, matrices, labels, generators, `let` changed in the
   head of a loop, `this` of a function around.
 - `RegExp`, `WeakMap` and symbols are kept only where a runtime function uses them. A `WeakMap` starts

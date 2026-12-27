@@ -37,7 +37,7 @@ import {
   type RuntimeFunctionMeta,
 } from '../runtimeFunction.ts';
 import {
-  RUNTIME_COUNTERPARTS,
+  RUNTIME_IMPORTS,
   type StageAssumptions,
   StageError,
   Stager,
@@ -125,6 +125,11 @@ function numberArtifact(value: number | bigint | boolean): NumberArtifact {
       : (String(number) as NumberArtifact);
 }
 
+/** Whether an accessor can run at runtime, which takes knowing its code */
+const isLive = ({ get, set }: PropertyDescriptor) =>
+  (get !== undefined || set !== undefined) &&
+  [get, set].every((accessor) => accessor === undefined || metaOf(accessor) !== undefined);
+
 /** What an object has that wouldn't be there at runtime, if anything */
 function lostWithin(value: object): string | undefined {
   const isArray = Array.isArray(value);
@@ -139,7 +144,7 @@ function lostWithin(value: object): string | undefined {
     if (isArray) {
       return `arrays with properties of their own, such as '${key}',`;
     }
-    if (desc.get || desc.set) {
+    if ((desc.get || desc.set) && !isLive(desc)) {
       return `getters and setters, such as '${key}',`;
     }
     if (!desc.enumerable) {
@@ -327,18 +332,24 @@ class Capturer {
       if (!desc) {
         throw new PrecompileError('Internal: expected a recorded bind group.');
       }
+      const layout = this.rawLayout(desc.layout);
+      const { schemas } = this.layouts[layout] as LayoutArtifact;
       const entries: (ResourceRef | null)[] = [];
       for (const entry of desc.entries) {
-        entries[entry.binding] = this.#resource(entry.resource);
+        entries[entry.binding] = this.#resource(
+          entry.resource,
+          schemas?.[entry.binding] ?? undefined,
+        );
       }
       return {
-        layout: this.rawLayout(desc.layout),
+        layout,
         entries: Array.from(entries, (entry) => entry ?? null),
       };
     });
   }
 
-  #resource(resource: unknown): ResourceRef {
+  /** `schema` is what the layout has for it */
+  #resource(resource: unknown, schema: number | undefined): ResourceRef {
     const kind = recordOf(resource)?.kind;
     if (kind === 'buffer') {
       return { buffer: this.rawBuffer(resource as RecordedBuffer) };
@@ -347,7 +358,7 @@ class Capturer {
       return { sampler: this.rawSampler(resource) };
     }
     if (kind === 'textureView') {
-      return { textureView: this.rawTextureView(resource) };
+      return { textureView: this.rawTextureView(resource, schema) };
     }
     if (typeof resource === 'object' && resource !== null && 'buffer' in resource) {
       const { buffer, offset, size } = resource as GPUBufferBinding;
@@ -370,19 +381,28 @@ class Capturer {
 
   rawTexture(raw: unknown): number {
     return this.#memo(raw, this.textures, () => {
-      const { label: _label, ...desc } = this.#described<GPUTextureDescriptor>(raw);
-      return desc;
+      return this.#described<GPUTextureDescriptor>(raw);
     });
   }
 
-  rawTextureView(raw: unknown): number {
+  textureView(view: unknown): number {
+    const { schema } = view as { schema?: d.BaseData };
+    return this.rawTextureView(this.root.unwrap(view as never), schema && this.schema(schema));
+  }
+
+  rawTextureView(raw: unknown, schema?: number): number {
     return this.#memo(raw, this.textureViews, () => {
       const { texture, desc } = this.#described<{
         texture: object;
         desc: GPUTextureViewDescriptor;
       }>(raw);
-      const { label: _label, ...descriptor } = desc;
-      return { texture: this.rawTexture(texture), descriptor };
+      const { label: name, ...descriptor } = desc;
+      return {
+        texture: this.rawTexture(texture),
+        ...(name !== undefined && name !== '<unnamed>' && { name }),
+        ...(schema !== undefined && { schema }),
+        descriptor,
+      };
     });
   }
 
@@ -521,8 +541,8 @@ class Capturer {
       }
       return this.surface(members, path, true);
     }
-    if (source.import?.source === 'typegpu' && RUNTIME_COUNTERPARTS.has(source.import.name)) {
-      return { kind: 'import', source: '@typegpu/prune/runtime', name: source.import.name };
+    if (source.import?.source === 'typegpu' && RUNTIME_IMPORTS.has(source.import.name)) {
+      return { kind: 'import', source: 'typegpu', name: source.import.name };
     }
     if (typeof value === 'function' && markerKind(value) === 'runtime') {
       // Small and on its own, so it doesn't bring TypeGPU along
@@ -574,13 +594,15 @@ class Capturer {
     }
     const { layout, entries } = bindGroup as { layout: Layout; entries: Record<string, unknown> };
     this.layout(layout);
-    // The raw bind group knows nothing of the schemas of its buffers
+    // The raw bind group knows nothing of the schemas of what's in it
     for (const resource of Object.values(entries)) {
       const type = resourceTypeOf(resource);
       if (type === 'buffer') {
         this.buffer(resource as { dataType: d.BaseData });
       } else if (type === 'uniform' || type === 'mutable' || type === 'readonly') {
         this.buffer(snapshotBuffer(resource));
+      } else if (type === 'texture-view') {
+        this.textureView(resource);
       }
     }
     return this.rawBindGroup(this.root.unwrap(bindGroup as never));
@@ -597,17 +619,6 @@ class Capturer {
         ...(array.type === 'disarray' && { packed: true as const }),
       };
     });
-  }
-
-  /** Pipelines derived with `.with()` have the same GPU pipeline, which should stay one at runtime */
-  #base(raw: unknown, pipeline: object): { base?: number } {
-    const id = this.#ids.get(pipeline) as number;
-    const base = this.#bases.get(raw);
-    if (base === undefined) {
-      this.#bases.set(raw, id);
-      return {};
-    }
-    return { base };
   }
 
   #groups(
@@ -773,7 +784,6 @@ class Capturer {
       return {
         shader: this.shader(code),
         groups,
-        ...this.#base(soul.raw, pipeline),
         vertexSlots: (soul.usedVertexLayouts ?? []).map((layout) => this.vertexLayout(layout)),
         vertexBuffers: (soul.vertexBuffers ?? []).map(([layout, buffer]) => {
           const raw = recordOf(buffer)
@@ -867,7 +877,7 @@ class Capturer {
         () => ({
           kind: 'vector',
           type: (value as unknown as { kind: string }).kind,
-          values: Array.from(value as ArrayLike<number | boolean>, Number),
+          values: Array.from(value as ArrayLike<number | boolean>, numberArtifact),
         }),
         () => {},
       );
@@ -985,7 +995,7 @@ class Capturer {
       case 'uniform':
       case 'mutable':
       case 'readonly':
-        return { kind: 'buffer', id: this.buffer(snapshotBuffer(value)), binding: true };
+        return { kind: 'buffer', id: this.buffer(snapshotBuffer(value)), as: resourceType };
       case 'sampler':
       case 'sampler-comparison':
         return { kind: 'sampler', id: this.rawSampler(this.root.unwrap(value as never)) };
@@ -1004,7 +1014,7 @@ class Capturer {
       case 'texture':
         return { kind: 'texture', id: this.rawTexture(this.root.unwrap(value as never)) };
       case 'texture-view':
-        return { kind: 'textureView', id: this.rawTextureView(this.root.unwrap(value as never)) };
+        return { kind: 'textureView', id: this.textureView(value) };
       case undefined:
         break;
       default:
@@ -1012,23 +1022,11 @@ class Capturer {
     }
 
     if (isPlainObject(value)) {
-      const accessor = Object.entries(Object.getOwnPropertyDescriptors(value)).find(
-        ([, property]) => property.get || property.set,
-      );
-      if (accessor && inRuntime) {
-        throw new PrecompileError(
-          `${path}.${accessor[0]}: getters and setters of objects used at runtime are not supported yet. Use a method instead.`,
-        );
-      }
       const entries: Record<string, SurfaceNode> = {};
-      const accessors: Record<string, { get?: number; set?: number }> = {};
       const props = Object.entries(Object.getOwnPropertyDescriptors(value)).filter(
         ([, { enumerable }]) => enumerable,
       );
-      // Reading an accessor now would freeze what it gives at runtime. Ones without an IR
-      // come from modules that don't use `runtime()`, and are read as they always were
-      const isLive = ({ get, set }: PropertyDescriptor) =>
-        !!((get && metaOf(get)) || (set && metaOf(set)));
+      // Reading an accessor now would freeze what it gives at runtime
       return this.#shared(
         value,
         () => ({
@@ -1042,7 +1040,8 @@ class Capturer {
             const { get, set } = prop;
             const at = `${path}.${key}`;
             if (isLive(prop)) {
-              accessors[key] = {
+              entries[key] = {
+                kind: 'accessor',
                 ...(get && { get: this.function(get, at) }),
                 ...(set && { set: this.function(set, at) }),
               };

@@ -1,6 +1,6 @@
 // `prepare` of `@typegpu/radiance-cascades`, with an output that is made at runtime
 import { d, std, tgpu } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
 import * as rc from '@typegpu/radiance-cascades';
 
 const app = precompile((root) => {
@@ -22,7 +22,7 @@ const app = precompile((root) => {
   return { sceneLayout, forSize, light, target: d.textureStorage2d('rgba16float') };
 });
 
-const root = await init();
+const root = await tgpu.init();
 const { sceneLayout, forSize, light, target } = app(root);
 const scene = root.createBindGroup(sceneLayout, { light: light.buffer });
 const sdfResolution = { width: 320, height: 180 };

@@ -1,7 +1,7 @@
-import { init } from '@typegpu/prune';
+import { tgpu } from 'typegpu';
 import { app } from './app.ts';
 
-const { values, state, names, schemas, order } = app(await init());
+const { values, state, names, schemas, order } = app(await tgpu.init());
 
 const before = state.get();
 state.set(7);

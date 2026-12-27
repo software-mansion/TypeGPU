@@ -66,8 +66,46 @@ describe('precompile() diagnostics', () => {
       import { precompile } from '@typegpu/prune';
       export const gpu = precompile(() => ({ Data: d.arrayOf(d.f32), Packed: d.disarrayOf(d.vec3f) }));
     `);
-    expect(result?.code).toContain('"Data": __d.arrayOf(__d.f32)');
-    expect(result?.code).toContain('"Packed": __d.disarrayOf(__d.vec3f)');
+    expect(result?.code).toContain('const schema0 = __d.arrayOf(__d.f32);');
+    expect(result?.code).toContain('const schema1 = __d.disarrayOf(__d.vec3f);');
+  });
+
+  it('recreates views and bindings of textures and buffers, each one once', async () => {
+    const result = await transform(`
+      import { d, tgpu } from 'typegpu';
+      import { precompile } from '@typegpu/prune';
+      export const gpu = precompile((root) => {
+        const image = root
+          .createTexture({ size: [8, 8, 2], format: 'rgba8unorm', mipLevelCount: 2 })
+          .$usage('sampled', 'storage', 'render');
+        const target = image.createView('render', { baseMipLevel: 1, mipLevelCount: 1, dimension: '2d' });
+        const read = image.createView(d.texture2dArray(d.f32), { baseMipLevel: 1 });
+        const layout = tgpu.bindGroupLayout({
+          read: { texture: d.texture2dArray(d.f32) },
+          write: { storageTexture: d.textureStorage2dArray('rgba8unorm', 'write-only') },
+        });
+        const group = root.createBindGroup(layout, { read, write: image });
+        const scale = root.createUniform(d.f32, 2);
+        return { image, target, group, scale, again: scale };
+      });
+    `);
+    const arrow = result?.code.slice(result.code.indexOf('(root) =>'));
+    expect(arrow).toMatchInlineSnapshot(`
+      "(root) => {
+      const texture0 = root.createTexture({"size":[8,8,2],"format":"rgba8unorm","mipLevelCount":2}).$usage("sampled", "storage", "render").$name("image");
+      const textureView0 = texture0.createView("render", {"baseMipLevel":1,"mipLevelCount":1,"dimension":"2d"});
+      const schema0 = __d.texture2dArray(__d.f32);
+      const textureView1 = texture0.createView(schema0, {"baseMipLevel":1,"format":"rgba8unorm"}).$name("read");
+      const schema1 = __d.textureStorage2dArray("rgba8unorm", "write-only");
+      const textureView2 = texture0.createView(schema1, {"format":"rgba8unorm"});
+      const layout0 = __tgpu.bindGroupLayout({ "read": { "texture": schema0, "sampleType": "float", "visibility": ["vertex","fragment","compute"] }, "write": { "storageTexture": schema1, "visibility": ["fragment","compute"] } }).$name("layout");
+      const bindGroup0 = root.createBindGroup(layout0, { "read": textureView1, "write": textureView2 });
+      const buffer0 = root.createBuffer(__d.f32, (buffer) => buffer.write(Uint8Array.from(atob("AAAAQA=="), (char) => char.charCodeAt(0)))).$usage("uniform").$name("scale");
+      const uniform0 = buffer0.as("uniform");
+      return { "image": texture0, "target": textureView0, "group": bindGroup0, "scale": uniform0, "again": uniform0 };
+      });
+          "
+    `);
   });
 
   it('records textures, to create them again at runtime', async () => {
@@ -77,7 +115,9 @@ describe('precompile() diagnostics', () => {
         texture: root.createTexture({ size: [4, 4], format: 'rgba8unorm' }),
       }));
     `);
-    expect(result?.code).toContain('c.texture(0)');
+    expect(result?.code).toContain(
+      'const texture0 = root.createTexture({"size":[4,4],"format":"rgba8unorm"}).$name("texture");',
+    );
   });
 
   it('rejects runtime values passed into the arrow', async () => {

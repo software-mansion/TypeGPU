@@ -1,6 +1,6 @@
 // The cache lives across build time and runtime: made in the arrow, resized and bound after it
 import { d, tgpu, runtime } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
 import { perlin2d, perlin3d } from '@typegpu/noise';
 
 const app = precompile((root) => {
@@ -38,7 +38,7 @@ const app = precompile((root) => {
 });
 
 // Pruned shaders are always minified, so full TypeGPU has to do the same to compare them
-const root = await init({ unstable_minify: true });
+const root = await tgpu.init({ unstable_minify: true });
 const { cache2, vec2u, createCache, resize, createSamples, sample, layout } = app(root);
 
 const cache3 = createCache(4, 5, 6);

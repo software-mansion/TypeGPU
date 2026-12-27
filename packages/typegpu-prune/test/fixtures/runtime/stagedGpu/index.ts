@@ -2,7 +2,7 @@
 // @ts-nocheck -- small programs, whose types are beside the point
 // Resources of staged functions belong to a call, while pipelines are made once
 import { d, std, tgpu, runtime } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
 
 const app = precompile((root) => {
   const out = {};
@@ -317,7 +317,7 @@ const app = precompile((root) => {
   return out;
 });
 
-const gpu = app(await init());
+const gpu = app(await tgpu.init());
 const result = {};
 {
   const f = gpu.gpuPerCall;

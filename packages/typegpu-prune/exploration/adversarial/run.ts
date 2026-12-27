@@ -53,10 +53,10 @@ async function buildCase(item: Case, precompile: boolean, dir: string): Promise<
   const usesLib = /\blib\./.test(item.use);
   await writeFile(
     join(dir, 'index.ts'),
-    `import { init } from '@typegpu/prune';
+    `import { tgpu } from 'typegpu';
 import { app } from './app.ts';
 ${usesLib ? `import * as lib from './lib.ts';` : ''}
-const root = await init();
+const root = await tgpu.init();
 globalThis.result = (async () => { const gpu = await app(root); ${item.use} })();
 await globalThis.result;`,
   );
@@ -158,9 +158,6 @@ for (const { item, dev, pruned } of built) {
   } else {
     outcome = warning ? 'differs, warned' : 'SILENT';
     detail = `${show(expected.value)} became ${show(actual.value)} ${warning}`;
-  }
-  if ('code' in pruned && pruned.code.includes('typegpu/src') && !/\blib\./.test(item.use)) {
-    outcome += ' (TypeGPU in the bundle)';
   }
   rows.push({ name: item.name, outcome, detail });
 }

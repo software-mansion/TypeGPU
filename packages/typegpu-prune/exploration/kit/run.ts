@@ -121,11 +121,11 @@ export const make = (root: any) => runtime.staged((${item.params ?? ''}) => {
         await writeFile(
           join(dir, 'index.ts'),
           `// @ts-nocheck
-import { d } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { d, tgpu } from 'typegpu';
+import { precompile } from '@typegpu/prune';
 import { make } from './lib.ts';
 const app = precompile((root) => ({ make: make(root), d: { vec2f: d.vec2f, vec3f: d.vec3f } }));
-const root = await init();
+const root = await tgpu.init();
 const made = app(root);
 const surface = { width: 800, height: 600, pixelRatio: 1, format: 'bgra8unorm', view: () => document.querySelector('canvas').getContext('webgpu').getCurrentTexture().createView() };
 const record = (fn) => { const encoder = root.createCommandEncoder(); fn(encoder); encoder.submit(); };
@@ -179,8 +179,7 @@ await globalThis.result;`,
       }
     }
     if ('code' in pruned && 'code' in dev) {
-      const unpruned = /typegpu\/src\/(?!shared\/|runtimeMarker)/.test(pruned.code);
-      detail += ` [${await kb(dev.code)} -> ${await kb(pruned.code)}${unpruned ? ', TypeGPU IN THE BUNDLE' : ''}]`;
+      detail += ` [${await kb(dev.code)} -> ${await kb(pruned.code)}]`;
       const real = pruned.warnings.filter((text) => !text.includes('root.device.limits'));
       if (real.length > 0) {
         detail += ` warned: ${short(real.join(' / ')).slice(0, full ? 5000 : 200)}`;

@@ -1,6 +1,6 @@
 /**
- * Runs a `precompile()` arrow on a recording root and turns its result into TypeGPU calls. Bundled together with the user's arrow by the evaluator,
- * so that it shares the same `typegpu` instance.
+ * Runs a `precompile()` arrow on a recording root and turns its result into TypeGPU calls.
+ * Bundled together with the user's arrow by the evaluator, so that it shares the same `typegpu` instance.
  */
 
 import type { TgpuRoot } from 'typegpu';

@@ -1,6 +1,6 @@
 // `prepareJumpFlood` of `@typegpu/sdf`, for a canvas that changes its size
 import { d, std, tgpu } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
 import { prepareJumpFlood } from '@typegpu/sdf';
 
 const app = precompile((root) => {
@@ -24,7 +24,7 @@ const app = precompile((root) => {
   return { maskLayout, forSize, thumbnail: forSize({ width: 16, height: 16 }) };
 });
 
-const root = await init();
+const root = await tgpu.init();
 const { maskLayout, forSize, thumbnail } = app(root);
 const mask = (width: number, height: number) =>
   root.createBindGroup(maskLayout, {

@@ -1,6 +1,6 @@
 // Buffers whose length only runtime knows, though their type of elements is known all along
 import { d, tgpu, type StorageFlag, type TgpuBuffer, runtime } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
 
 const app = precompile((root) => {
   type NumberBuffer = TgpuBuffer<d.WgslArray<d.U32>> & StorageFlag;
@@ -35,7 +35,7 @@ const app = precompile((root) => {
   };
 });
 
-const root = await init({ unstable_minify: true });
+const root = await tgpu.init({ unstable_minify: true });
 const { ofLength, of, Numbers } = app(root);
 const input = (length: number) => Array.from({ length }, (_, i) => i);
 

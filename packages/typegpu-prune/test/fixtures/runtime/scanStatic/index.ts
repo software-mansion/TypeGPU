@@ -1,6 +1,6 @@
 // With a buffer made at build time, the API is what it is without precompiling
-import { d, std } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { d, std, tgpu } from 'typegpu';
+import { precompile } from '@typegpu/prune';
 import { createPrefixScan } from '@typegpu/algorithm';
 
 const app = precompile((root) => {
@@ -12,7 +12,7 @@ const app = precompile((root) => {
 });
 
 // Pruned shaders are always minified, so full TypeGPU has to do the same to compare them
-const root = await init({ unstable_minify: true });
+const root = await tgpu.init({ unstable_minify: true });
 const { buffer, scan } = app(root);
 buffer.write(Array.from({ length: 5000 }, (_, i) => i % 3));
 scan.run();

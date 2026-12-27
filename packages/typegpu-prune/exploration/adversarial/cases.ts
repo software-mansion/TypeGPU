@@ -169,12 +169,12 @@ export const cases: Case[] = [
   c(
     'two roots',
     `export const create = (root) => { let n = 0; return { add: runtime(() => ++n) }; }`,
-    `const other = app(await init()); gpu.add(); gpu.add(); return [gpu.add(), other.add()]`,
+    `const other = app(await tgpu.init()); gpu.add(); gpu.add(); return [gpu.add(), other.add()]`,
   ),
   c(
     'two roots, a variable of the module',
     `let n = 0; export const create = (root) => ({ add: runtime(() => ++n) })`,
-    `const other = app(await init()); gpu.add(); gpu.add(); return [gpu.add(), other.add()]`,
+    `const other = app(await tgpu.init()); gpu.add(); gpu.add(); return [gpu.add(), other.add()]`,
   ),
   c(
     'the same factory called twice',
@@ -638,7 +638,7 @@ export const app = precompile((root) => create(root));`,
   c(
     'an object of a module, changed at runtime',
     `const cache = new Map(); export const create = (root) => ({ get: runtime((k) => { if (!cache.has(k)) cache.set(k, cache.size); return cache.get(k); }) })`,
-    `const other = app(await init()); gpu.get('a'); return [gpu.get('b'), other.get('b')]`,
+    `const other = app(await tgpu.init()); gpu.get('a'); return [gpu.get('b'), other.get('b')]`,
   ),
   c(
     'a label',

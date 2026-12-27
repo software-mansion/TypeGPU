@@ -1,5 +1,5 @@
-import { d } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { d, tgpu } from 'typegpu';
+import { precompile } from '@typegpu/prune';
 import { planFor } from './lib.ts';
 
 const app = precompile((root) => {
@@ -9,7 +9,7 @@ const app = precompile((root) => {
   return { makePlan, Floats, early };
 });
 
-const root = await init();
+const root = await tgpu.init();
 const { makePlan, Floats, early } = app(root);
 const late = makePlan(root.createBuffer(Floats(8)).$usage('storage'));
 

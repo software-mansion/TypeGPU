@@ -1,4 +1,4 @@
-import { tgpu, type TgpuRoot } from 'typegpu';
+import type { TgpuRoot } from 'typegpu';
 import { collectInits } from './runtimeFunction.ts';
 
 export interface PrecompileOptions {

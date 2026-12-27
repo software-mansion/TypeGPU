@@ -1,6 +1,6 @@
 // `create` of `@typegpu/radiance-cascades`, with a size known at build time
 import { d, std, tgpu } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
 import * as rc from '@typegpu/radiance-cascades';
 
 const app = precompile((root) => {
@@ -21,7 +21,7 @@ const app = precompile((root) => {
   return { sceneLayout, cascades, light: root.createUniform(d.vec4f, d.vec4f(0.5, 0.5, 1, 0)) };
 });
 
-const root = await init();
+const root = await tgpu.init();
 const { sceneLayout, cascades, light } = app(root);
 
 const lit = cascades.with(root.createBindGroup(sceneLayout, { light: light.buffer }));

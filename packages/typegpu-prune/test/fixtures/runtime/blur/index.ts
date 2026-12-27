@@ -1,9 +1,10 @@
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
+import { tgpu } from 'typegpu';
 import { createBlur } from './lib.ts';
 
 const blur = precompile((root) => createBlur({ root, radius: 20 }));
 
-const root = await init();
+const root = await tgpu.init();
 const { stats, radius, setStrength, forSize } = blur(root);
 const raw = (size: number) => root.device.createBuffer({ size, usage: 0x80 | 0x8 });
 

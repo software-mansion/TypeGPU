@@ -10,7 +10,7 @@ import {
   type TgpuRoot,
   runtime,
 } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
 
 // What a module's recording methods are handed, in dev and on the pruned root
 type Encoder = GPUCommandEncoder | TgpuCommandEncoder;
@@ -114,7 +114,7 @@ const createParticles = precompile((root: TgpuRoot) => {
   });
 });
 
-const root = await init();
+const root = await tgpu.init();
 const instance = createParticles(root)(5);
 const { target, rawViewGroup } = instance;
 // root.createCommandEncoder(), and the passes begun on it

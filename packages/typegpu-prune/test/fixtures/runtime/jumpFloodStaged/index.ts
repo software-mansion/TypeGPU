@@ -1,7 +1,7 @@
 // `createJumpFlood` of `@typegpu/sdf` as it is, staged: it takes the size along with everything else,
 // and what doesn't depend on it is still done at build time
 import { d, std, tgpu, runtime } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
 import { createJumpFlood } from '@typegpu/sdf';
 
 const app = precompile((root) => {
@@ -29,7 +29,7 @@ const app = precompile((root) => {
   return { maskLayout, forSize, thumbnail: forSize({ width: 16, height: 16 }) };
 });
 
-const root = await init();
+const root = await tgpu.init();
 const { maskLayout, forSize, thumbnail } = app(root);
 const mask = (width: number, height: number) =>
   root.createBindGroup(maskLayout, {

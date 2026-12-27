@@ -324,8 +324,8 @@ const BUILDERS = new Set([
   'unwrap',
 ]);
 const PIPELINE_BUILDERS = /^create(Compute|Render|GuardedCompute)Pipeline$/;
-/** What runtime functions may import from `typegpu`, as the pruned runtime has its own version of it */
-export const RUNTIME_COUNTERPARTS = new Set([
+/** What runtime functions may import from `typegpu`. The rest is called at build time, or reported */
+export const RUNTIME_IMPORTS = new Set([
   'isTexture',
   'isPipeline',
   'readFromArrayBuffer',
@@ -1594,7 +1594,7 @@ export class Stager {
           return this.#sizedArray(sized, args[1]);
         }
       }
-      if (!d.isData(callee) && !RUNTIME_COUNTERPARTS.has(this.#origins.get(callee)?.name ?? '')) {
+      if (!d.isData(callee) && !RUNTIME_IMPORTS.has(this.#origins.get(callee)?.name ?? '')) {
         const unknown = args.find((arg) => arg instanceof Spread || !this.#isKnown(arg));
         this.#fail(
           `'${this.#origins.get(callee)?.name ?? 'a TypeGPU function'}' has to be called at build time, but it's given '${this.#from(unknown)}', known only at runtime`,

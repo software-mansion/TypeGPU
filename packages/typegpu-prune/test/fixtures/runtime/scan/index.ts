@@ -1,6 +1,6 @@
 // Prefix scans of buffers whose sizes only the runtime knows, some called directly, some planned
-import { d, std } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { d, std, tgpu } from 'typegpu';
+import { precompile } from '@typegpu/prune';
 import { createPrefixScan, prefixScan, reduce } from '@typegpu/algorithm';
 
 const app = precompile((root) => {
@@ -15,7 +15,7 @@ const app = precompile((root) => {
 });
 
 // Pruned shaders are always minified, so full TypeGPU has to do the same to compare them
-const root = await init({ unstable_minify: true });
+const root = await tgpu.init({ unstable_minify: true });
 const { Numbers, Floats, plan, scan, max } = app(root);
 
 const input = (length: number) => Array.from({ length }, (_, i) => (i * 7) % 5);

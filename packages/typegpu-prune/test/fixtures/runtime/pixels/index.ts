@@ -1,7 +1,7 @@
 // What `@typegpu/sdf` and `@typegpu/radiance-cascades` draw, for sizes known at build time and staged,
 // to read back on a real GPU
 import { d, std, tgpu, runtime } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
 import * as rc from '@typegpu/radiance-cascades';
 import { createJumpFlood } from '@typegpu/sdf';
 
@@ -50,7 +50,7 @@ const app = precompile((root) => {
   };
 });
 
-const root = await init();
+const root = await tgpu.init();
 const { maskLayout, light, flood, cascades } = app(root);
 
 /** A disc at the center */

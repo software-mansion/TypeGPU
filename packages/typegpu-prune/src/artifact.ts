@@ -6,62 +6,6 @@
 import type { SerializedDataSchema } from 'typegpu/~internal';
 import type { Func } from './ir/nodes.ts';
 
-export type Writer = (
-  output: DataView,
-  offset: number,
-  value: unknown,
-  littleEndian?: boolean,
-  endOffset?: number,
-) => void;
-
-export type Reader = (input: DataView, offset: number, littleEndian?: boolean) => unknown;
-
-/** A schema, reduced to what the CPU needs to move its values in and out of buffers */
-export interface Codec {
-  readonly size: number;
-  readonly align: number;
-  /** For arrays of `u16`, as index buffers are told apart by it */
-  readonly u16?: boolean | undefined;
-  readonly write?: Writer | undefined;
-  readonly read?: Reader | undefined;
-  /** Of structs, for `buffer.patch()`: where each field is, up to the next one, and its codec */
-  readonly fields?:
-    | Readonly<Record<string, readonly [offset: number, end: number, codec: CodecArtifact]>>
-    | undefined;
-  /** Of arrays, as on their schemas */
-  readonly elementCount?: number | undefined;
-}
-
-/** Scalars an array codec can hold */
-export type ScalarKind = 'f32' | 'f16' | 'u32' | 'i32';
-
-/**
- * A codec of an array of scalars, emitted as data. Arrays that differ only in their length
- * would otherwise each get a generated writer and reader of their own
- */
-export interface ArrayCodecArtifact {
-  readonly size: number;
-  readonly align: number;
-  readonly array: { readonly element: ScalarKind; readonly count: number; readonly stride: number };
-}
-
-/**
- * A codec of a runtime-sized array, emitted as data. Called with a length at runtime,
- * as `d.arrayOf(T)` is in TypeGPU, it gives the codec of an array of that many elements
- */
-export interface RuntimeArrayCodecArtifact {
-  readonly size: 0;
-  readonly align: number;
-  readonly runtimeArray: {
-    /** A scalar, read and written as array codecs do, or the codec of one element */
-    readonly element: ScalarKind | Codec | ArrayCodecArtifact;
-    readonly stride: number;
-  };
-}
-
-/** Any codec as emitted */
-export type CodecArtifact = Codec | ArrayCodecArtifact | RuntimeArrayCodecArtifact;
-
 export type ResourceRef =
   | { readonly buffer: number; readonly offset?: number; readonly size?: number }
   | { readonly sampler: number }
@@ -110,6 +54,7 @@ export interface GroupArtifact {
 }
 
 export interface PipelineInputs {
+  readonly name?: string | undefined;
   /** An earlier entry this one was derived from the same pipeline as, using `.with()`. They share a GPU pipeline */
   readonly sharedWith?: number | undefined;
   readonly immediate?: { readonly name: string; readonly schema: number } | undefined;
@@ -121,8 +66,6 @@ export interface ComputePipelineArtifact extends PipelineInputs {
   readonly shader: number;
   readonly entryPoint?: string | undefined;
   readonly groups: (GroupArtifact | null)[];
-  /** The pipeline this one is derived from with `.with()`, which it shares its GPU pipeline with */
-  readonly base?: number | undefined;
 }
 
 export interface GuardedPipelineArtifact {
@@ -135,8 +78,6 @@ export interface GuardedPipelineArtifact {
 export interface RenderPipelineArtifact extends PipelineInputs {
   readonly shader: number;
   readonly groups: (GroupArtifact | null)[];
-  /** As in compute pipelines */
-  readonly base?: number | undefined;
   /** Vertex layout of each vertex buffer slot */
   readonly vertexSlots: number[];
   /** Vertex buffers bound at build time, as [vertex layout, buffer] */
@@ -221,6 +162,8 @@ export type SurfaceNode =
   | { readonly kind: 'array'; readonly items: SurfaceNode[]; readonly frozen?: true }
   /** An element an array doesn't have, as the first one of `[, 1]` */
   | { readonly kind: 'hole' }
+  /** A getter, setter or both of an object, as indices into `functions` */
+  | { readonly kind: 'accessor'; readonly get?: number; readonly set?: number }
   | { readonly kind: 'value'; readonly value: unknown }
   | { readonly kind: 'number'; readonly value: SpecialNumber }
   | { readonly kind: 'undefined' }
@@ -229,8 +172,12 @@ export type SurfaceNode =
   | { readonly kind: 'schema'; readonly id: number }
   /** A partially applied `d.arrayOf(T)` or `d.disarrayOf(T)`, as the runtime-sized array schema */
   | { readonly kind: 'arrayOf'; readonly id: number }
-  /** `binding` is whether it's what `root.createUniform()` and the like return, instead of the buffer within */
-  | { readonly kind: 'buffer'; readonly id: number; readonly binding?: boolean }
+  /** `as` is set for buffers returned as `root.createUniform()` and such give them */
+  | {
+      readonly kind: 'buffer';
+      readonly id: number;
+      readonly as?: 'uniform' | 'mutable' | 'readonly' | undefined;
+    }
   | { readonly kind: 'sampler'; readonly id: number }
   | { readonly kind: 'layout'; readonly id: number }
   | { readonly kind: 'bindGroup'; readonly id: number }
@@ -282,9 +229,6 @@ export interface FunctionArtifact {
   readonly template?: { readonly buffers: number[]; readonly textures: number[] } | undefined;
 }
 
-/** Entries of the tables that belong to a call of a function, by the name of their getter */
-export type TemplateEntries = Partial<Record<keyof AttachContext, number[]>>;
-
 export interface CellArtifact {
   readonly name: string;
   readonly value: SurfaceNode;
@@ -303,12 +247,15 @@ export interface RuntimeTables {
 
 export interface TextureViewArtifact {
   readonly texture: number;
+  readonly name?: string | undefined;
+  /** Not there for views of render attachments */
+  readonly schema?: number | undefined;
   readonly descriptor: GPUTextureViewDescriptor;
 }
 
 export const ARTIFACT_VERSION = 1;
 
-export interface Artifact extends Omit<Tables, 'codecs' | 'shaders'>, RuntimeTables {
+export interface Artifact extends RuntimeTables {
   readonly version: typeof ARTIFACT_VERSION;
   readonly surface: SurfaceNode;
   readonly schemas: SchemaArtifact[];
@@ -323,36 +270,4 @@ export interface Artifact extends Omit<Tables, 'codecs' | 'shaders'>, RuntimeTab
   readonly renderPipelines: RenderPipelineArtifact[];
   readonly textures?: GPUTextureDescriptor[] | undefined;
   readonly textureViews?: TextureViewArtifact[] | undefined;
-}
-
-/** Looks up runtime objects for table entries, used by the generated code that rebuilds the returned value */
-export interface AttachContext {
-  codec(id: number): Codec;
-  /** A codec that can be called as its schema can, when given what calling it does */
-  schema(id: number, make?: (value?: never) => unknown): Codec;
-  /** What calling a schema of a scalar or a vector does */
-  make(key: string): (value?: never) => unknown;
-  makeArray(count: number, element: (value?: never) => unknown): (value?: never) => unknown;
-  vector(type: string, values: (number | boolean)[]): unknown;
-  buildOnly(name: string): unknown;
-  symbol(id: number, description: string): symbol;
-  regexp(id: number, source: string, flags: string): RegExp;
-  weakMap(id: number): WeakMap<object, unknown>;
-  readonly root: unknown;
-  /** A context with its own `entries`, and the rest shared */
-  fork(entries: TemplateEntries): AttachContext;
-  texture(id: number): unknown;
-  textureView(id: number): unknown;
-  /** The codec of `length` elements of a runtime-sized array codec, as `d.arrayOf(T)(length)` */
-  arrayOf(id: number): (length: number) => Codec;
-  buffer(id: number): unknown;
-  /** What `root.createUniform()` and the like return, around a buffer */
-  binding(id: number): unknown;
-  sampler(id: number): unknown;
-  layout(id: number): unknown;
-  bindGroup(id: number): unknown;
-  vertexLayout(id: number): unknown;
-  compute(id: number): unknown;
-  guarded(id: number): unknown;
-  render(id: number): unknown;
 }

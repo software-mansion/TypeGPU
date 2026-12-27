@@ -22,6 +22,7 @@ export const PACKAGE_NAME = '@typegpu/prune';
 /** What the emitted code refers to, see emit.ts */
 const EMITTED_IMPORTS = `import { d as __d, tgpu as __tgpu } from 'typegpu';
 import {
+  buildOnly as __buildOnly,
   createResolvedComputePipeline as __computePipeline,
   createResolvedGuardedComputePipeline as __guardedPipeline,
   createResolvedRenderPipeline as __renderPipeline,
@@ -206,7 +207,7 @@ function collectCall(path: NodePath<t.CallExpression>, code: string, filename: s
   ].join('\n');
 
   const reserved = Object.keys(path.scope.getAllBindings());
-  return { node: path.node, moduleSource, reserved };
+  return { node: fn, moduleSource, reserved };
 }
 
 /**
@@ -327,12 +328,10 @@ export async function transformPrecompile(
     },
   });
 
-  if (calls.length > 0) {
-    s.prepend(`import { ${ATTACH} } from ${JSON.stringify(RUNTIME_ENTRY)};\n`);
-    for (const { local, source, name } of keptImports.values()) {
-      const clause = name === '*' ? `* as ${local}` : `{ ${name} as ${local} }`;
-      s.prepend(`import ${clause} from ${JSON.stringify(source)};\n`);
-    }
+  s.prepend(EMITTED_IMPORTS);
+  for (const { local, source, name } of keptImports.values()) {
+    const clause = name === '*' ? `* as ${local}` : `{ ${name} as ${local} }`;
+    s.prepend(`import ${clause} from ${JSON.stringify(source)};\n`);
   }
 
   return {

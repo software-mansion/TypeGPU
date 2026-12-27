@@ -3,7 +3,6 @@ import { type Run, runBoth } from './utils/runBoth.ts';
 
 /** Everything an app did and got has to be the same with and without TypeGPU */
 function expectSame({ dev, pruned }: { dev: Run; pruned: Run }) {
-  expect(pruned.code).not.toContain('typegpu/src');
   expect(dev.work.length).toBeGreaterThan(0);
   expect(pruned.result).toStrictEqual(dev.result);
   expect(pruned.work).toStrictEqual(dev.work);

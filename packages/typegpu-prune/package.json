@@ -83,6 +83,8 @@
     "unplugin-typegpu": "workspace:^"
   },
   "devDependencies": {
+    "@typegpu/algorithm": "workspace:*",
+    "@typegpu/noise": "workspace:*",
     "@typegpu/radiance-cascades": "workspace:*",
     "@typegpu/sdf": "workspace:*",
     "@typegpu/tgpu-dev-cli": "workspace:*",

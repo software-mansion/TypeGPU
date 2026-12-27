@@ -1,6 +1,6 @@
 /**
  * Runs `test/fixtures/runtime/host` on `host.py`, and compares it with JS: what `main()` gives,
- * and every GPU call.
+ * the GPU work, and contents of buffers.
  *
  *   node packages/typegpu-prune/exploration/host/compare.ts
  */
@@ -38,7 +38,7 @@ function differences(a: unknown, b: unknown, path = 'result'): string[] {
 const { artifact } = await captureFixture('runtime/host/arrow.ts');
 const file = join(mkdtempSync(join(tmpdir(), 'typegpu-prune-host-')), 'artifact.json');
 writeFileSync(file, JSON.stringify(artifact));
-const { dev, pruned } = await runBoth('runtime/host/index.ts');
+const { dev } = await runBoth('runtime/host/index.ts');
 
 const script = fileURLToPath(new URL('./host.py', import.meta.url));
 const output = execFileSync('python3', [script, file], { encoding: 'utf8', maxBuffer: 1e8 });
@@ -53,7 +53,6 @@ const checks = {
     describeGpuWork(asJson(host.log)),
   ),
   'contents of buffers': differences(asJson(dev.writes), writes(host.log)),
-  'every call, as the pruned runtime does it': differences(asJson(pruned.log), host.log),
 };
 console.log(
   `${artifact.functions?.length} functions, ${artifact.cells?.length} cells, ${host.log.length} GPU calls, ${JSON.stringify(artifact).length} bytes of artifact`,

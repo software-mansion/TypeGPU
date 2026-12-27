@@ -1,6 +1,6 @@
 // `createJumpFlood` of `@typegpu/sdf`, with a size known at build time
 import { d, std, tgpu } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
 import { createJumpFlood } from '@typegpu/sdf';
 
 const app = precompile((root) => {
@@ -41,7 +41,7 @@ const app = precompile((root) => {
   return { maskLayout, jumpFlood, circle, texture2d: d.texture2d() };
 });
 
-const root = await init();
+const root = await tgpu.init();
 const { maskLayout, jumpFlood, circle, texture2d } = app(root);
 const mask = () =>
   root.createBindGroup(maskLayout, {

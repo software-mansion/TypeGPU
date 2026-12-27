@@ -1,7 +1,7 @@
 // @ts-nocheck -- small programs, whose types are beside the point
 // How modules of `@typegpu/kit` are written: getters, caches, passes that hold several pipelines
 import { d, readFromArrayBuffer, runtime, std, tgpu, writeToArrayBuffer } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { precompile } from '@typegpu/prune';
 
 const app = precompile((root) => {
   const out = {};
@@ -134,8 +134,6 @@ const app = precompile((root) => {
     const layout = tgpu.bindGroupLayout({ v: { storage: d.u32, access: 'mutable' } });
     const groupOf = (n) => {
       const buffer = root.createBuffer(d.u32, n).$usage('storage');
-      // Now, as otherwise each is made when it's first used
-      root.unwrap(buffer);
       return root.createBindGroup(layout, { v: buffer });
     };
     const [first, second] = [groupOf(1), groupOf(2)];
@@ -222,7 +220,7 @@ const app = precompile((root) => {
   return out;
 });
 
-const gpu = app(await init());
+const gpu = app(await tgpu.init());
 const result = {};
 {
   const own = gpu.getters(3);

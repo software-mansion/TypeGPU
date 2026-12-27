@@ -12,7 +12,6 @@ const SHARED = ['shaderModule', 'computePipeline', 'renderPipeline', 'sampler'];
  * of which there may be less: pipelines and samplers can't be changed, so one does for all calls
  */
 function expectSame({ dev, pruned }: { dev: Run; pruned: Run }) {
-  expect(pruned.code).not.toContain('typegpu/src');
   expect(pruned.result).toStrictEqual(dev.result);
   expect(pruned.work).toStrictEqual(dev.work);
   expect(pruned.writes).toStrictEqual(dev.writes);

@@ -1,6 +1,6 @@
 // The cache is made in the arrow just like the user's own pipelines, and fills itself once attached
-import { common, d } from 'typegpu';
-import { init, precompile } from '@typegpu/prune';
+import { common, d, tgpu } from 'typegpu';
+import { precompile } from '@typegpu/prune';
 import { perlin2d, perlin3d } from '@typegpu/noise';
 
 const app = precompile((root) => {
@@ -30,7 +30,7 @@ const app = precompile((root) => {
 });
 
 // Pruned shaders are always minified, so full TypeGPU has to do the same to compare them
-const root = await init({ unstable_minify: true });
+const root = await tgpu.init({ unstable_minify: true });
 const { samples, sample, draw, size, destroy } = app(root);
 
 sample.dispatchThreads(1024);
