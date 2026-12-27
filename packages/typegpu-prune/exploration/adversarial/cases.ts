@@ -269,6 +269,11 @@ export const app = (root) => ({ a: first(root), b: second(root) });`,
     `gpu.add(); return gpu.n`,
   ),
   c(
+    'a getter among other members, with a setter',
+    `export const create = (root) => { let n = 1; return { a: 1, get n() { return n * this.a; }, set n(v) { n = v; }, z: 2, keys: runtime(function () { return Object.keys(this); }) }; }`,
+    `gpu.n = 5; gpu.a = 2; return [gpu.n, gpu.keys(), Object.keys(gpu)]`,
+  ),
+  c(
     'a getter in a captured object',
     `export const create = (root) => { let n = 0; const o = { get n() { return n; } }; return { read: runtime(() => o.n), add: runtime(() => ++n) }; }`,
     `gpu.add(); return gpu.read()`,

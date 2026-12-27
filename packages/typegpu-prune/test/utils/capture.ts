@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import typegpuPlugin from 'unplugin-typegpu/esbuild';
-import { runtimeFunctions } from '../../src/compiler/evaluate.ts';
+import { inTurn, runtimeFunctions } from '../../src/compiler/evaluate.ts';
 import type { CaptureOptions, CaptureResult } from '../../src/capture.ts';
 
 export async function captureFixture(
@@ -35,6 +35,8 @@ export default () => capture(fn, ${JSON.stringify(options)});
       typegpuPlugin({}),
     ],
   });
-  const { default: run } = await import(pathToFileURL(outfile).href);
-  return run();
+  return inTurn(async () => {
+    const { default: run } = await import(pathToFileURL(outfile).href);
+    return run();
+  });
 }

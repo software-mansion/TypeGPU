@@ -533,7 +533,7 @@ export class Stager {
     }
     const node = meta.ir;
     const { params, body } = this.#residualFunction(
-      new Closure(node, new Env(), { meta }, undefined),
+      new Closure(node, this.#ownEnv(fn, node), { meta }, undefined),
     );
     // Code that was worked out and then dropped has used some too
     const used = new Set<string>();
@@ -554,6 +554,15 @@ export class Stager {
       resources: this.#resources,
       usesLibraries: this.#usesLibraries,
     };
+  }
+
+  /** Where a function of a module runs. An expression with a name can use it to call itself */
+  #ownEnv(fn: Function, node: Func): Env {
+    const env = new Env();
+    if (node[1] !== null) {
+      env.vars.set(node[1], new Var(node[1], this.#region, fn));
+    }
+    return env;
   }
 
   // Diagnostics
@@ -784,8 +793,12 @@ export class Stager {
       return [N.nullLiteral] as Expr;
     }
     const global = GLOBAL_CODE.get(value);
+    if (typeof global === 'string') {
+      return this.#global(global);
+    }
     if (global) {
-      return global;
+      const [type, object, key] = global as unknown as [number, string, string];
+      return [type, this.#global(object), key] as unknown as Expr;
     }
     const wrapped = this.#unwrapped.get(value as object);
     if (wrapped) {
@@ -858,7 +871,7 @@ export class Stager {
             `a ${value.constructor.name} given to TypeGPU at build time is used at runtime`,
           );
         }
-        expr = [N.call, [N.memberAccess, 'Object', 'freeze'], [given]];
+        expr = [N.call, [N.memberAccess, this.#global('Object'), 'freeze'], [given]];
       }
       const dyn = this.#bind(expr, hint, hint);
       this.#residual.set(value, dyn);
@@ -929,11 +942,11 @@ export class Stager {
           ? [N.arrayExpr, (item as unknown[]).map((part) => this.#code(part))]
           : this.#code(item),
       );
-      return settle([J.new, name, [[N.arrayExpr, items]]], name);
+      return settle([J.new, this.#global(name), [[N.arrayExpr, items]]], name);
     }
     if (ArrayBuffer.isView(value)) {
       const items = Array.from(value as unknown as number[], (item) => this.#code(item));
-      return settle([J.new, name, [[N.arrayExpr, items]]], name);
+      return settle([J.new, this.#global(name), [[N.arrayExpr, items]]], name);
     }
     return this.#fail(`${Object.prototype.toString.call(value)} can't be made at runtime`);
   }
@@ -972,6 +985,15 @@ export class Stager {
       this.#captures.set(id, origin ?? { value });
     }
     return [J.captured, id];
+  }
+
+  readonly #globals = new Map<string, CaptureSource>();
+
+  /** A variable that isn't declared anywhere, which the app may have one of the same name as */
+  #global(name: string): Expr {
+    const source = this.#globals.get(name) ?? { global: true, value: () => undefined };
+    this.#globals.set(name, source);
+    return this.#capture(undefined, { source, name });
   }
 
   // Variables
@@ -1034,13 +1056,15 @@ export class Stager {
     if (name === 'NaN' || name === 'Infinity') {
       return Number(name);
     }
-    return Object.hasOwn(PURE_GLOBALS, name) ? PURE_GLOBALS[name] : new Dyn(name, name);
+    return Object.hasOwn(PURE_GLOBALS, name)
+      ? PURE_GLOBALS[name]
+      : new Dyn(this.#global(name), name);
   }
 
   #assign(name: string, value: unknown): void {
     const variable = this.#env.find(name);
     if (!variable) {
-      this.#emit([N.assignmentExpr, name, '=', this.#code(value)]);
+      this.#emit([N.assignmentExpr, this.#global(name), '=', this.#code(value)]);
       return;
     }
     if (this.#region.isNative && (variable.residual === undefined || !variable.isStale)) {
@@ -1063,6 +1087,9 @@ export class Stager {
 
   #captured(name: string): unknown {
     const source = this.#frame.unit.meta.captures[name] as CaptureSource;
+    if (source.global) {
+      return this.#read(name);
+    }
     if (source.cell) {
       return this.#bind(this.#capture(undefined, { source, name }), name, name);
     }
@@ -1517,7 +1544,12 @@ export class Stager {
     }
     const meta = metaOf(callee);
     if (meta?.ir) {
-      return this.#invoke(new Closure(meta.ir, new Env(), { meta }, self), self, args, callee);
+      return this.#invoke(
+        new Closure(meta.ir, this.#ownEnv(callee, meta.ir), { meta }, self),
+        self,
+        args,
+        callee,
+      );
     }
     const known = args.every((arg) => !(arg instanceof Spread) && this.#isKnown(arg));
     if (known && args.length === 1 && elementOf(callee)) {
@@ -1618,7 +1650,7 @@ export class Stager {
       }
     }
     if (callee === (Array.isArray as unknown) && !(first instanceof Dyn)) {
-      return first instanceof Arr;
+      return first instanceof Arr || Array.isArray(first);
     }
     if (callee === (Array.from as unknown) && second !== undefined && this.#isKnown(first)) {
       const items = Array.from(first as ArrayLike<unknown>);
@@ -2209,7 +2241,7 @@ export class Stager {
       }
       if (op === 'in' && ((right instanceof Rec && !right.rest) || isPlain(right))) {
         const has = this.#entries(right)?.some(([key]) => key === String(left));
-        return has || String(left) in {};
+        return has || String(left) in (right instanceof Rec ? {} : (right as object));
       }
       if (!isObject(left) && !isObject(right)) {
         return calculate(left, op, right);
@@ -2235,6 +2267,9 @@ export class Stager {
     if (type === J.captured) {
       const name = (target as string[])[1] as string;
       const source = this.#frame.unit.meta.captures[name] as CaptureSource;
+      if (source.global) {
+        return this.#ref(name);
+      }
       return {
         get: () => this.#captured(name),
         set: (value) =>
@@ -2540,9 +2575,16 @@ export class Stager {
         return this.#array(items);
       }
       case N.objectExpr:
-        return this.#record(
-          Object.entries(a as Record<string, Node>).map(([key, item]) => [key, this.#eval(item)]),
-        );
+        return Array.isArray(a)
+          ? this.#objectWithMembers(a.map(([key, item, computed]) => ['p', key, computed, item]))
+          : this.#record(
+              Object.entries(a as Record<string, Node>).map(([key, item]) => [
+                key,
+                this.#eval(item),
+              ]),
+            );
+      case J.hole:
+        return this.#fail("arrays with holes can't be staged yet");
       case J.object:
         return this.#objectWithMembers(a as unknown[][]);
       default:
@@ -2752,7 +2794,7 @@ export class Stager {
         const entries = this.#entries(object);
         const keys = entries
           ? this.#array(entries.map(([key]) => key))
-          : this.#residualCall([N.memberAccess, 'Object', 'keys'], [object], 'keys');
+          : this.#residualCall([N.memberAccess, this.#global('Object'), 'keys'], [object], 'keys');
         return this.#forOf(a, keys, c);
       }
       case N.break:

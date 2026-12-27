@@ -741,6 +741,60 @@ const app = precompile((root) => {
     });
     out.plainRuntimeCalls = runtime.staged((x) => x);
   }
+  {
+    let reads = 0;
+    const source = {
+      get next() {
+        return ++reads;
+      },
+      scale: 2,
+    };
+    out.outsideGetter = runtime.staged((x) => [source.next * x, source.next, source.scale]);
+  }
+  out.globals = runtime.staged((x) => {
+    const { max } = Math;
+    const pick = x > 2 ? Math.min : max;
+    return [
+      pick(x, 2),
+      JSON.stringify({ x }),
+      [x, 1].map(String),
+      typeof notThere,
+      Number.isInteger(x),
+    ];
+  });
+  out.oddKeys = runtime.staged((x) => {
+    const key = `k${x}`;
+    const o = { b: x, 2: 'two', 1: 'one', [key]: x, ['fixed']: 1 };
+    return [Object.keys(o), o];
+  });
+  out.vectors = runtime.staged((x) => {
+    const v = d.vec3f(1, 2, 3);
+    const w = v.mul(x);
+    v.x = w.y;
+    const i = d.vec2i(x, 7);
+    return [[...v], [...w.zyx], [...v.xy.add(w.xy)], [...i.div(2)], v.kind, [...d.vec3b(x, 0, 1)]];
+  });
+  out.namedSum = runtime.staged(function sum(n) {
+    return n > 0 ? n + sum(n - 1) : 0;
+  });
+  {
+    const bare = Object.assign(Object.create(null), { a: 1 });
+    out.vectorIsArray = runtime.staged((x) => [
+      Array.isArray(d.vec2f(x)),
+      Array.isArray(d.vec2f(1)),
+      'toString' in bare,
+      x,
+    ]);
+  }
+  {
+    let ready = 0;
+    out.initWithin = runtime.staged((x) => {
+      runtime.init(() => {
+        ready += x;
+      });
+      return ready;
+    });
+  }
   return out;
 });
 
@@ -1125,6 +1179,34 @@ const result = {};
 {
   const f = gpu.plainRuntimeCalls;
   result.plainRuntimeCalls = [f(1), gpu.outerRt(5)];
+}
+{
+  const f = gpu.outsideGetter;
+  result.outsideGetter = [f(1), f(5)];
+}
+{
+  const f = gpu.globals;
+  result.globals = [f(1), f(5.5)];
+}
+{
+  const f = gpu.oddKeys;
+  result.oddKeys = [f(1), f(5)];
+}
+{
+  const f = gpu.vectors;
+  result.vectors = [f(1), f(5)];
+}
+{
+  const f = gpu.namedSum;
+  result.namedSum = [f(0), f(4)];
+}
+{
+  const f = gpu.vectorIsArray;
+  result.vectorIsArray = [f(1)];
+}
+{
+  const f = gpu.initWithin;
+  result.initWithin = [f(1), f(5)];
 }
 
 globalThis.result = result;

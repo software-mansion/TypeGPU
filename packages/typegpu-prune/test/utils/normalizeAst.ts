@@ -115,6 +115,8 @@ export function parseExpression(code: string): t.Expression {
   return parser.parseExpression(code, { sourceType: 'module' });
 }
 
+const show = (value: unknown) => JSON.stringify(value)?.slice(0, 80) ?? 'nothing';
+
 /** Where two normalized trees first differ */
 export function diffAst(a: unknown, b: unknown, path = ''): string | undefined {
   if (Object.is(a, b)) {
@@ -133,6 +135,5 @@ export function diffAst(a: unknown, b: unknown, path = ''): string | undefined {
     }
     return undefined;
   }
-  const show = (value: unknown) => JSON.stringify(value)?.slice(0, 80) ?? 'nothing';
   return `${path}: ${show(a)} became ${show(b)}`;
 }

@@ -16,6 +16,18 @@ import { markRuntimeFunctions, mayHaveRuntimeFunctions, usesTypegpu } from './ma
 import type { SerializeResult } from './serialize.ts';
 import type { Options as TypegpuOptions } from 'unplugin-typegpu';
 
+let lastTurn: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs one function at a time. Bundlers transform many modules at once, but evaluating an arrow
+ * replaces globals (`navigator`, `Date`, what `runtime.init()` adds to), which can't overlap.
+ */
+export function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  const turn = lastTurn.then(run);
+  lastTurn = turn.catch(() => {});
+  return turn;
+}
+
 function serializerPath(): string {
   // Source in the monorepo, compiled output once published
   const candidates = ['./serialize.ts', './serialize.js', './serialize.mjs'].map((file) =>
@@ -204,24 +216,27 @@ export default () => serializePrecompiled(fn, options, ${JSON.stringify({ reserv
       ],
     });
 
-    // Every evaluation brings its own copy of TypeGPU, which would otherwise warn about duplicates
-    const globals = globalThis as { __TYPEGPU_VERSION__?: unknown };
-    const hostVersion = globals.__TYPEGPU_VERSION__;
-    delete globals.__TYPEGPU_VERSION__;
-    let mod: { default: () => Promise<SerializeResult> };
-    try {
-      mod = await import(`${pathToFileURL(outFile).href}?t=${Date.now()}`);
-    } finally {
-      if (hostVersion === undefined) {
-        delete globals.__TYPEGPU_VERSION__;
-      } else {
-        globals.__TYPEGPU_VERSION__ = hostVersion;
+    const result = await inTurn(async () => {
+      // Every evaluation brings its own copy of TypeGPU, which would otherwise warn about duplicates
+      const globals = globalThis as { __TYPEGPU_VERSION__?: unknown };
+      const hostVersion = globals.__TYPEGPU_VERSION__;
+      delete globals.__TYPEGPU_VERSION__;
+      let mod: { default: () => Promise<SerializeResult> };
+      try {
+        mod = await import(`${pathToFileURL(outFile).href}?t=${Date.now()}`);
+      } finally {
+        if (hostVersion === undefined) {
+          delete globals.__TYPEGPU_VERSION__;
+        } else {
+          globals.__TYPEGPU_VERSION__ = hostVersion;
+        }
       }
-    }
+      return mod.default();
+    });
     const dependencies = Object.keys(metafile.inputs)
       .map((input) => resolve(input))
       .filter((input) => !input.startsWith(workDir) && !input.includes('/node_modules/'));
-    return { ...(await mod.default()), dependencies };
+    return { ...result, dependencies };
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }

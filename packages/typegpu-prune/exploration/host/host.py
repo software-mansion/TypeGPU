@@ -2293,7 +2293,9 @@ class Root(Host):
             made(result)
             if kind == "object":
                 for key, item in node["entries"].items():
-                    result.props[units(key)] = self.value(item)
+                    result.props[units(key)] = (
+                        self.accessor(item) if item["kind"] == "accessor" else self.value(item)
+                    )
             else:
                 for item in node["items"]:
                     result.items.append(HOLE if item["kind"] == "hole" else self.value(item))
@@ -2328,6 +2330,13 @@ class Root(Host):
             raise Unsupported(f"values of kind '{kind}'")
         result = simple[kind]()
         made(result)
+        return result
+
+    def accessor(self, node):
+        result = Accessor()
+        for name in ("get", "set"):
+            if name in node:
+                setattr(result, name, self.function(node[name]))
         return result
 
     def device_member(self, name):

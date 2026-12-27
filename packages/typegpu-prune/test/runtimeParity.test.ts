@@ -29,7 +29,7 @@ ${body}
   );
 
 describe('what is only known at runtime', () => {
-  it.concurrent.each([
+  it.each([
     ['navigator.language', /navigator\.language was read at build time/],
     ['navigator.maxTouchPoints > 0', /navigator\.maxTouchPoints was read at build time/],
     ['devicePixelRatio', /'devicePixelRatio' was read at build time/],
@@ -39,7 +39,7 @@ describe('what is only known at runtime', () => {
     await expect(transform(`const x = ${code}; return { x };`)).rejects.toThrow(message);
   });
 
-  it.concurrent.each([
+  it.each([
     ['Math.random()', 'Math.random()'],
     ['Date.now()', 'Date.now()'],
     ['+new Date()', 'new Date()'],
@@ -63,8 +63,7 @@ describe('what is only known at runtime', () => {
 });
 
 describe('what can not be kept', () => {
-  it.concurrent.each([
-    ['getters', 'let n = 0; return { get n() { return n; } };', /getters and setters, such as 'n'/],
+  it.each([
     ['symbol keys', "return { [Symbol('a')]: 1 };", /properties with a symbol as the key/],
     [
       'hidden properties',

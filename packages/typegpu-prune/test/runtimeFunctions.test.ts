@@ -113,7 +113,7 @@ ${body}
     await expect(
       transform(`function make(this: { x: number }) { return runtime(() => this.x); }
         return { run: make.call({ x: 1 }) };`),
-    ).rejects.toThrow(/'this' of the function around it can't be used in runtime functions/);
+    ).rejects.toThrow(/'this' of a function around can't be used in runtime functions/);
     const own = 'return { run: runtime(() => ({ a: 1, b() { return (() => this.a)(); } })) };';
     await expect(transform(own)).resolves.toBeDefined();
   });
@@ -123,14 +123,6 @@ ${body}
       const double = (n: number) => ({ get: () => n * 2 });
       return { double: runtime(double), four: runtime(double)(4) };`);
     expect(result?.code).toContain('() => (4 * (2))');
-  });
-
-  it('rejects objects with getters, which would be read once', async () => {
-    await expect(
-      transform(
-        'const clock = { get now() { return 1; } }; return { run: runtime(() => clock.now) };',
-      ),
-    ).rejects.toThrow(/now: getters and setters of objects used at runtime are not supported/);
   });
 
   it('rejects syntax without an IR, pointing at it', async () => {

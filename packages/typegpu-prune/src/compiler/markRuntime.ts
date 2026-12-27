@@ -21,7 +21,8 @@ type FunctionPath = NodePath<
 
 const PRELUDE = [
   'const __tgpuMark = (fn, meta) => ((globalThis.__TYPEGPU_PRUNE_FUNCTIONS__ ??= new WeakMap()).set(fn, meta), fn);',
-  'const __tgpuMarkMethods = (object, metas) => (metas.forEach(([name, meta]) => __tgpuMark(object[name], meta)), object);',
+  // Methods and accessors can't be wrapped where they are, so they're marked once their object exists
+  'const __tgpuMarkMembers = (object, members) => { for (const [key, kind, meta] of members) __tgpuMark(Object.getOwnPropertyDescriptor(object, key)[kind], meta); return object; };',
 ].join(' ');
 /** Methods that change the object they are called on, for telling what is state of a module */
 const MUTATORS =
@@ -122,8 +123,30 @@ function isGpuFunction(path: FunctionPath): boolean {
   return t.isCallExpression(parent) && t.isCallExpression(parent.callee);
 }
 
-function hasOwnThis(path: NodePath): boolean {
-  return path.isFunction() && !path.isArrowFunctionExpression();
+function staticKey(prop: t.ObjectProperty | t.ObjectMethod): string | undefined {
+  if (prop.computed) {
+    return undefined;
+  }
+  return t.isIdentifier(prop.key)
+    ? prop.key.name
+    : t.isStringLiteral(prop.key) || t.isNumericLiteral(prop.key)
+      ? String(prop.key.value)
+      : undefined;
+}
+
+/** The key of a method or accessor, unless what comes after it in the object may replace it */
+function memberKey(path: NodePath<t.ObjectMethod>): string | undefined {
+  const { properties } = path.parent as t.ObjectExpression;
+  const key = staticKey(path.node);
+  const isAccessor = path.node.kind !== 'method';
+  const replaced = properties.slice(properties.indexOf(path.node) + 1).some((prop) => {
+    if (t.isSpreadElement(prop) || staticKey(prop) === undefined) {
+      return true;
+    }
+    const isPair = isAccessor && t.isObjectMethod(prop) && prop.kind !== 'method';
+    return staticKey(prop) === key && !isPair;
+  });
+  return replaced ? undefined : key;
 }
 
 /** Shells come from TypeGPU, and so does `runtime`, though what it's given stays on the CPU */
@@ -205,7 +228,7 @@ export async function markRuntimeFunctions(
   filename: string,
   options: MarkOptions = {},
 ): Promise<{ code: string; map: ReturnType<MagicString['generateMap']> } | undefined> {
-  if (!mayHaveRuntimeFunctions(code)) {
+  if (!options.always && !mayHaveRuntimeFunctions(code)) {
     return undefined;
   }
   const ast = parser.parse(code, {
@@ -239,7 +262,30 @@ export async function markRuntimeFunctions(
   const sources = new Map<string, string>();
   const gpuSources = new Set<string>();
   const functions: { path: FunctionPath; explicit: boolean }[] = [];
-  const marked = new Set<t.Node>();
+  /** Outer ones first */
+  const objects: NodePath<t.ObjectExpression>[] = [];
+  /** Functions marked with `runtime()`, and everything within them */
+  const explicits = new Set<t.Node>();
+  const notes: string[] = [];
+  /** Values that differ each time, made while the module loads */
+  const note = (path: NodePath<t.CallExpression | t.NewExpression>) => {
+    const { callee, arguments: args } = path.node;
+    const text = code.slice(callee.start ?? 0, callee.end ?? 0);
+    const varies = t.isNewExpression(path.node)
+      ? text === 'Date' && args.length === 0
+      : /^(?:Math\.random|(?:Date|performance)\.now|crypto\.(?:getRandomValues|randomUUID))$/.test(
+          text,
+        );
+    if (
+      varies &&
+      !path.getFunctionParent() &&
+      !path.scope.getBinding(text.split('.')[0] as string)
+    ) {
+      notes.push(
+        `${locate(path.node)}: ${text} is called when the module loads, which is at build time for what precompile() uses of it. Everyone gets the value from then.`,
+      );
+    }
+  };
   /** Functions marked by name, as in `runtime(run)` */
   const markedByName = new Set<t.Node>();
   traverse(ast, {
@@ -272,13 +318,7 @@ export async function markRuntimeFunctions(
     CallExpression: note,
     NewExpression: note,
     ImportDeclaration(path) {
-      const { source, specifiers } = path.node;
-      sources.set(source.value, source.value);
-      hasMarker ||=
-        PRUNE.test(source.value) &&
-        specifiers.some(({ local }) =>
-          ['runtime', '*'].includes(importedFromPrune(path.scope, local) ?? ''),
-        );
+      sources.set(path.node.source.value, path.node.source.value);
     },
     Function(path) {
       if (
@@ -287,13 +327,6 @@ export async function markRuntimeFunctions(
         (path.parentPath && path.key === 'callee' && isTransformedGpuFunction(path.parentPath))
       ) {
         path.skip();
-        return;
-      }
-      if (path.isObjectMethod()) {
-        const object = path.parent as t.ObjectExpression;
-        if (namedMethods(object).has(path.node)) {
-          methods.set(object, [...(methods.get(object) ?? []), path as FunctionPath]);
-        }
         return;
       }
       if (
@@ -307,17 +340,14 @@ export async function markRuntimeFunctions(
       if (isGpuFunction(path) || (path.isFunctionDeclaration() && !path.node.id)) {
         return;
       }
-      // What marked functions make is marked too, for when they are called at build time
+      // What a runtime function has inside is a part of its own IR. It can be called at build time
+      // too, though, and then the functions it makes are ones to leave for runtime
       const explicit =
         isMarkerCall(path.scope, path.parent) ||
         markedByName.has(path.node) ||
-        !!path.findParent(({ node }) => marked.has(node));
-      functions.push({ path, explicit });
+        !!path.findParent((parent) => explicits.has(parent.node));
       if (explicit) {
-        marked.add(path.node);
-      }
-      if (marked) {
-        markers++;
+        explicits.add(path.node);
       }
       functions.push({ path, explicit });
     },
@@ -395,14 +425,6 @@ export async function markRuntimeFunctions(
         } else if (isTransformedGpuFunction(inner)) {
           const { scope } = inner.get('callee') as NodePath;
           gpuFunctions.set(inner.node, { path: inner, scope });
-        }
-        if (
-          (inner.isThisExpression() || inner.isIdentifier({ name: 'arguments' })) &&
-          path.isArrowFunctionExpression() &&
-          !inner.findParent((parent) => hasOwnThis(parent) && parent.isDescendant(path))
-        ) {
-          const what = inner.isThisExpression() ? 'this' : 'arguments';
-          error ??= `'${what}' of the function around it can't be used in runtime functions (${locate(inner.node)})`;
         }
       },
     });
@@ -549,12 +571,19 @@ export async function markRuntimeFunctions(
           if (named) {
             return named;
           }
-          const isStaged =
-            t.isMemberExpression(callee) &&
-            t.isIdentifier(callee.property, { name: 'staged' }) &&
-            isMarker(scopeOf(node), callee.object);
-          return isStaged || isMarker(scopeOf(node), callee)
-            ? (node.arguments[0] as t.Expression)
+          const [fn] = node.arguments as t.Expression[];
+          if (isMarker(scopeOf(node), callee)) {
+            return fn;
+          }
+          if (!fn || !t.isMemberExpression(callee) || !isMarker(scopeOf(callee), callee.object)) {
+            return undefined;
+          }
+          if (t.isIdentifier(callee.property, { name: 'staged' })) {
+            return fn;
+          }
+          // Everything exists by the time a runtime function runs, so there's nothing to wait for
+          return t.isIdentifier(callee.property, { name: 'init' })
+            ? t.callExpression(fn, [])
             : undefined;
         },
         gpuFunction(node) {
@@ -655,14 +684,13 @@ export async function markRuntimeFunctions(
     s.appendLeft(node.start ?? 0, '__tgpuMark(');
     s.prependRight(node.end ?? 0, `, ${meta})`);
   }
-  for (const [object, paths] of methods) {
-    const metas = paths.map((path) => {
-      const { key } = path.node as t.ObjectMethod;
-      const name = t.isIdentifier(key) ? key.name : (key as t.StringLiteral).value;
-      return `[${JSON.stringify(name)}, ${instrument(path, false)}]`;
-    });
-    s.appendLeft(object.start ?? 0, '__tgpuMarkMethods(');
-    s.prependRight(object.end ?? 0, `, [${metas.join(', ')}])`);
+  // After functions, so that the ones ending where an object they return does are closed after it
+  for (const { node } of objects) {
+    const marked = members.get(node);
+    if (marked) {
+      s.appendLeft(node.start ?? 0, '__tgpuMarkMembers(');
+      s.prependRight(node.end ?? 0, `, [${marked.join(', ')}])`);
+    }
   }
   s.prepend(
     `${PRELUDE}${notes.length > 0 ? ` const __tgpuNotes = ${JSON.stringify(notes)};` : ''}\n`,
