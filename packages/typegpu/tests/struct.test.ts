@@ -729,24 +729,86 @@ describe('struct', () => {
     expect(copy).not.toBe(struct);
   });
 
-  // TODO(#2519): make this resolve throw an error
-  // it('does not resolve struct casts when it needs a ref', () => {
-  //   const Boid = d.struct({ pos: d.vec2u, id: d.u32 });
-  //   const Bird = d.struct({ pos: d.vec2u, id: d.u32 });
+  it('does not resolve struct casts when it needs a ref', () => {
+    const Boid = d.struct({ pos: d.vec2u, id: d.u32 });
+    const Bird = d.struct({ pos: d.vec2u, id: d.u32 });
 
-  //   const modify = tgpu.fn([d.ptrFn(Bird)])((bird) => {
-  //     'use gpu';
-  //     bird.$.id += 1;
-  //   });
+    const modify = tgpu.fn([d.ptrFn(Bird)])((bird) => {
+      'use gpu';
+      bird.$.id += 1;
+    });
 
-  //   const main = tgpu.fn([])(() => {
-  //     'use gpu';
-  //     const boid = Boid();
-  //     modify(d.ref(boid));
-  //   });
+    const main = tgpu.fn([])(() => {
+      'use gpu';
+      const boid = Boid();
+      modify(d.ref(boid));
+    });
 
-  //   expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot();
-  // });
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:main: Cannot convert 'd.ref(boid)' of type 'ptr<function, struct:Boid, read-write>' to any of the target types: [ptr]]
+    `);
+  });
+
+  it('does not resolve struct casts when implicitly passing a struct to a pointer parameter', () => {
+    const Boid = d.struct({ pos: d.vec2u, id: d.u32 });
+    const Bird = d.struct({ pos: d.vec2u, id: d.u32 });
+
+    const modify = tgpu.fn([d.ptrFn(Bird)])((bird) => {
+      'use gpu';
+      bird.$.id += 1;
+    });
+
+    const main = tgpu.fn([])(() => {
+      'use gpu';
+      const boid = Boid();
+      // @ts-expect-error: A value is not a pointer
+      modify(boid);
+    });
+
+    expect(() => tgpu.resolve([main])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:main: Cannot convert 'boid' of type 'struct:Boid' to any of the target types: [ptr]]
+    `);
+  });
+
+  it('resolves struct casts when dereferencing an implicit pointer', () => {
+    const Boid = d.struct({ pos: d.vec2u, id: d.u32 });
+    const Bird = d.struct({ pos: d.vec2u, id: d.u32 });
+    const layout = tgpu.bindGroupLayout({
+      boids: { storage: d.arrayOf(Boid), access: 'mutable' },
+    });
+
+    const main = tgpu.fn(
+      [],
+      Bird,
+    )(() => {
+      'use gpu';
+      const boid = layout.$.boids[0]!;
+      return boid;
+    });
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "struct Boid {
+        pos: vec2u,
+        id: u32,
+      }
+
+      @group(0) @binding(0) var<storage, read_write> boids: array<Boid>;
+
+      struct Bird {
+        pos: vec2u,
+        id: u32,
+      }
+
+      fn main() -> Bird {
+        let boid = (&boids[0i]);
+        return Bird((*boid).pos, (*boid).id);
+      }"
+    `);
+  });
 });
 
 describe('WgslStruct', () => {

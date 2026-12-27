@@ -1,6 +1,5 @@
 import { isWgslBuffer, type WgslBuffer } from '../data/buffer.ts';
-import { UnknownData } from '../data/dataTypes.ts';
-import { undecorate } from '../data/dataTypes.ts';
+import { isDisarray, isUnstruct, UnknownData, undecorate } from '../data/dataTypes.ts';
 import { derefSnippet, RefOperator } from '../data/ref.ts';
 import { schemaCallWrapperGPU } from '../data/schemaCallWrapper.ts';
 import { snip, withDataType, type Snippet } from '../data/snippet.ts';
@@ -11,9 +10,11 @@ import {
   type F16,
   type F32,
   type I32,
+  isAtomic,
   isMat,
   isPtr,
   isVec,
+  isWgslArray,
   isWgslStruct,
   type Ptr,
   type U32,
@@ -41,17 +42,56 @@ const INFINITE_RANK: ConversionRankInfo = {
   action: 'none',
 };
 
+function isSameWgslType(a: BaseData, b: BaseData): boolean {
+  const trueA = undecorate(a);
+  const trueB = undecorate(b);
+
+  if (trueA === trueB) {
+    return true;
+  }
+
+  if (trueA.type !== trueB.type) {
+    return false;
+  }
+
+  if ((isWgslStruct(trueA) && isWgslStruct(trueB)) || (isUnstruct(trueA) && isUnstruct(trueB))) {
+    // Structs in WGSL are nominally typed; distinct struct schemas are different types.
+    return false;
+  }
+
+  if ((isWgslArray(trueA) && isWgslArray(trueB)) || (isDisarray(trueA) && isDisarray(trueB))) {
+    return (
+      trueA.elementCount === trueB.elementCount &&
+      isSameWgslType(trueA.elementType, trueB.elementType)
+    );
+  }
+
+  if (isAtomic(trueA) && isAtomic(trueB)) {
+    return isSameWgslType(trueA.inner, trueB.inner);
+  }
+
+  if (isPtr(trueA) && isPtr(trueB)) {
+    return isSameWgslType(trueA.inner, trueB.inner);
+  }
+
+  if (isWgslBuffer(trueA) && isWgslBuffer(trueB)) {
+    return trueA.byteSize === trueB.byteSize;
+  }
+
+  return true;
+}
+
 function getAutoConversionRank(src: BaseData, dest: BaseData): ConversionRankInfo {
   const trueSrc = undecorate(src);
   const trueDst = undecorate(dest);
 
-  if (
-    isPtr(trueSrc) &&
-    isPtr(trueDst) &&
-    isWgslBuffer(trueSrc.inner) &&
-    isWgslBuffer(trueDst.inner)
-  ) {
-    return fitsBufferParameter(trueSrc.inner, trueDst.inner)
+  if (isPtr(trueSrc) && isPtr(trueDst)) {
+    if (isWgslBuffer(trueSrc.inner) && isWgslBuffer(trueDst.inner)) {
+      return fitsBufferParameter(trueSrc.inner, trueDst.inner)
+        ? { rank: 0, action: 'none' }
+        : INFINITE_RANK;
+    }
+    return isSameWgslType(trueSrc.inner, trueDst.inner)
       ? { rank: 0, action: 'none' }
       : INFINITE_RANK;
   }
@@ -110,16 +150,39 @@ function getImplicitConversionRank(src: BaseData, dest: BaseData): ConversionRan
     isPtr(trueSrc) &&
     // Only dereferencing implicit pointers, otherwise we'd have a types mismatch between TS and WGSL
     trueSrc.implicit &&
-    getAutoConversionRank(trueSrc.inner, trueDst).rank < Number.POSITIVE_INFINITY
+    !isPtr(trueDst)
   ) {
-    return { rank: 0, action: 'deref' };
+    const innerConversion = getConversionRank(trueSrc.inner, trueDst, true);
+    if (innerConversion.rank < Number.POSITIVE_INFINITY) {
+      if (innerConversion.action === 'none') {
+        return { rank: innerConversion.rank, action: 'deref' };
+      }
+      if (innerConversion.action === 'cast' || innerConversion.action === 'abstract-cast') {
+        return {
+          rank: innerConversion.rank,
+          action: innerConversion.action,
+          targetType: innerConversion.targetType,
+        };
+      }
+    }
+    return INFINITE_RANK;
   }
 
-  if (
-    isPtr(trueDst) &&
-    getAutoConversionRank(trueSrc, trueDst.inner).rank < Number.POSITIVE_INFINITY
-  ) {
-    return { rank: 1, action: 'ref' };
+  if (!isPtr(trueSrc) && isPtr(trueDst)) {
+    if (isWgslBuffer(trueSrc) && isWgslBuffer(trueDst.inner)) {
+      return fitsBufferParameter(trueSrc, trueDst.inner)
+        ? { rank: 1, action: 'ref' }
+        : INFINITE_RANK;
+    }
+    const innerAuto = getAutoConversionRank(trueSrc, trueDst.inner);
+    if (
+      innerAuto.rank < Number.POSITIVE_INFINITY &&
+      innerAuto.action === 'none' &&
+      (innerAuto.rank > 0 || isSameWgslType(trueSrc, trueDst.inner))
+    ) {
+      return { rank: 1, action: 'ref' };
+    }
+    return INFINITE_RANK;
   }
 
   const primitivePreference = {
@@ -278,7 +341,17 @@ export function getBestConversion(
     return explicitResult;
   }
 
-  const implicitResult = findBestType(types, uniqueTargetTypes, true);
+  const implicitTargetTypes = targetTypes
+    ? uniqueTargetTypes
+    : [
+        ...new Set(
+          uniqueTargetTypes.flatMap((t) =>
+            isPtr(t) && t.implicit ? [t, undecorate(t.inner)] : [t],
+          ),
+        ),
+      ];
+
+  const implicitResult = findBestType(types, implicitTargetTypes, true);
   if (implicitResult) {
     return implicitResult;
   }
@@ -311,31 +384,36 @@ function applyActionToSnippet(
       );
     case 'deref':
       return derefSnippet(snippet);
-    case 'abstract-cast':
-      const converted = schemaCallWrapperGPU(ctx, targetType, snippet);
+    case 'abstract-cast': {
+      const sourceSnippet =
+        isPtr(snippet.dataType) && snippet.dataType.implicit ? derefSnippet(snippet) : snippet;
+      const converted = schemaCallWrapperGPU(ctx, targetType, sourceSnippet);
 
-      if (DEV && verbose && converted.value !== snippet.value) {
+      if (DEV && verbose && converted.value !== sourceSnippet.value) {
         logger.warn(
           'implicit-conversion',
-          `Implicit abstract conversion from ${stringifySnippet(snippet)}: ${safeStringify(snippet.dataType)} to ${safeStringify(targetType)} changes the value to ${stringifySnippet(converted)}. Use an explicit conversion if this behavior is intended.`,
+          `Implicit abstract conversion from ${stringifySnippet(sourceSnippet)}: ${safeStringify(sourceSnippet.dataType)} to ${safeStringify(targetType)} changes the value to ${stringifySnippet(converted)}. Use an explicit conversion if this behavior is intended.`,
         );
       }
 
       return converted;
+    }
     case 'cast': {
-      if (isWgslStruct(snippet.dataType) && isWgslStruct(targetType)) {
-        const typeName = getName(snippet.dataType) ?? '<unnamed>';
+      const sourceSnippet =
+        isPtr(snippet.dataType) && snippet.dataType.implicit ? derefSnippet(snippet) : snippet;
+      if (isWgslStruct(sourceSnippet.dataType) && isWgslStruct(targetType)) {
+        const typeName = getName(sourceSnippet.dataType) ?? '<unnamed>';
         const targetName = getName(targetType) ?? '<unnamed>';
 
         // Struct to struct casting
-        if (snippet.possibleSideEffects) {
+        if (sourceSnippet.possibleSideEffects) {
           throw new Error(
             `Cannot resolve struct cast from '${typeName}' to '${targetName}'. Store the value to a variable first, then cast it.`,
           );
         }
 
         const propSnips = Object.entries(targetType.propTypes).map(([key, dataType]) => {
-          const accessedProp = accessStructProp(snippet, key);
+          const accessedProp = accessStructProp(sourceSnippet, key);
           if (!accessedProp) {
             throw new Error(
               `Cannot auto-convert struct '${typeName}' to '${targetName}' because the property '${key}' is missing.`,
@@ -358,7 +436,7 @@ function applyActionToSnippet(
         );
       }
       // Casting means calling the schema with the snippet as an argument.
-      return schemaCallWrapperGPU(ctx, targetType, snippet);
+      return schemaCallWrapperGPU(ctx, targetType, sourceSnippet);
     }
     default: {
       assertExhaustive(action.action, 'applyActionToSnippet');

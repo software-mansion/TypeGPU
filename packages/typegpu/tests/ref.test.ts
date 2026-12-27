@@ -387,7 +387,7 @@ describe('d.ref', () => {
   });
 
   it('fails when passing a reference of a value to a function expecting a pointer', () => {
-    const increment = tgpu.fn([d.ptrFn(d.f32)])((p) => {
+    const increment = tgpu.fn([d.ptrFn(d.i32)])((p) => {
       p.$ += 1;
     });
 
@@ -523,6 +523,98 @@ describe('d.ref', () => {
         let pos = (&positions[0i]);
         advance(pos);
         pos;
+      }"
+    `);
+  });
+
+  it('disallows implicit casts between incompatible pointer inner types', () => {
+    const modifyU32 = tgpu.fn([d.ptrFn(d.u32)])((numRef) => {
+      'use gpu';
+      numRef.$ += 1;
+    });
+
+    const mismatchScalar = tgpu.fn([])(() => {
+      'use gpu';
+      const num = d.ref(d.f32());
+      modifyU32(num);
+    });
+
+    expect(() => tgpu.resolve([mismatchScalar])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:mismatchScalar: Cannot convert 'num' of type 'ptr<function, f32, read-write>' to any of the target types: [ptr]]
+    `);
+
+    const incrementF32 = tgpu.fn([d.ptrFn(d.f32)])((p) => {
+      'use gpu';
+      p.$ += 1;
+    });
+
+    const mismatchConcretizedLiteral = tgpu.fn([])(() => {
+      'use gpu';
+      const num = d.ref(1);
+      incrementF32(num);
+    });
+
+    expect(() => tgpu.resolve([mismatchConcretizedLiteral])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:mismatchConcretizedLiteral: Cannot convert 'num' of type 'ptr<function, i32, read-write>' to any of the target types: [ptr]]
+    `);
+
+    const takeU32Array = tgpu.fn([d.ptrFn(d.arrayOf(d.u32, 4))])((arr) => {
+      'use gpu';
+      arr.$[0] = 1;
+    });
+
+    const mismatchArrayElement = tgpu.fn([])(() => {
+      'use gpu';
+      const arr = d.arrayOf(d.f32, 4)();
+      takeU32Array(d.ref(arr));
+    });
+
+    expect(() => tgpu.resolve([mismatchArrayElement])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:mismatchArrayElement: Cannot convert 'd.ref(arr)' of type 'ptr<function, arrayOf(f32, 4), read-write>' to any of the target types: [ptr]]
+    `);
+
+    const takeF32Array2 = tgpu.fn([d.ptrFn(d.arrayOf(d.f32, 2))])((arr) => {
+      'use gpu';
+      arr.$[0] = 1;
+    });
+
+    const mismatchArrayLength = tgpu.fn([])(() => {
+      'use gpu';
+      const arr = d.arrayOf(d.f32, 4)();
+      takeF32Array2(d.ref(arr));
+    });
+
+    expect(() => tgpu.resolve([mismatchArrayLength])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:mismatchArrayLength: Cannot convert 'd.ref(arr)' of type 'ptr<function, arrayOf(f32, 4), read-write>' to any of the target types: [ptr]]
+    `);
+
+    const takeF32Array4 = tgpu.fn([d.ptrFn(d.arrayOf(d.f32, 4))])((arr) => {
+      'use gpu';
+      arr.$[0] = 1;
+    });
+
+    const matchingArray = tgpu.fn([])(() => {
+      'use gpu';
+      const arr = d.arrayOf(d.f32, 4)();
+      takeF32Array4(d.ref(arr));
+    });
+
+    expect(tgpu.resolve([matchingArray])).toMatchInlineSnapshot(`
+      "fn takeF32Array4(arr: ptr<function, array<f32, 4>>) {
+        (*arr)[0i] = 1f;
+      }
+
+      fn matchingArray() {
+        var arr = array<f32, 4>();
+        takeF32Array4((&arr));
       }"
     `);
   });

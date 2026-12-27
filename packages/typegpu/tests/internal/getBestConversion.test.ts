@@ -188,14 +188,75 @@ describe('getBestConversion', () => {
     expect(resFail).toBeUndefined();
   });
 
-  // TODO(#2519): This would require multiple passes of the conversion algorithm - maybe something to consider in the future
-  // it('handles types needing deref and cast', () => {
-  //   const res = getBestConversion([ptrI32, f32]);
-  //   expect(res?.targetType).toBe(f32);
-  //   expect(res?.actions).toEqual([
-  //     { sourceIndex: 0, action: 'cast', targetType: f32 }, // Implicit deref + cast
-  //     { sourceIndex: 1, action: 'none' },
-  //   ]);
-  //   expect(res?.hasImplicitConversions).toBe(true);
-  // });
+  it('handles types needing deref and cast', () => {
+    const ptrI32 = INTERNAL_createPtr('private', d.i32, 'read-write', /* implicit */ true);
+    const res = getBestConversion([ptrI32, d.f32]);
+    expect(res?.targetType).toBe(d.f32);
+    expect(res?.actions).toEqual([
+      { sourceIndex: 0, action: 'cast', targetType: d.f32 }, // Implicit deref + cast
+      { sourceIndex: 1, action: 'none' },
+    ]);
+    expect(res?.hasImplicitConversions).toBe(true);
+
+    const resTwoImplicitPtrs = getBestConversion([ptrI32, ptrF32]);
+    expect(resTwoImplicitPtrs?.targetType).toBe(d.f32);
+    expect(resTwoImplicitPtrs?.actions).toEqual([
+      { sourceIndex: 0, action: 'cast', targetType: d.f32 },
+      { sourceIndex: 1, action: 'deref' },
+    ]);
+    expect(resTwoImplicitPtrs?.hasImplicitConversions).toBe(true);
+
+    const resPreferHigherRankInner = getBestConversion([ptrF32, d.u32]);
+    expect(resPreferHigherRankInner?.targetType).toBe(d.f32);
+    expect(resPreferHigherRankInner?.actions).toEqual([
+      { sourceIndex: 0, action: 'deref' },
+      { sourceIndex: 1, action: 'cast', targetType: d.f32 },
+    ]);
+    expect(resPreferHigherRankInner?.hasImplicitConversions).toBe(true);
+  });
+
+  it('handles implicit pointer struct deref and cast', () => {
+    const Boid = d.struct({ pos: d.vec2u, id: d.u32 });
+    const Bird = d.struct({ pos: d.vec2u, id: d.u32 });
+    const ptrBoid = INTERNAL_createPtr('storage', Boid, 'read-write', /* implicit */ true);
+
+    const castRes = getBestConversion([ptrBoid], [Bird]);
+    expect(castRes?.targetType).toBe(Bird);
+    expect(castRes?.actions).toEqual([{ sourceIndex: 0, action: 'cast', targetType: Bird }]);
+    expect(castRes?.hasImplicitConversions).toBe(true);
+
+    const preferExactRes = getBestConversion([ptrBoid], [Bird, Boid]);
+    expect(preferExactRes?.targetType).toBe(Boid);
+    expect(preferExactRes?.actions).toEqual([{ sourceIndex: 0, action: 'deref' }]);
+    expect(preferExactRes?.hasImplicitConversions).toBe(false);
+  });
+
+  it('rejects incompatible pointer conversions and simultaneous cast+ref', () => {
+    const Boid = d.struct({ pos: d.vec2u, id: d.u32 });
+    const Bird = d.struct({ pos: d.vec2u, id: d.u32 });
+    const ptrBoidImplicit = INTERNAL_createPtr('storage', Boid, 'read-write', /* implicit */ true);
+
+    expect(getBestConversion([d.ptrFn(d.f32)], [d.ptrFn(d.u32)])).toBeUndefined();
+    expect(getBestConversion([d.ptrFn(Boid)], [d.ptrFn(Bird)])).toBeUndefined();
+    expect(getBestConversion([Boid], [d.ptrFn(Bird)])).toBeUndefined();
+    expect(getBestConversion([ptrBoidImplicit], [d.ptrFn(Bird)])).toBeUndefined();
+    expect(getBestConversion([d.ptrFn(d.i32)], [d.f32])).toBeUndefined();
+
+    expect(
+      getBestConversion([d.ptrFn(d.arrayOf(d.f32, 4))], [d.ptrFn(d.arrayOf(d.u32, 4))]),
+    ).toBeUndefined();
+    expect(
+      getBestConversion([d.ptrFn(d.arrayOf(d.f32, 4))], [d.ptrFn(d.arrayOf(d.f32, 2))]),
+    ).toBeUndefined();
+    expect(
+      getBestConversion([d.ptrFn(d.arrayOf(d.f32, 4))], [d.ptrFn(d.arrayOf(d.f32, 4))])?.actions,
+    ).toEqual([{ sourceIndex: 0, action: 'none' }]);
+
+    expect(
+      getBestConversion([d.ptrFn(d.atomic(d.u32))], [d.ptrFn(d.atomic(d.i32))]),
+    ).toBeUndefined();
+    expect(
+      getBestConversion([d.ptrFn(d.atomic(d.u32))], [d.ptrFn(d.atomic(d.u32))])?.actions,
+    ).toEqual([{ sourceIndex: 0, action: 'none' }]);
+  });
 });
