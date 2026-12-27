@@ -19,7 +19,7 @@ import {
   type WgslStruct,
 } from '../../data/wgslTypes.ts';
 import { invariant } from '../../errors.ts';
-import { resolve } from '../../resolutionCtx.ts';
+import { resolve, type ResolvedShader } from '../../resolutionCtx.ts';
 import type { TgpuNamable } from '../../shared/meta.ts';
 import { getName, PERF, setName } from '../../shared/meta.ts';
 import type { InferInput } from '../../shared/repr.ts';
@@ -49,7 +49,7 @@ import {
 import type { TgpuFragmentFn } from '../function/tgpuFragmentFn.ts';
 import type { TgpuVertexFn } from '../function/tgpuVertexFn.ts';
 import { namespace } from '../resolve/namespace.ts';
-import type { ExperimentalTgpuRoot } from '../root/rootTypes.ts';
+import type { ExperimentalTgpuRoot, TgpuRoot } from '../root/rootTypes.ts';
 import type { TgpuSlot } from '../slot/slotTypes.ts';
 import { connectAttributesToShader } from '../vertexLayout/connectAttributesToShader.ts';
 import { isVertexLayout, type TgpuVertexLayout } from '../vertexLayout/vertexLayout.ts';
@@ -375,10 +375,40 @@ export type RenderPipelineCoreOptions = {
   slotBindings: [TgpuSlot<unknown>, unknown][];
   /** Undefined for precompiled pipelines, which are never resolved again */
   descriptor: TgpuRenderPipeline.Descriptor | undefined;
+  resolved?: ResolvedRenderPipeline | undefined;
 };
+
+export interface ResolvedRenderPipeline {
+  code: string;
+  bindGroupLayouts: TgpuBindGroupLayout[];
+  vertexLayouts: TgpuVertexLayout[];
+  /** One for each of `vertexLayouts`, with the locations the shader reads attributes from */
+  vertexBuffers: GPUVertexBufferLayout[];
+  /**
+   * Undefined for pipelines without a fragment shader. Targets without a format
+   * get the preferred canvas format, as in `root.createRenderPipeline`.
+   */
+  targets?: ({ key?: string; target: NonNullable<TgpuColorTargetState> } | null)[] | undefined;
+  primitive?: GPUPrimitiveState | undefined;
+  depthStencil?: GPUDepthStencilState | undefined;
+  multisample?: GPUMultisampleState | undefined;
+}
 
 export function INTERNAL_createRenderPipeline(options: RenderPipelineCoreOptions) {
   return new TgpuRenderPipelineImpl(new RenderPipelineCore(options), {});
+}
+
+/** Creates a pipeline out of a shader resolved ahead of time, e.g. by `@typegpu/prune` at build time */
+export function INTERNAL_createResolvedRenderPipeline(
+  root: TgpuRoot,
+  resolved: ResolvedRenderPipeline,
+): TgpuRenderPipeline {
+  return INTERNAL_createRenderPipeline({
+    root: root as ExperimentalTgpuRoot,
+    slotBindings: [],
+    descriptor: undefined,
+    resolved,
+  });
 }
 
 export function INTERNAL_restoreRenderPipeline(
@@ -961,12 +991,41 @@ class RenderPipelineCore implements SelfResolvable {
     return this.#memo as Memo;
   }
 
-  public resolveAndCreateShaderModule() {
-    const { root, descriptor: tgpuDescriptor } = this.options;
-    if (!tgpuDescriptor) {
+  #resolve(): {
+    resolutionResult: ResolvedShader;
+    connectedTargets: (ConnectedTarget | null)[];
+    connectedAttribs: ReturnType<typeof connectAttributesToShader>;
+  } {
+    const { root, descriptor, resolved } = this.options;
+    if (resolved) {
+      return {
+        resolutionResult: {
+          code: resolved.code,
+          usedBindGroupLayouts: resolved.bindGroupLayouts,
+          catchall: undefined,
+          logResources: undefined,
+          usedImmediate: undefined,
+        },
+        connectedTargets: (resolved.targets ?? []).map(
+          (target) =>
+            target && {
+              key: target.key,
+              target: {
+                ...target.target,
+                format: target.target.format ?? navigator.gpu.getPreferredCanvasFormat(),
+              },
+            },
+        ),
+        connectedAttribs: {
+          usedVertexLayouts: resolved.vertexLayouts,
+          bufferDefinitions: resolved.vertexBuffers,
+        },
+      };
+    }
+    if (!descriptor) {
       throw new Error('Precompiled pipelines are never resolved again.');
     }
-    const device = root.device;
+
     const enableExtensions = wgslEnableExtensions.filter((extension) =>
       root.enabledFeatures.has(wgslEnableExtensionToFeatureName[extension]),
     );
@@ -983,6 +1042,28 @@ class RenderPipelineCore implements SelfResolvable {
       }),
     );
 
+    const { vertex, fragment, attribs = {}, targets } = descriptor;
+    const connectedAttribs = connectAttributesToShader(
+      (vertex as TgpuVertexFn)?.shell?.in ?? this.#latestAutoVertexIn ?? {},
+      attribs,
+    );
+
+    // If the fragment output is a single builtin, then this.#latestAutoFragmentOut doesn't
+    // retain that information, that's why we use that here and fallback to this.#latestAutoFragmentOut.
+    // One other reason is that if the shelled fragment has already been resolved in this namespace,
+    // then this.#latestAutoFragmentOut will be undefined.
+    const fragmentOut =
+      (fragment as TgpuFragmentFn)?.shell?.returnType ?? this.#latestAutoFragmentOut;
+    const connectedTargets = fragmentOut ? connectTargetsToShader(fragmentOut, targets) : [];
+
+    return { resolutionResult, connectedTargets, connectedAttribs };
+  }
+
+  public resolveAndCreateShaderModule() {
+    const { root, descriptor: tgpuDescriptor, resolved } = this.options;
+    const device = root.device;
+    const { resolutionResult, connectedTargets, connectedAttribs } = this.#resolve();
+    const { primitive, depthStencil, multisample } = resolved ?? tgpuDescriptor ?? {};
     const { code, usedBindGroupLayouts, catchall, usedImmediate } = resolutionResult;
 
     if (catchall !== undefined) {
@@ -999,20 +1080,6 @@ class RenderPipelineCore implements SelfResolvable {
       label: `${getName(this) ?? '<unnamed>'} - Shader`,
       code,
     });
-
-    const { vertex, fragment, attribs = {}, targets } = tgpuDescriptor;
-    const connectedAttribs = connectAttributesToShader(
-      (vertex as TgpuVertexFn)?.shell?.in ?? this.#latestAutoVertexIn ?? {},
-      attribs,
-    );
-
-    // If the fragment output is a single builtin, then this.#latestAutoFragmentOut doesn't
-    // retain that information, that's why we use that here and fallback to this.#latestAutoFragmentOut.
-    // One other reason is that if the shelled fragment has already been resolved in this namespace,
-    // then this.#latestAutoFragmentOut will be undefined.
-    const fragmentOut =
-      (fragment as TgpuFragmentFn)?.shell?.returnType ?? this.#latestAutoFragmentOut;
-    const connectedTargets = fragmentOut ? connectTargetsToShader(fragmentOut, targets) : [];
 
     const descriptor: GPURenderPipelineDescriptor = {
       layout: device.createPipelineLayout({
@@ -1031,33 +1098,33 @@ class RenderPipelineCore implements SelfResolvable {
       descriptor.label = label;
     }
 
-    if (tgpuDescriptor.fragment) {
+    if (resolved?.targets ?? tgpuDescriptor?.fragment) {
       descriptor.fragment = {
         module,
         targets: connectedTargets.map((target) => (target ? target.target : null)),
       };
     }
 
-    if (tgpuDescriptor.primitive) {
-      if (isWgslData(tgpuDescriptor.primitive.stripIndexFormat)) {
+    if (primitive) {
+      if (isWgslData(primitive.stripIndexFormat)) {
         descriptor.primitive = {
-          ...tgpuDescriptor.primitive,
+          ...primitive,
           stripIndexFormat: {
             u32: 'uint32',
             u16: 'uint16',
-          }[tgpuDescriptor.primitive.stripIndexFormat.type] as GPUIndexFormat,
+          }[primitive.stripIndexFormat.type] as GPUIndexFormat,
         };
       } else {
-        descriptor.primitive = tgpuDescriptor.primitive as GPUPrimitiveState;
+        descriptor.primitive = primitive as GPUPrimitiveState;
       }
     }
 
-    if (tgpuDescriptor.depthStencil) {
-      descriptor.depthStencil = tgpuDescriptor.depthStencil;
+    if (depthStencil) {
+      descriptor.depthStencil = depthStencil;
     }
 
-    if (tgpuDescriptor.multisample) {
-      descriptor.multisample = tgpuDescriptor.multisample;
+    if (multisample) {
+      descriptor.multisample = multisample;
     }
 
     return { resolutionResult, descriptor, connectedTargets, connectedAttribs };

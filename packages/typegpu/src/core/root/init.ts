@@ -1,7 +1,7 @@
 import { type AnyComputeBuiltin, builtin } from '../../builtin.ts';
 import { INTERNAL_createQuerySet, type TgpuQuerySet } from '../querySet/querySet.ts';
 import type { AnyData } from '../../data/dataTypes.ts';
-import type { AnyWgslData, BaseData, v3u } from '../../data/wgslTypes.ts';
+import type { AnyWgslData, BaseData, v3u, Vec3u } from '../../data/wgslTypes.ts';
 import { WeakMemo } from '../../memo.ts';
 import { clearTextureUtilsCache } from '../texture/textureUtils.ts';
 import type { BufferInitialData } from '../buffer/buffer.ts';
@@ -234,6 +234,21 @@ export function INTERNAL_restoreGuardedComputePipeline(
     soul.pipeline,
     soul.size,
     soul.workgroupSize,
+  );
+}
+
+/** Creates a guarded pipeline around a pipeline that already guards itself with `sizeUniform` */
+export function INTERNAL_createResolvedGuardedComputePipeline(
+  root: TgpuRoot,
+  pipeline: TgpuComputePipeline,
+  sizeUniform: TgpuUniform<Vec3u>,
+  workgroupSize: readonly [number, number, number],
+): TgpuGuardedComputePipeline {
+  return new TgpuGuardedComputePipelineImpl(
+    root as ExperimentalTgpuRoot,
+    pipeline,
+    { uniform: sizeUniform, lastValue: vec3u() },
+    vec3u(...workgroupSize),
   );
 }
 

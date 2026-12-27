@@ -11,6 +11,9 @@ export { snip, withValue, withDataType, withSideEffects } from './data/snippet.t
 export { stringifyNode, stringifyObjectProperty } from './shared/tseynit.ts';
 export { dualImpl } from './core/function/dualImpl.ts';
 export { getLogResources } from './core/pipeline/pipelineUtils.ts';
+export { INTERNAL_createResolvedComputePipeline as createResolvedComputePipeline } from './core/pipeline/computePipeline.ts';
+export { INTERNAL_createResolvedRenderPipeline as createResolvedRenderPipeline } from './core/pipeline/renderPipeline.ts';
+export { INTERNAL_createResolvedGuardedComputePipeline as createResolvedGuardedComputePipeline } from './core/root/init.ts';
 export { calculateOffsets } from './data/dataIO.ts';
 export {
   isNonTransferableResource,
