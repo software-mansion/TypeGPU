@@ -1,0 +1,7 @@
+{
+  "title": "Meshlets",
+  "description": "Draws Blender's Classroom scene, pre-split into small clusters of triangles with meshoptimizer, and lets the GPU skip those off screen, facing away or hidden behind others. The second view shows what is left.",
+  "category": "rendering",
+  "tags": ["3d", "rasterization", "performance", "compute"],
+  "coolFactor": 8
+}

@@ -34,7 +34,7 @@ const cameraDefaults: Partial<CameraOptions> = {
 export function setupFirstPersonCamera(
   canvas: HTMLCanvasElement,
   partialOptions: CameraOptions,
-  callback: (updatedProps: Partial<d.Infer<typeof Camera>>) => void,
+  callback: (camera: d.Infer<typeof Camera>) => void,
 ) {
   const options = { ...cameraDefaults, ...partialOptions } as Required<CameraOptions>;
 
@@ -44,6 +44,11 @@ export function setupFirstPersonCamera(
     yaw: 0,
     pitch: 0,
   };
+  if (partialOptions.target) {
+    const direction = std.normalize(partialOptions.target.sub(options.initPos));
+    cameraState.yaw = Math.atan2(direction.x, direction.z);
+    cameraState.pitch = Math.asin(direction.y);
+  }
 
   function runCallback() {
     const position = cameraState.pos;
@@ -88,8 +93,14 @@ export function setupFirstPersonCamera(
   let moveSpeed = options.speed.y;
 
   // keyboard events
+  const movementKeys = new Set(['w', 'a', 's', 'd', ' ', 'shift']);
   const keyDownEventListener = (event: KeyboardEvent) => {
-    pressedKeys.add(event.key.toLowerCase());
+    const key = event.key.toLowerCase();
+    // Space would otherwise scroll the page while flying
+    if (document.pointerLockElement === canvas && movementKeys.has(key)) {
+      event.preventDefault();
+    }
+    pressedKeys.add(key);
   };
   window.addEventListener('keydown', keyDownEventListener);
 
