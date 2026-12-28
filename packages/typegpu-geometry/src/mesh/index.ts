@@ -15,9 +15,10 @@ export { isIndexed, Surface } from './geometry.ts';
 export type { ConstructibleSchema, Geometry, IndexedGeometry, Topology } from './geometry.ts';
 export { parametric } from './parametric.ts';
 export type { Parametric, ParametricOptions } from './parametric.ts';
-export { box, cylinder, plane, surfaces, torus, uvSphere } from './primitives.ts';
+export { box, cone, cylinder, plane, surfaces, torus, uvSphere } from './primitives.ts';
 export type {
   BoxOptions,
+  ConeOptions,
   CylinderOptions,
   PlaneOptions,
   TorusOptions,
