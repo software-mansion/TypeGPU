@@ -63,6 +63,73 @@ describe('GlslGenerator', () => {
   });
 });
 
+describe('GlslGenerator - return statements', () => {
+  it('converts abstract returns to the inferred return type', () => {
+    const fn = (a: number) => {
+      'use gpu';
+      if (a > 10) {
+        return 1;
+      }
+      return a;
+    };
+
+    const main = () => {
+      'use gpu';
+      fn(d.u32(0));
+      fn(d.f32(0));
+    };
+
+    // GLSL ES 3.0 has no implicit conversions, so the literals have to match the return type
+    const code = tgpu.resolve([main], glOptions());
+    expect([...code.matchAll(/return .*;/g)].map(([match]) => match)).toEqual([
+      'return 1u;',
+      'return a;',
+      'return 1.0;',
+      'return a;',
+    ]);
+  });
+
+  it('casts abstract expressions, as GLSL has no abstract types', () => {
+    using consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const fn = (a: number) => {
+      'use gpu';
+      if (a > 10) {
+        return 1 << 2;
+      }
+      return a;
+    };
+
+    const main = () => {
+      'use gpu';
+      fn(d.u32(0));
+      fn(d.i32(0));
+    };
+
+    expect(tgpu.resolve([main], glOptions())).toMatchInlineSnapshot(`
+      "uint fn_1(uint a) {
+        if ((a > 10u)) {
+          return uint((1 << 2u));
+        }
+        return a;
+      }
+
+      int fn_2(int a) {
+        if ((a > 10)) {
+          return (1 << 2u);
+        }
+        return a;
+      }
+
+      void main_1() {
+        fn_1(0u);
+        fn_2(0);
+      }"
+    `);
+    expect(consoleWarnSpy.mock.calls).toHaveLength(0);
+  });
+});
+
 describe('GlslGenerator - variable declarations', () => {
   it('generates GLSL-style variable declarations for JS function', () => {
     const main = () => {

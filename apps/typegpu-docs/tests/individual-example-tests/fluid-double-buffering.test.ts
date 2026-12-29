@@ -373,7 +373,7 @@ describe('fluid double buffering example', () => {
 
       fn flowFromCell(myX: i32, myY: i32, x: i32, y: i32) -> f32 {
         if (!(isValidCoord(x, y))) {
-          return 0;
+          return 0f;
         }
         let src = getCell(x, y);
         let destPos = vec2i((x + i32(src.x)), (y + i32(src.y)));
@@ -389,7 +389,7 @@ describe('fluid double buffering example', () => {
         if (((destPos.x == myX) && (destPos.y == myY))) {
           return outFlow;
         }
-        return 0;
+        return 0f;
       }
 
       struct item {
@@ -407,7 +407,7 @@ describe('fluid double buffering example', () => {
         if ((distance(vec2f(f32(x), f32(y)), sourcePos) < sourceRadius)) {
           return sourceParams.intensity;
         }
-        return 0;
+        return 0f;
       }
 
       @group(0) @binding(5) var<storage, read_write> gridAlphaBuffer: array<vec4f, 1048576>;
@@ -640,7 +640,7 @@ describe('fluid double buffering example', () => {
 
       fn flowFromCell(myX: i32, myY: i32, x: i32, y: i32) -> f32 {
         if (!(isValidCoord(x, y))) {
-          return 0;
+          return 0f;
         }
         let src = getCell(x, y);
         let destPos = vec2i((x + i32(src.x)), (y + i32(src.y)));
@@ -656,7 +656,7 @@ describe('fluid double buffering example', () => {
         if (((destPos.x == myX) && (destPos.y == myY))) {
           return outFlow;
         }
-        return 0;
+        return 0f;
       }
 
       struct item {
@@ -674,7 +674,7 @@ describe('fluid double buffering example', () => {
         if ((distance(vec2f(f32(x), f32(y)), sourcePos) < sourceRadius)) {
           return sourceParams.intensity;
         }
-        return 0;
+        return 0f;
       }
 
       @group(0) @binding(5) var<storage, read_write> gridBetaBuffer: array<vec4f, 1048576>;

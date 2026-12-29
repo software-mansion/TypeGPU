@@ -143,6 +143,11 @@ export type FunctionScopeLayer = {
    */
   reportedReturnTypes: Set<BaseData>;
   /**
+   * Maps placeholders to returned values of abstract types. They can only be
+   * converted (and emitted) after the function's return type is determined.
+   */
+  abstractReturns: Map<string, Snippet>;
+  /**
    * Maps variables to their modifier placeholders
    */
   placeholderForVariable: Map<Snippet, string>;

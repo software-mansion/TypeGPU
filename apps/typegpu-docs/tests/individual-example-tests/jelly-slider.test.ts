@@ -297,7 +297,7 @@ describe('jelly-slider example', () => {
         const bbox = sliderBBox;
         let p = position.xy;
         if (((((p.x < bbox.left) || (p.x > bbox.right)) || (p.y < bbox.bottom)) || (p.y > bbox.top))) {
-          return 1000000000;
+          return 1e+9f;
         }
         let poly2D = sdInflatedPolyline2D(p);
         let dist3D = (opExtrudeZ(position, poly2D.distance, 0.17f) - 0.024f);

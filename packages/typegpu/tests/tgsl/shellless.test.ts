@@ -1,4 +1,4 @@
-import { describe, expect } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 import {
   tgpu,
   d,
@@ -99,7 +99,7 @@ describe('shellless', () => {
         if ((b > a)) {
           return 2.2;
         }
-        return 1;
+        return 1f;
       }
 
       fn main() -> f32 {
@@ -107,6 +107,161 @@ describe('shellless', () => {
         return x;
       }"
     `);
+  });
+
+  it('considers all return int types', () => {
+    using consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const fn = (a: number) => {
+      'use gpu';
+      const runtimeBool = false;
+      if (runtimeBool) {
+        return -1;
+      }
+      return a;
+    };
+
+    const main = () => {
+      'use gpu';
+      return fn(d.u32(0));
+    };
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn fn_1(a: u32) -> u32 {
+        const runtimeBool = false;
+        if (runtimeBool) {
+          return 4294967295u;
+        }
+        return a;
+      }
+
+      fn main() -> u32 {
+        return fn_1(0u);
+      }"
+    `);
+    expect(consoleWarnSpy.mock.calls).toMatchInlineSnapshot(`
+      [
+        [
+          "⚠️ [implicit-conversion] ",
+          "Implicit abstract conversion from -1: abstractInt to u32 changes the value to 4294967295. Use an explicit conversion if this behavior is intended.",
+        ],
+      ]
+    `);
+  });
+
+  it('converts each abstract return to the inferred type', () => {
+    using consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const fn = (a: number) => {
+      'use gpu';
+      if (a > 10) {
+        return -1;
+      }
+      if (a > 5) {
+        return a;
+      }
+      return -2;
+    };
+
+    const main = () => {
+      'use gpu';
+      fn(d.u32(0));
+      fn(d.i32(0));
+    };
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn fn_1(a: u32) -> u32 {
+        if ((a > 10u)) {
+          return 4294967295u;
+        }
+        if ((a > 5u)) {
+          return a;
+        }
+        return 4294967294u;
+      }
+
+      fn fn_2(a: i32) -> i32 {
+        if ((a > 10i)) {
+          return -1;
+        }
+        if ((a > 5i)) {
+          return a;
+        }
+        return -2;
+      }
+
+      fn main() {
+        fn_1(0u);
+        fn_2(0i);
+      }"
+    `);
+    // Only the u32 variant changes the values
+    expect(consoleWarnSpy.mock.calls).toHaveLength(2);
+  });
+
+  it('wraps returned integers exceeding the i32 range', () => {
+    using consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const fn = () => {
+      'use gpu';
+      return 3000000000;
+    };
+
+    expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
+      "fn fn_1() -> i32 {
+        return -1294967296i;
+      }"
+    `);
+    expect(consoleWarnSpy.mock.calls).toHaveLength(1);
+  });
+
+  it('does not warn about returned abstract expressions', () => {
+    using consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const fn = (a: number) => {
+      'use gpu';
+      if (a > 10) {
+        return 1 << 2;
+      }
+      return a;
+    };
+
+    const main = () => {
+      'use gpu';
+      fn(d.u32(0));
+      fn(d.i32(0));
+      fn(d.f32(0));
+    };
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn fn_1(a: u32) -> u32 {
+        if ((a > 10u)) {
+          return u32((1 << 2u));
+        }
+        return a;
+      }
+
+      fn fn_2(a: i32) -> i32 {
+        if ((a > 10i)) {
+          return (1 << 2u);
+        }
+        return a;
+      }
+
+      fn fn_3(a: f32) -> f32 {
+        if ((a > 10f)) {
+          return (1 << 2u);
+        }
+        return a;
+      }
+
+      fn main() {
+        fn_1(0u);
+        fn_2(0i);
+        fn_3(0f);
+      }"
+    `);
+    expect(consoleWarnSpy.mock.calls).toHaveLength(0);
   });
 
   it('throws when no single return type can be achieved', () => {

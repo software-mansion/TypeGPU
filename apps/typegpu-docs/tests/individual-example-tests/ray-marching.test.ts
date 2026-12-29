@@ -136,7 +136,7 @@ describe('ray-marching example', () => {
           }
           let h = getSceneDist((ro + (rd * t))).dist;
           if ((h < 1e-3f)) {
-            return 0;
+            return 0f;
           }
           res = min(res, ((k * h) / t));
           t += max(h, 1e-3f);
