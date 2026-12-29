@@ -501,8 +501,16 @@ function generateFunction(func, wgsl, options) {
   const body = implementation.match(/\(.*\).*{.*}/s);
 
   return body?.[0]
-    ? `tgpu.fn(${inputs}${output ? `, ${output}` : ''})(/* wgsl */ \`${body[0]}\`)`
+    ? `tgpu.fn(${inputs}${output ? `, ${output}` : ''})(/* wgsl */ \`${escapeTemplateLiteral(body[0])}\`)`
     : '';
+}
+
+/**
+ * Escapes text so it can be safely embedded in a JS template literal.
+ * @param {string} text
+ */
+function escapeTemplateLiteral(text) {
+  return text.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${');
 }
 
 /**
