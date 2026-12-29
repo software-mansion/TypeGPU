@@ -61,10 +61,11 @@ export function createTransport(rgb: boolean) {
 
   const integrate = (emission: d.v3f, extinction: number | d.v3f, distance: number) => {
     'use gpu';
+    const length = d.f32(distance);
     const sigma = asRgb(extinction);
     if (rgb) {
-      const transmission = std.exp(sigma * -distance);
-      const integral = d.vec3f(distance);
+      const transmission = std.exp(sigma * -length);
+      const integral = d.vec3f(length);
       for (const channel of tgpu.unroll([0, 1, 2])) {
         if (sigma[channel]! > 0.00001) {
           integral[channel] = (1 - transmission[channel]!) / sigma[channel]!;
@@ -73,8 +74,8 @@ export function createTransport(rgb: boolean) {
       return Interval({ radiance: emission * integral, transmission });
     }
 
-    const transmission = std.exp(-sigma.r * distance);
-    let integral = distance;
+    const transmission = std.exp(-sigma.r * length);
+    let integral = length;
     if (sigma.r > 0.00001) integral = (1 - transmission) / sigma.r;
     return Interval({ radiance: emission * integral, transmission });
   };

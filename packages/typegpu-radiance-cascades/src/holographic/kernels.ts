@@ -25,8 +25,9 @@ export function getPartsLayout({ passes, batch }: Layout) {
 
 const angleOf = (step: number, direction: number) => {
   'use gpu';
-  const slope = d.f32(direction) / step - 1;
-  return std.atan(1 / (step + slope * (step * slope + 1))) / (2 * Math.PI);
+  const width = d.f32(step);
+  const slope = d.f32(direction) / width - 1;
+  return std.atan(1 / (width + slope * (width * slope + 1))) / (2 * Math.PI);
 };
 
 export function createKernels(

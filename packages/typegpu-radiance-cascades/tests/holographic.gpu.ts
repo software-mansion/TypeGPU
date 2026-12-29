@@ -40,7 +40,7 @@ describe.each(sizes)('holographic runner at $width x $height', (size) => {
     'use gpu';
     const last = d.vec2u(width - 1, height - 1);
     const wall = std.any(std.eq(pixel, d.vec2u())) || std.any(std.eq(pixel, last));
-    const density = std.select(0, 16, wall);
+    const density = d.f32(std.select(0, 16, wall));
     return { emission: d.vec3f(density), extinction: density };
   };
 
