@@ -61,7 +61,7 @@ export const half = tgpu.fn([d.f32], d.f32)(/* wgsl */ \`(x: f32) -> f32 {
     expect(new Function(`return ${literal};`)()).toBe(body);
   });
 
-  it('normalizes CRLF line endings to LF in the generated body', () => {
+  it('evaluates CRLF bodies back to LF-normalized wgsl', () => {
     const body = '(x: f32) -> f32 {\r\n  // `x` ${x} \\\r\n  return x * 0.5;\r\n}';
     const output = generate(`fn half${body}`);
     const literal = output.match(/\/\* wgsl \*\/ (`[\s\S]*`)\);/)?.[1];
