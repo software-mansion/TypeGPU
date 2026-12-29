@@ -80,8 +80,8 @@ ramp(t, 2); // fn ramp_1(t: f32, period: i32) -> f32 { return fract((t / f32(per
 ```
 
 - **Type:** the default's type comes from the default expression, not from what other callers pass. A whole-number literal is an integer and `d.ref(0)` points to an `i32`, so write defaults with their schema: `power = d.f32(2)`, `out = d.ref(d.f32(0))`.
-- **Allowed values:** a default may read earlier parameters and call other `'use gpu'` functions (`len = std.length(v)`), which emits a `let` at the top of the body. It needs a WGSL type: a plain JS object or a texture view is rejected, so wrap data in its schema.
-- **Optional out-parameters:** a `d.ref` default (`remainder: d.ref<number> = d.ref(0)`) becomes a local `var` when omitted and a pointer parameter when passed.
+- **Allowed values:** a default may read earlier parameters and call `std` helpers or other `'use gpu'` functions (`len = std.length(v)`), which emits a `let` at the top of the body. It needs a WGSL type: a plain JS object or a texture view is rejected, so wrap data in its schema.
+- **Optional out-parameters:** a `d.ref` default (`remainder: d.ref<number> = d.ref(d.f32(0))`) becomes a local `var` when omitted and a pointer parameter when passed.
 - **Immutable:** an omitted parameter can't be reassigned or have a component written, same as a passed one.
 - **Plain callbacks only:** a default in a `tgpu.fn` implementation throws ("only supported in shellless functions"), because the shell fixes the signature. A `tgpu.fn` or entry function can still call a plain callback that has defaults.
 - **Identifier parameters only:** a destructured parameter can't have a default (`({ a } = s)`, `({ a = 1 })`) or be omitted. Rest parameters aren't supported.
