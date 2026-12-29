@@ -188,6 +188,54 @@ describe('abstract numeric casts', () => {
     `);
   });
 
+  it('should not warn about abstract expressions, as their value is not known', () => {
+    using consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const fn = tgpu.fn(
+      [],
+      d.u32,
+    )(() => {
+      'use gpu';
+      return 1 << 2;
+    });
+
+    expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
+      "fn fn_1() -> u32 {
+        return u32((1 << 2u));
+      }"
+    `);
+    expect(consoleWarnSpy.mock.calls).toHaveLength(0);
+  });
+
+  it('should warn when a fractional literal is returned as an integer', () => {
+    using consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const fn = tgpu.fn(
+      [],
+      d.i32,
+    )(() => {
+      'use gpu';
+      return 1.5;
+    });
+
+    expect(tgpu.resolve([fn])).toMatchInlineSnapshot(`
+      "fn fn_1() -> i32 {
+        return 1i;
+      }"
+    `);
+    expect(consoleWarnSpy.mock.calls).toMatchInlineSnapshot(`
+      [
+        [
+          "⚠️ [implicit-conversion] ",
+          "Implicit conversions from [
+        1.5: abstractFloat
+      ] to i32 are supported, but not recommended.
+      Consider using explicit conversions instead.",
+        ],
+      ]
+    `);
+  });
+
   it('should not warn about implicit abstract conversions in vector constructor', () => {
     using consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 

@@ -169,15 +169,32 @@ describe('shellless', () => {
       fn(d.i32(0));
     };
 
-    const code = tgpu.resolve([main]);
-    expect([...code.matchAll(/return .*;/g)].map(([match]) => match)).toEqual([
-      'return 4294967295u;',
-      'return a;',
-      'return 4294967294u;',
-      'return -1;',
-      'return a;',
-      'return -2;',
-    ]);
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn fn_1(a: u32) -> u32 {
+        if ((a > 10u)) {
+          return 4294967295u;
+        }
+        if ((a > 5u)) {
+          return a;
+        }
+        return 4294967294u;
+      }
+
+      fn fn_2(a: i32) -> i32 {
+        if ((a > 10i)) {
+          return -1;
+        }
+        if ((a > 5i)) {
+          return a;
+        }
+        return -2;
+      }
+
+      fn main() {
+        fn_1(0u);
+        fn_2(0i);
+      }"
+    `);
     // Only the u32 variant changes the values
     expect(consoleWarnSpy.mock.calls).toHaveLength(2);
   });
@@ -196,6 +213,55 @@ describe('shellless', () => {
       }"
     `);
     expect(consoleWarnSpy.mock.calls).toHaveLength(1);
+  });
+
+  it('does not warn about returned abstract expressions', () => {
+    using consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const fn = (a: number) => {
+      'use gpu';
+      if (a > 10) {
+        return 1 << 2;
+      }
+      return a;
+    };
+
+    const main = () => {
+      'use gpu';
+      fn(d.u32(0));
+      fn(d.i32(0));
+      fn(d.f32(0));
+    };
+
+    expect(tgpu.resolve([main])).toMatchInlineSnapshot(`
+      "fn fn_1(a: u32) -> u32 {
+        if ((a > 10u)) {
+          return u32((1 << 2u));
+        }
+        return a;
+      }
+
+      fn fn_2(a: i32) -> i32 {
+        if ((a > 10i)) {
+          return (1 << 2u);
+        }
+        return a;
+      }
+
+      fn fn_3(a: f32) -> f32 {
+        if ((a > 10f)) {
+          return (1 << 2u);
+        }
+        return a;
+      }
+
+      fn main() {
+        fn_1(0u);
+        fn_2(0i);
+        fn_3(0f);
+      }"
+    `);
+    expect(consoleWarnSpy.mock.calls).toHaveLength(0);
   });
 
   it('throws when no single return type can be achieved', () => {

@@ -314,7 +314,13 @@ function applyActionToSnippet(
     case 'abstract-cast':
       const converted = schemaCallWrapperGPU(ctx, targetType, snippet);
 
-      if (DEV && verbose && converted.value !== snippet.value) {
+      // The outcome of casting generated code isn't known, so only numbers can be compared
+      if (
+        DEV &&
+        verbose &&
+        typeof snippet.value === 'number' &&
+        converted.value !== snippet.value
+      ) {
         logger.warn(
           'implicit-conversion',
           `Implicit abstract conversion from ${stringifySnippet(snippet)}: ${safeStringify(snippet.dataType)} to ${safeStringify(targetType)} changes the value to ${stringifySnippet(converted)}. Use an explicit conversion if this behavior is intended.`,

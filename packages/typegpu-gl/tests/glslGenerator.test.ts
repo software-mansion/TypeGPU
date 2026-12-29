@@ -88,6 +88,46 @@ describe('GlslGenerator - return statements', () => {
       'return a;',
     ]);
   });
+
+  it('casts abstract expressions, as GLSL has no abstract types', () => {
+    using consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const fn = (a: number) => {
+      'use gpu';
+      if (a > 10) {
+        return 1 << 2;
+      }
+      return a;
+    };
+
+    const main = () => {
+      'use gpu';
+      fn(d.u32(0));
+      fn(d.i32(0));
+    };
+
+    expect(tgpu.resolve([main], glOptions())).toMatchInlineSnapshot(`
+      "uint fn_1(uint a) {
+        if ((a > 10u)) {
+          return uint((1 << 2u));
+        }
+        return a;
+      }
+
+      int fn_2(int a) {
+        if ((a > 10)) {
+          return (1 << 2u);
+        }
+        return a;
+      }
+
+      void main_1() {
+        fn_1(0u);
+        fn_2(0);
+      }"
+    `);
+    expect(consoleWarnSpy.mock.calls).toHaveLength(0);
+  });
 });
 
 describe('GlslGenerator - variable declarations', () => {

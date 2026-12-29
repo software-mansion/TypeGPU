@@ -870,10 +870,11 @@ export class ResolutionCtxImpl implements ResolutionCtx {
             return '#ERR';
           }
           const converted = tryConvertSnippet(this, snippet, targetType);
-          // Literals that already default to the return type can be emitted as they were written
+          // Values that already default to the return type can be emitted as they were written,
+          // unless they're numbers that had to be changed to fit it
           const redundant =
             concretize(snippet.dataType as BaseData) === targetType &&
-            converted.value === snippet.value;
+            (typeof snippet.value !== 'number' || converted.value === snippet.value);
           return this.resolveSnippet(redundant ? snippet : converted).value;
         });
       }
