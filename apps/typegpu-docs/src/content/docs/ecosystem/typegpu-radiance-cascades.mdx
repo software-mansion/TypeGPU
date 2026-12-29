@@ -269,7 +269,7 @@ const fromAbove = std.textureSampleLevel(sectorsView.$, sampler.$, uv, 3, 0).rgb
 
 The layers are ordered `+X`, `+Y`, `−X` and `−Y`, and add up to `output`. The [Holographic Global Illumination](/TypeGPU/examples#example=rendering--global-illumination) example uses them to light surfaces by their normals.
 
-If you only sample the sectors, pass `output: false` to `create`. This saves 8 bytes per pixel and one dispatch per update, and `runner.output` is then `undefined`.
+If you only sample the sectors, pass `output: false` to `create`. This saves 8 bytes per pixel and, without a source, one dispatch per update. `runner.output` is then `undefined`.
 
 Both textures are `rgba16float` and are owned by the runner, which destroys them when you call `destroy()`.
 
@@ -637,7 +637,7 @@ function updateLighting() {
 }
 ```
 
-Everything that is not updated keeps its previous light, so a fast-moving light can leave a faint trail. With `iterations`, only the last one is partial, because each bounce needs the light of every pixel.
+Everything that is not updated keeps its previous light, so a fast-moving light can leave a faint trail. With `iterations`, all but the last one solve the whole grid, because each bounce needs the light of every pixel. The skipped pixels and directions then hold the light of the iteration before.
 
 ## Examples
 

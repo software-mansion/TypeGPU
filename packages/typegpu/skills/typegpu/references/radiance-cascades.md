@@ -112,7 +112,8 @@ keeps its previous light:
 - `run({ sectors: [0, 2] })` updates those directions (0 to 3: +X, +Y, −X, −Y).
   Alternate with `[1, 3]` to spread an update over two frames.
 
-With `iterations`, only the last iteration is partial.
+With `iterations`, all but the last one solve the whole grid, so the skipped part
+holds the light of the iteration before.
 
 ## Consume the light
 

@@ -11,10 +11,13 @@ import {
   type TgpuComputePipeline,
   type TgpuBindGroup,
   type TgpuTexture,
+  type TgpuUniform,
 } from 'typegpu';
-import { createKernels, getPartsLayout } from './kernels.ts';
-import { getLayout, getPlan, type Region } from './layout.ts';
+import { createKernels } from './kernels.ts';
+import { clipRegion, getLayout, getPlan, type PerAxis, type Region } from './layout.ts';
 import { createTransport, packLight, unpackLight } from './transport.ts';
+
+export type { Region };
 
 const Medium = d.struct({ emission: d.vec3f, extinction: d.f32 });
 const MediumRgb = d.struct({ emission: d.vec3f, extinction: d.vec3f });
@@ -30,8 +33,8 @@ type CommonOptions = {
   size: { width: number; height: number };
   /** Additional emission, evaluated once per pixel before each solve */
   source?: (pixel: d.v2u, incident: d.v3f) => d.v3f;
-  /** Levels that read the medium directly instead of joining shorter intervals, 1 to 4. Default: 3 */
-  tracedLevels?: number;
+  /** Levels that read the medium directly instead of joining shorter intervals. Default: 3 */
+  tracedLevels?: 1 | 2 | 3 | 4;
   /** Whether to allocate and fill `output`. Default: true */
   output?: boolean;
 };
@@ -43,7 +46,10 @@ export type Options = CommonOptions &
   );
 
 export type RunOptions = {
-  /** Each run starts from zero incident light. Default: 1 */
+  /**
+   * Each run starts from zero incident light, and all but its last iteration solve the whole grid.
+   * Default: 1
+   */
   iterations?: number;
   /**
    * Layers of `sectors` to update. The others keep their light, and `output` still sums all four.
@@ -51,15 +57,13 @@ export type RunOptions = {
    */
   sectors?: readonly (0 | 1 | 2 | 3)[];
   /**
-   * Pixels to update, still lit by the whole grid. Pixels outside keep their light.
-   * Default: the whole grid
+   * Pixels to update, still lit by the whole grid. Pixels outside keep their light, and
+   * fractional bounds round outward. Default: the whole grid
    */
   region?: Region;
   encoder?: TgpuCommandEncoder | GPUCommandEncoder;
   pass?: TgpuComputePass | GPUComputePassEncoder;
 };
-
-export type { Region };
 
 type OutputTexture = TgpuTexture<{ size: [number, number]; format: 'rgba16float' }> &
   StorageFlag &
@@ -97,23 +101,18 @@ export type Executor<TOutput extends OutputTexture | undefined = OutputTexture> 
 };
 
 /** Four-sector HRC, using the interval and fluence recurrences of Freeman et al. (2025). */
-export function create(options: Options & { output: false }): Executor<undefined>;
-export function create(options: Options & { output?: true }): Executor;
-export function create(options: Options): Executor<OutputTexture | undefined>;
+export function create<TOutput extends boolean = true>(
+  options: Options & { output?: TOutput },
+): Executor<TOutput extends false ? undefined : OutputTexture>;
 export function create(options: Options): Executor<OutputTexture | undefined> {
   const { root, source, tracedLevels = 3 } = options;
-  if (![1, 2, 3, 4].includes(tracedLevels)) {
-    throw new Error('tracedLevels must be 1, 2, 3 or 4.');
-  }
-
   const { width, height } = options.size;
   const layout = getLayout([width, height], tracedLevels);
-  const { top, traced, batch, passes, isStored } = layout;
   const rgb = options.transmission === 'rgb';
   const transport = createTransport(rgb);
 
   const intervals = layout.intervalPlanes.map((planes, level) =>
-    isStored(level)
+    layout.isStored(level)
       ? root.createBuffer(d.arrayOf(transport.Packed, layout.countOf(planes))).$usage('storage')
       : undefined,
   );
@@ -138,8 +137,25 @@ export function create(options: Options): Executor<OutputTexture | undefined> {
     return unpackLight(feedback!.$[pixel.y * width + pixel.x]!);
   };
 
-  const partsLayout = getPartsLayout(layout);
-  const kernels = createKernels(partsLayout, {
+  const integrate = tgpu.computeFn({
+    workgroupSize: [8, 8],
+    in: { gid: d.builtin.globalInvocationId },
+  })(({ gid }) => {
+    'use gpu';
+    const region = layout.bindings.$.plan.region;
+    if (std.any(std.ge(d.vec2i(gid.xy), region.size))) return;
+
+    const pixel = d.vec2i(gid.xy) + region.low;
+    let light = d.vec3f();
+    for (const sector of tgpu.unroll([0, 1, 2, 3])) {
+      light += std.textureLoad(sectorRead.$, pixel, sector, 0).rgb;
+    }
+
+    if (outputWrite !== undefined) std.textureStore(outputWrite.$, pixel, d.vec4f(light, 1));
+    if (feedback !== undefined) feedback.$[pixel.y * width + pixel.x] = packLight(light);
+  });
+
+  const kernels = createKernels({
     layout,
     transport,
     medium: tgpu.fn([d.vec2u], rgb ? MediumRgb : Medium)(options.medium),
@@ -148,41 +164,8 @@ export function create(options: Options): Executor<OutputTexture | undefined> {
     fluence,
     sectors: sectors.createView(d.textureStorage2dArray('rgba16float')),
   });
-
-  const integrate = tgpu.computeFn({
-    workgroupSize: [8, 8],
-    in: { gid: d.builtin.globalInvocationId },
-  })(({ gid }) => {
-    'use gpu';
-    const region = partsLayout.$.parts[passes.output * batch]!;
-    const pixel = d.vec2i(gid.xy);
-    if (std.any(std.ge(pixel, region.size))) return;
-    const at = pixel + region.low;
-    let light = d.vec3f();
-    for (const sector of tgpu.unroll([0, 1, 2, 3])) {
-      light += std.textureLoad(sectorRead.$, at, sector, 0).rgb;
-    }
-    if (outputWrite !== undefined) std.textureStore(outputWrite.$, at, d.vec4f(light, 1));
-    if (feedback !== undefined) feedback.$[at.y * width + at.x] = packLight(light);
-  });
-
-  const pipelineOf = (compute: typeof kernels.trace) => root.createComputePipeline({ compute });
-  const stages = [{ pass: passes.up(traced), pipeline: pipelineOf(kernels.trace) }];
-  for (let level = traced + 1; level <= top; level++) {
-    if (isStored(level)) {
-      stages.push({ pass: passes.up(level), pipeline: pipelineOf(kernels.merge(level)) });
-    }
-  }
-  for (let level = top - 1; level > 0; level--) {
-    stages.push({ pass: passes.down(level), pipeline: pipelineOf(kernels.spread(level)) });
-  }
-  stages.push({ pass: passes.down(0), pipeline: pipelineOf(kernels.finish) });
-  if (output || source) {
-    stages.push({
-      pass: passes.output,
-      pipeline: root.createComputePipeline({ compute: integrate }),
-    });
-  }
+  const stages = kernels.map((compute) => root.createComputePipeline({ compute }));
+  if (output || source) stages.push(root.createComputePipeline({ compute: integrate }));
 
   const sources = source
     ? [true, false].map((first) => {
@@ -199,25 +182,26 @@ export function create(options: Options): Executor<OutputTexture | undefined> {
       })
     : [];
 
-  type Plan = { group: TgpuBindGroup; dispatches: readonly (readonly [number, number])[] }[];
-  const plans = new Map<string, Plan>();
+  type Step = {
+    table: TgpuUniform<typeof layout.Plan>;
+    group: TgpuBindGroup;
+    dispatches: readonly PerAxis[];
+  };
+  const plans = new Map<string, Step[]>();
   const wholeGrid: Region = { x: 0, y: 0, width, height };
 
-  // Tables are never rewritten, since commands recorded earlier may still read them
   function planFor(solved: readonly number[], region: Region) {
     const key = [...solved, 'at', region.x, region.y, region.width, region.height].join(' ');
-    let plan = plans.get(key);
-    if (!plan) {
-      plan = getPlan(layout, solved, region).map(({ parts, dispatches }) => ({
-        group: root.createBindGroup(partsLayout, {
-          parts: root.createBuffer(partsLayout.entries.parts.uniform, parts).$usage('uniform'),
-        }),
-        dispatches,
-      }));
-      if (plans.size === MAX_PLANS) plans.delete(plans.keys().next().value!);
-      plans.set(key, plan);
+    let steps = plans.get(key);
+    if (!steps) {
+      steps = getPlan(layout, solved, region).map(({ plan, dispatches }) => {
+        const table = root.createUniform(layout.Plan, plan);
+        return { table, group: root.createBindGroup(layout.bindings, { plan: table }), dispatches };
+      });
+      if (plans.size === MAX_PLANS) plans.clear();
+      plans.set(key, steps);
     }
-    return plan;
+    return steps;
   }
 
   const buffers = [...intervals, ...fluence, feedback?.buffer].filter((v) => v !== undefined);
@@ -227,6 +211,8 @@ export function create(options: Options): Executor<OutputTexture | undefined> {
 
   function destroy() {
     for (const buffer of buffers) buffer.destroy();
+    for (const { table } of [...plans.values()].flat()) table.buffer.destroy();
+    plans.clear();
     sectors.destroy();
     output?.destroy();
   }
@@ -234,12 +220,9 @@ export function create(options: Options): Executor<OutputTexture | undefined> {
   function createExecutor(
     bindGroups: readonly TgpuBindGroup[],
   ): Executor<OutputTexture | undefined> {
-    const bound = stages.map(({ pass, pipeline }) => ({
-      pass,
-      pipeline: withBindGroups(pipeline, bindGroups),
-    }));
+    const boundStages = stages.map((pipeline) => withBindGroups(pipeline, bindGroups));
     const boundSources = sources.map((pipeline) => withBindGroups(pipeline, bindGroups));
-    const pipelines = [...bound.map(({ pipeline }) => pipeline), ...boundSources];
+    const pipelines = [...boundStages, ...boundSources];
 
     return {
       output,
@@ -260,13 +243,15 @@ export function create(options: Options): Executor<OutputTexture | undefined> {
             ?.with(computePass)
             .dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8));
 
-          // Bounces need the light of every pixel, so only the last solve can be partial
-          const last = iteration === iterations - 1;
-          const plan = last ? planFor(solved, region) : planFor(allSectors, wholeGrid);
-          for (const { group, dispatches } of plan) {
-            for (const { pass: index, pipeline } of bound) {
-              const [x, y] = dispatches[index]!;
-              if (x > 0) pipeline.with(group).with(computePass).dispatchWorkgroups(x, y);
+          const isLast = iteration === iterations - 1;
+          const steps = isLast
+            ? planFor(solved, clipRegion([width, height], region))
+            : planFor(allSectors, wholeGrid);
+          for (const { group, dispatches } of steps) {
+            for (const [stage, [x, y]] of dispatches.entries()) {
+              if (x > 0) {
+                boundStages[stage]?.with(group).with(computePass).dispatchWorkgroups(x, y);
+              }
             }
           }
         }
