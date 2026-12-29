@@ -120,20 +120,32 @@ export function createKernels(
     };
   };
 
-  /** Two neighboring directions joined from the level below, averaging paths that bend */
-  const joinPair = (level: number): ReadPair => {
+  const Halves = d.struct({ near: Pair, far: Pair, next: Pair });
+
+  /** The shorter intervals that two neighboring even directions pass through, and those between */
+  const readHalves = (level: number) => {
     const below = readPair(level - 1);
     const half = 2 ** (level - 1);
+    return (sector: number, x: number, y: number, lower: number) => {
+      'use gpu';
+      const end = y + 2 * lower - half;
+      return Halves({
+        near: below(sector, x * 2, y, lower),
+        far: below(sector, x * 2 + 1, end, lower),
+        next: below(sector, x * 2 + 1, end + 2, lower),
+      });
+    };
+  };
+
+  /** Odd directions have no straight path through shorter intervals, so two bent ones stand in */
+  const joinPair = (level: number): ReadPair => {
+    const halves = readHalves(level);
     return (sector, x, y, direction) => {
       'use gpu';
-      const lower = direction >> 1;
-      const end = y + 2 * lower - half;
-      const near = below(sector, x * 2, y, lower);
-      const far = below(sector, x * 2 + 1, end, lower);
-      const next = below(sector, x * 2 + 1, end + 2, lower);
-      const bent = average(over(near.a, far.b), over(near.b, next.a));
-      if ((direction & 1) === 0) return Pair({ a: over(near.a, far.a), b: bent });
-      return Pair({ a: bent, b: over(near.b, next.b) });
+      const half = halves(sector, x, y, direction >> 1);
+      const bent = average(over(half.near.a, half.far.b), over(half.near.b, half.next.a));
+      if ((direction & 1) === 0) return Pair({ a: over(half.near.a, half.far.a), b: bent });
+      return Pair({ a: bent, b: over(half.near.b, half.next.b) });
     };
   };
 
@@ -146,18 +158,13 @@ export function createKernels(
     };
   };
 
-  /** Two neighboring even directions, which never bend */
   const readEvenPair = (level: number): ReadPair => {
     if (!isStored(level)) {
-      const below = readPair(level - 1);
-      const half = 2 ** (level - 1);
+      const halves = readHalves(level);
       return (sector, x, y, lower) => {
         'use gpu';
-        const end = y + 2 * lower - half;
-        const near = below(sector, x * 2, y, lower);
-        const far = below(sector, x * 2 + 1, end, lower);
-        const next = below(sector, x * 2 + 1, end + 2, lower);
-        return Pair({ a: over(near.a, far.a), b: over(near.b, next.b) });
+        const half = halves(sector, x, y, lower);
+        return Pair({ a: over(half.near.a, half.far.a), b: over(half.near.b, half.next.b) });
       };
     }
     const read = readInterval(level);
