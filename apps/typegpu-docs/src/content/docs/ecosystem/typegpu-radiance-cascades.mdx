@@ -70,7 +70,8 @@ The `medium` callback receives integer pixel coordinates and describes what that
 | `medium(pixel)` | Emitted light and extinction of one pixel |
 | `transmission` | `'scalar'` (default) for one extinction value, or `'rgb'` for one per channel |
 | `source(pixel, incident)` | Optional extra emission; see [Sources and scattering](#sources-and-scattering) |
-| `tracedLevels` | Cascade levels traced directly before merging; see [Quality and cost](#quality-and-cost) |
+| `tracedLevels` | Cascade levels traced directly before merging, 1 to 4; see [Quality and cost](#quality-and-cost) |
+| `output` | Pass `false` to skip the combined texture; see [Light from each direction](#light-from-each-direction) |
 
 **Emission** is linear radiance added per pixel of travel. **Extinction** controls how quickly light fades while it travels through a pixel. It is a nonnegative value in inverse pixels: after `s` pixels, a fraction $e^{-\text{extinction} \cdot s}$ of the light is left. In other words, every `1 / extinction` pixels, the light drops to about 37% of what it was.
 
@@ -266,7 +267,9 @@ const sectorsView = runner.sectors.createView(d.texture2dArray());
 const fromAbove = std.textureSampleLevel(sectorsView.$, sampler.$, uv, 3, 0).rgb;
 ```
 
-The four layers add up to `output` before its smoothing. The [Holographic Global Illumination](/TypeGPU/examples#example=rendering--global-illumination) example uses them to light surfaces by their normals.
+The layers are ordered `+X`, `+Y`, `−X` and `−Y`, and add up to `output`. The [Holographic Global Illumination](/TypeGPU/examples#example=rendering--global-illumination) example uses them to light surfaces by their normals.
+
+If you only sample the sectors, pass `output: false` to `create`. This saves 8 bytes per pixel and, without a source, one dispatch per update. `runner.output` is then `undefined`.
 
 Both textures are `rgba16float` and are owned by the runner, which destroys them when you call `destroy()`.
 
@@ -276,10 +279,12 @@ Both textures are `rgba16float` and are owned by the runner, which destroys them
 
 | Resolution | Memory |
 | --- | ---: |
-| 256×256 | 9 MiB |
-| 512×512 | 38 MiB |
-| 1024×1024 | 160 MiB |
-| 2048×2048 | 672 MiB |
+| 256×256 | 22 MiB |
+| 512×512 | 30 MiB |
+| 1024×1024 | 127 MiB |
+| 2048×2048 | 507 MiB |
+
+Grids of up to 256×256 pixels light all four directions at once, which is faster at that size but takes more memory. Larger grids go through them one by one and reuse the same buffers.
 
 RGB transmission stores 12 bytes per interval instead of 8, and a source adds 8 bytes per pixel and one dispatch per iteration. `runner.byteSize` reports the exact allocation for the current configuration.
 
@@ -291,7 +296,7 @@ Shorter intervals end only on every other pixel row. A join is exact when the st
 
 <Diagram name="merge" caption="Where the straight path misses an interval end, two bent paths stand in for it" />
 
-Each extra traced level doubles the longest traced span, which means more medium reads and fewer approximate joins, for the same memory.
+Each extra traced level doubles the longest traced span, which means more medium reads and fewer approximate joins. Memory stays about the same.
 
 :::note[Limitations]
 - The domain is finite, with a black exterior.
@@ -587,6 +592,52 @@ encoder.submit();
 ```
 
 If a callback uses an explicit bind group layout, attach its resources with `runner.with(bindGroup)` and use the returned runner. Captured TypeGPU views, samplers and accessors are bound automatically.
+
+### Updating part of the lighting
+
+The holographic runner can solve less than the whole grid, which helps when lighting is updated every frame. `region` limits an update to the pixels that are on screen. They still receive light from the whole grid:
+
+```ts twoslash
+import * as hrc from '@typegpu/radiance-cascades/holographic';
+import { tgpu, d } from 'typegpu';
+
+const root = await tgpu.init();
+const runner = hrc.create({
+  root,
+  size: { width: 512, height: 512 },
+  medium: () => {
+    'use gpu';
+    return { emission: d.vec3f(), extinction: 0 };
+  },
+});
+// ---cut---
+runner.run({ region: { x: 128, y: 184, width: 256, height: 144 } });
+```
+
+`sectors` picks which directions to update, by their layer in `runner.sectors`. This spreads one update over several frames:
+
+```ts twoslash
+import * as hrc from '@typegpu/radiance-cascades/holographic';
+import { tgpu, d } from 'typegpu';
+
+const root = await tgpu.init();
+const runner = hrc.create({
+  root,
+  size: { width: 512, height: 512 },
+  medium: () => {
+    'use gpu';
+    return { emission: d.vec3f(), extinction: 0 };
+  },
+});
+// ---cut---
+let frame = 0;
+
+function updateLighting() {
+  runner.run({ sectors: frame++ % 2 === 0 ? [0, 2] : [1, 3] });
+}
+```
+
+Everything that is not updated keeps its previous light, so a fast-moving light can leave a faint trail. With `iterations`, all but the last one solve the whole grid, because each bounce needs the light of every pixel. The skipped pixels and directions then hold the light of the iteration before.
 
 ## Examples
 

@@ -3,9 +3,19 @@ import { d, std, tgpu } from 'typegpu';
 
 export const asRgb = d.vec3f as (value: number | d.v3f) => d.v3f;
 
+export const packLight = (v: d.v3f) => {
+  'use gpu';
+  return d.vec2u(std.pack2x16float(v.rg), std.pack2x16float(d.vec2f(v.b, 0)));
+};
+
+export const unpackLight = (v: d.v2u) => {
+  'use gpu';
+  return d.vec3f(std.unpack2x16float(v.x), std.unpack2x16float(v.y).x);
+};
+
 export function createTransport(rgb: boolean) {
   const Interval = d.struct({ radiance: d.vec3f, transmission: rgb ? d.vec3f : d.f32 });
-  const Packed = d.arrayOf(d.u32, rgb ? 3 : 2);
+  const Packed = rgb ? d.arrayOf(d.u32, 3) : d.vec2u;
   type Value = d.InferGPU<typeof Interval>;
 
   const empty = () => {
@@ -25,8 +35,8 @@ export function createTransport(rgb: boolean) {
 
   const unpack = (packed: d.InferGPU<typeof Packed>) => {
     'use gpu';
-    const rg = std.unpack2x16float(packed[0]!);
-    const bt = std.unpack2x16float(packed[1]!);
+    const rg = std.unpack2x16float(packed[0]);
+    const bt = std.unpack2x16float(packed[1]);
     return Interval({
       radiance: d.vec3f(rg, bt.x),
       transmission: rgb ? d.vec3f(bt.y, std.unpack2x16float(packed[2]!)) : bt.y,
@@ -69,5 +79,7 @@ export function createTransport(rgb: boolean) {
     return Interval({ radiance: emission * integral, transmission });
   };
 
-  return { Packed, empty, pack, unpack, over, average, integrate };
+  return { rgb, Interval, Packed, empty, pack, unpack, over, average, integrate };
 }
+
+export type Transport = ReturnType<typeof createTransport>;
