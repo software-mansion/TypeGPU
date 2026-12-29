@@ -104,6 +104,16 @@ A new size or configuration needs `destroy()` and a new runner. When the new
 runner is prepared with `initAsync`, keep the old one until the new one is ready
 (see "Replacing size-dependent state" in `references/pipelines.md`).
 
+The holographic runner can update less than the whole grid. Whatever it skips
+keeps its previous light:
+
+- `run({ region: { x, y, width, height } })` updates those pixels, still lit by
+  the whole grid. Use it when only part of the grid is on screen.
+- `run({ sectors: [0, 2] })` updates those directions (0 to 3: +X, +Y, −X, −Y).
+  Alternate with `[1, 3]` to spread an update over two frames.
+
+With `iterations`, only the last iteration is partial.
+
 ## Consume the light
 
 ```ts
@@ -118,14 +128,18 @@ return d.vec4f(scene.rgb + light * (1 - scene.a), 1);
 `output` is linear HDR `rgba16float`; tone-map or scale it before a unorm target.
 The holographic runner also exposes `sectors`, a four-layer array (+X, +Y, −X, −Y,
 with +Y pointing down) for shading by surface normal:
-`runner.sectors.createView(d.texture2dArray())`. The runner owns both textures.
+`runner.sectors.createView(d.texture2dArray())`. The layers sum to `output`. The
+runner owns both textures. Pass `output: false` to `create` when only `sectors`
+is sampled; `runner.output` is then `undefined`.
 
 ## Cost
 
-Holographic memory grows as `O(N² log N)`: about 38 MiB at 512², 160 MiB at
-1024² and 672 MiB at 2048² for scalar transmission with no source. RGB
-transmission and a source add to that; `runner.byteSize` reports the exact figure.
-`tracedLevels` (default 3) trades medium reads for fewer approximate joins at the
+Holographic memory grows as `O(N² log N)`: about 22 MiB at 256², 30 MiB at 512²,
+127 MiB at 1024² and 507 MiB at 2048² for scalar transmission with no source.
+Grids of up to 256² pixels solve all four sectors at once, which is faster there
+and takes more memory. RGB transmission and a source add to these figures;
+`runner.byteSize` reports the exact one.
+`tracedLevels` (1 to 4, default 3) trades medium reads for fewer approximate joins at the
 same memory.
 
 The SDF runner's `size` can be smaller than the canvas. Each step of
