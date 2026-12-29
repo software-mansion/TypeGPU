@@ -94,11 +94,14 @@ export function unifyRestrictedSignature(restrict: BaseData[]) {
   };
 }
 
-function variadicReduce<T>(fn: (a: T, b: T) => T) {
-  return (fst: T, ...rest: T[]): T => {
-    let acc = fst;
-    for (const r of rest) {
-      acc = fn(acc, r);
+function variadicReduce<T>(name: string, fn: (a: T, b: T) => T) {
+  return (...args: T[]): T => {
+    if (args.length === 0) {
+      throw new Error(`'${name}' requires at least one argument, but none were provided.`);
+    }
+    let acc = args[0] as T;
+    for (let i = 1; i < args.length; i++) {
+      acc = fn(acc, args[i] as T);
     }
     return acc;
   };
@@ -263,9 +266,18 @@ export const ceil = dualImpl({
   sideEffects: false,
 });
 
+function assertClampArgCount(count: number) {
+  if (count < 3) {
+    throw new Error(
+      `'clamp' requires 3 arguments, but ${count || 'none'} ${count === 1 ? 'was' : 'were'} provided.`,
+    );
+  }
+}
+
 function cpuClamp(value: number, low: number, high: number): number;
 function cpuClamp<T extends NumVec | number>(value: T, low: T, high: T): T;
 function cpuClamp<T extends NumVec | number>(value: T, low: T, high: T): T {
+  assertClampArgCount(arguments.length);
   assertKind([value, low, high], numericKind);
   assertEqualKinds(value, low, high);
   return generalizeFn(clampScalar, [value, low, high]);
@@ -275,7 +287,11 @@ export const clamp = dualImpl({
   name: 'clamp',
   signature: variadicUnifySignature,
   normalImpl: cpuClamp,
-  codegenImpl: (_ctx, [value, low, high]) => stitch`clamp(${value}, ${low}, ${high})`,
+  codegenImpl: (_ctx, args) => {
+    assertClampArgCount(args.length);
+    const [value, low, high] = args;
+    return stitch`clamp(${value}, ${low}, ${high})`;
+  },
   sideEffects: false,
 });
 
@@ -818,7 +834,7 @@ type VariadicOverload = {
 export const max = dualImpl({
   name: 'max',
   signature: variadicUnifySignature,
-  normalImpl: variadicReduce(cpuMax) as VariadicOverload,
+  normalImpl: variadicReduce('max', cpuMax) as VariadicOverload,
   codegenImpl: variadicStitch('max'),
   sideEffects: false,
 });
@@ -834,7 +850,7 @@ function cpuMin<T extends NumVec | number>(a: T, b: T): T {
 export const min = dualImpl({
   name: 'min',
   signature: variadicUnifySignature,
-  normalImpl: variadicReduce(cpuMin) as VariadicOverload,
+  normalImpl: variadicReduce('min', cpuMin) as VariadicOverload,
   codegenImpl: variadicStitch('min'),
   sideEffects: false,
 });

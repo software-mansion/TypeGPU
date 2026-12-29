@@ -92,6 +92,38 @@ describe('Math', () => {
     `);
   });
 
+  it('throws a readable error when resolving empty Math.max', () => {
+    const myFn = () => {
+      'use gpu';
+      // oxlint-disable-next-line typegpu/no-math
+      const a = Math.max();
+    };
+
+    expect(() => tgpu.resolve([myFn])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:myFn
+      - fn*:myFn()
+      - fn:max: 'max' requires at least one argument, but none were provided.]
+    `);
+  });
+
+  it('throws a readable error when resolving empty Math.min', () => {
+    const myFn = () => {
+      'use gpu';
+      // oxlint-disable-next-line typegpu/no-math
+      const a = Math.min();
+    };
+
+    expect(() => tgpu.resolve([myFn])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:myFn
+      - fn*:myFn()
+      - fn:min: 'min' requires at least one argument, but none were provided.]
+    `);
+  });
+
   it('correctly applies Math.fround', () => {
     const myFn = () => {
       'use gpu';

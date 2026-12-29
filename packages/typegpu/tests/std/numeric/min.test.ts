@@ -110,6 +110,27 @@ describe('min', () => {
     `);
   });
 
+  it('throws a readable error when called without arguments', () => {
+    // @ts-expect-error
+    expect(() => std.min()).toThrowErrorMatchingInlineSnapshot(
+      `[Error: 'min' requires at least one argument, but none were provided.]`,
+    );
+
+    const fn = () => {
+      'use gpu';
+      // @ts-expect-error
+      const a = std.min();
+    };
+
+    expect(() => tgpu.resolve([fn])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:fn
+      - fn*:fn()
+      - fn:min: 'min' requires at least one argument, but none were provided.]
+    `);
+  });
+
   it('cannot be called with invalid arguments', () => {
     // @ts-expect-error
     expect(() => std.min(1, d.vec2f())).toThrowErrorMatchingInlineSnapshot(
