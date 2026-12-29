@@ -1,26 +1,28 @@
 <div class="loading">🤖 Downloading the model...</div>
 <div class="example">
-  <div class="canvas-container flex flex-1 justify-center items-center w-full h-full md:w-auto">
-    <canvas class="aspect-square"></canvas>
-  </div>
-  <div class="predictions-container">
-    <div class="bars-container">
-      <div class="bar">O</div>
-      <div class="bar">1</div>
-      <div class="bar">2</div>
-      <div class="bar">3</div>
-      <div class="bar">4</div>
-      <div class="bar">5</div>
-      <div class="bar">6</div>
-      <div class="bar">7</div>
-      <div class="bar">8</div>
-      <div class="bar">9</div>
+  <div class="layout">
+    <div class="canvas-container">
+      <canvas class="aspect-square"></canvas>
     </div>
+    <div class="predictions-container">
+      <div class="bars-container">
+        <div class="bar">O</div>
+        <div class="bar">1</div>
+        <div class="bar">2</div>
+        <div class="bar">3</div>
+        <div class="bar">4</div>
+        <div class="bar">5</div>
+        <div class="bar">6</div>
+        <div class="bar">7</div>
+        <div class="bar">8</div>
+        <div class="bar">9</div>
+      </div>
 
-    <div class="info">
-      <div>Subgroups: <span id="subgroups-status">-</span></div>
-      <div>Precision: <span id="precision-status">-</span></div>
-      <div>Inference: <span id="inference-time">-</span></div>
+      <div class="info">
+        <div>Subgroups: <span id="subgroups-status">-</span></div>
+        <div>Precision: <span id="precision-status">-</span></div>
+        <div>Inference: <span id="inference-time">-</span></div>
+      </div>
     </div>
   </div>
 </div>
@@ -39,14 +41,27 @@
   }
 
   .loading.loaded ~ .example {
-    display: flex;
+    display: block;
     width: 100%;
     height: 100%;
+    container: mnist / size;
     background: #ffffff;
     color: #000000;
   }
 
+  .layout {
+    display: flex;
+    width: 100%;
+    height: 100%;
+  }
+
   .canvas-container {
+    display: flex;
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    align-items: center;
+    justify-content: center;
     container-type: size;
   }
 
@@ -57,6 +72,7 @@
   .predictions-container {
     display: flex;
     flex-direction: column;
+    flex-shrink: 0;
     width: 30%;
     align-items: center;
     justify-content: center;
@@ -81,40 +97,6 @@
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
-  }
-
-  @media (max-width: 1024px) {
-    .predictions-container {
-      width: 100%;
-      gap: 0.5rem;
-    }
-
-    .predictions-label {
-      font-size: 1rem;
-    }
-
-    .predictions-container .bars-container,
-    .predictions-container .info {
-      display: inline-block;
-      vertical-align: top;
-    }
-
-    .bars-container {
-      width: calc(100% - 9rem);
-      row-gap: 0.1rem;
-    }
-
-    .info {
-      width: 8rem;
-      padding: 0.5rem;
-      font-size: 0.65rem;
-      margin-left: 1rem;
-    }
-
-    .bar {
-      height: 1rem;
-      font-size: 0.75rem;
-    }
   }
 
   .info div {
@@ -170,5 +152,62 @@
     transition:
       width 0.2s ease-in-out,
       opacity 0.5s ease-in-out;
+  }
+
+  /* Small previews (e.g. phones): shrink the predictions so the canvas keeps most of the space */
+  @container mnist (max-width: 36rem) {
+    .predictions-container {
+      width: 40%;
+      padding: 0.25rem;
+      gap: 0.5rem;
+    }
+
+    .bars-container {
+      row-gap: 0.15rem;
+    }
+
+    .bar {
+      height: 1rem;
+      font-size: 0.75rem;
+    }
+
+    .bar::before,
+    .bar::after {
+      left: 1.5rem;
+      width: calc((100% - 1.5rem) * var(--bar-width, 0%));
+    }
+
+    .info {
+      padding: 0.375rem;
+      font-size: 0.625rem;
+      gap: 0.125rem;
+    }
+
+    .info div {
+      flex-wrap: wrap;
+      column-gap: 0.25rem;
+    }
+  }
+
+  /* Tall previews (e.g. fullscreen on a phone in portrait): canvas on top, predictions below */
+  @container mnist (max-aspect-ratio: 3 / 4) {
+    .layout {
+      flex-direction: column;
+    }
+
+    .predictions-container {
+      flex-direction: row;
+      align-items: flex-start;
+      width: 100%;
+    }
+
+    .bars-container {
+      flex: 1;
+    }
+
+    .info {
+      width: auto;
+      min-width: 8rem;
+    }
   }
 </style>
