@@ -18,6 +18,95 @@ describe('clamp', () => {
       `[Error: Unsupported signature. Expected the following kinds to be equal: 'vec2f, vec3f'.]`,
     );
   });
+
+  it('throws a readable error when called with too few arguments', () => {
+    // @ts-expect-error
+    expect(() => std.clamp()).toThrowErrorMatchingInlineSnapshot(
+      `[Error: 'clamp' requires 3 arguments, but none were provided.]`,
+    );
+
+    // @ts-expect-error
+    expect(() => std.clamp(1)).toThrowErrorMatchingInlineSnapshot(
+      `[Error: 'clamp' requires 3 arguments, but 1 was provided.]`,
+    );
+
+    // @ts-expect-error
+    expect(() => std.clamp(1, 0)).toThrowErrorMatchingInlineSnapshot(
+      `[Error: 'clamp' requires 3 arguments, but 2 were provided.]`,
+    );
+  });
+
+  it('throws a readable error when resolved with too few compile-time arguments', () => {
+    const noArgs = () => {
+      'use gpu';
+      // @ts-expect-error
+      const a = std.clamp();
+    };
+
+    expect(() => tgpu.resolve([noArgs])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:noArgs
+      - fn*:noArgs()
+      - fn:clamp: 'clamp' requires 3 arguments, but none were provided.]
+    `);
+
+    const oneArg = () => {
+      'use gpu';
+      // @ts-expect-error
+      const a = std.clamp(1);
+    };
+
+    expect(() => tgpu.resolve([oneArg])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:oneArg
+      - fn*:oneArg()
+      - fn:clamp: 'clamp' requires 3 arguments, but 1 was provided.]
+    `);
+
+    const twoArgs = () => {
+      'use gpu';
+      // @ts-expect-error
+      const a = std.clamp(1, 0);
+    };
+
+    expect(() => tgpu.resolve([twoArgs])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn*:twoArgs
+      - fn*:twoArgs()
+      - fn:clamp: 'clamp' requires 3 arguments, but 2 were provided.]
+    `);
+  });
+
+  it('throws a readable error when resolved with too few runtime arguments', () => {
+    const oneArg = tgpu.fn([d.f32])((x) => {
+      'use gpu';
+      // @ts-expect-error
+      const a = std.clamp(x);
+    });
+
+    expect(() => tgpu.resolve([oneArg])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:oneArg
+      - fn:clamp: 'clamp' requires 3 arguments, but 1 was provided.]
+    `);
+
+    const twoArgs = tgpu.fn([d.f32])((x) => {
+      'use gpu';
+      // @ts-expect-error
+      const a = std.clamp(x, 0);
+    });
+
+    expect(() => tgpu.resolve([twoArgs])).toThrowErrorMatchingInlineSnapshot(`
+      [Error: Resolution of the following tree failed:
+      - <root>
+      - fn:twoArgs
+      - fn:clamp: 'clamp' requires 3 arguments, but 2 were provided.]
+    `);
+  });
 });
 
 describe('saturate', () => {
