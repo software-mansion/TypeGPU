@@ -11,7 +11,7 @@ export const MAX_GROUPS = 32768;
 
 type Pair = readonly [number, number];
 
-/** What one sector contributes to a dispatch. Uniform arrays need a stride of 32 bytes here */
+/** The columns and rows one sector adds to a dispatch, padded to the stride of a uniform array */
 export const Part = d.struct({
   low: d.vec2i,
   size: d.vec2i,
@@ -148,8 +148,18 @@ function getBounds(layout: Layout, sector: number, region: Region) {
 }
 
 /** Everything a solve of `sectors` within `region` dispatches, batch after batch */
-export function getPlan(layout: Layout, sectors: readonly number[], region: Region) {
-  const { top, traced, batch, passes, isStored } = layout;
+export function getPlan(layout: Layout, sectors: readonly number[], requested: Region) {
+  const { size, top, traced, batch, passes, isStored } = layout;
+  const x = Math.max(requested.x, 0);
+  const y = Math.max(requested.y, 0);
+  const region = {
+    x,
+    y,
+    width: Math.min(requested.x + requested.width, size[0]) - x,
+    height: Math.min(requested.y + requested.height, size[1]) - y,
+  };
+  if (region.width <= 0 || region.height <= 0) return [];
+
   const batches: { parts: PartInput[]; dispatches: Pair[] }[] = [];
 
   for (let start = 0; start < 4; start += batch) {
