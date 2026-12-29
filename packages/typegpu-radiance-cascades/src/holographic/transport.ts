@@ -35,8 +35,8 @@ export function createTransport(rgb: boolean) {
 
   const unpack = (packed: d.InferGPU<typeof Packed>) => {
     'use gpu';
-    const rg = std.unpack2x16float(packed[0]!);
-    const bt = std.unpack2x16float(packed[1]!);
+    const rg = std.unpack2x16float(packed[0]);
+    const bt = std.unpack2x16float(packed[1]);
     return Interval({
       radiance: d.vec3f(rg, bt.x),
       transmission: rgb ? d.vec3f(bt.y, std.unpack2x16float(packed[2]!)) : bt.y,

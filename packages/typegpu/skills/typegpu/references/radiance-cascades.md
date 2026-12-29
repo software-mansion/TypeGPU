@@ -139,8 +139,8 @@ Holographic memory grows as `O(N² log N)`: about 22 MiB at 256², 30 MiB at 512
 Grids of up to 256² pixels solve all four sectors at once, which is faster there
 and takes more memory. RGB transmission and a source add to these figures;
 `runner.byteSize` reports the exact one.
-`tracedLevels` (1 to 4, default 3) trades medium reads for fewer approximate joins at the
-same memory.
+`tracedLevels` (1 to 4, default 3) trades medium reads for fewer approximate
+joins at about the same memory.
 
 The SDF runner's `size` can be smaller than the canvas. Each step of
 `baseStoredRayDim` doubles internal textures per axis; at `4`, a lighting texture
