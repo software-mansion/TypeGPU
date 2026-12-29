@@ -15,7 +15,7 @@ export const unpackLight = (v: d.v2u) => {
 
 export function createTransport(rgb: boolean) {
   const Interval = d.struct({ radiance: d.vec3f, transmission: rgb ? d.vec3f : d.f32 });
-  const Packed = d.arrayOf(d.u32, rgb ? 3 : 2);
+  const Packed = rgb ? d.arrayOf(d.u32, 3) : d.vec2u;
   type Value = d.InferGPU<typeof Interval>;
 
   const empty = () => {

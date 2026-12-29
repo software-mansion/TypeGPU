@@ -120,37 +120,39 @@ export function createKernels(
     };
   };
 
-  const Halves = d.struct({ near: Pair, far: Pair, next: Pair });
+  const Joined = d.struct({ even: Interval, bent: Interval, next: Interval });
 
-  /** The shorter intervals that two neighboring even directions pass through, and those between */
-  const readHalves = (level: number) => {
+  /**
+   * Joins shorter intervals into two neighboring even directions and the odd one between them,
+   * which has no straight path through their ends and averages two bent ones
+   */
+  const join = (level: number) => {
     const below = readPair(level - 1);
     const half = 2 ** (level - 1);
     return (sector: number, x: number, y: number, lower: number) => {
       'use gpu';
       const end = y + 2 * lower - half;
-      return Halves({
-        near: below(sector, x * 2, y, lower),
-        far: below(sector, x * 2 + 1, end, lower),
-        next: below(sector, x * 2 + 1, end + 2, lower),
+      const near = below(sector, x * 2, y, lower);
+      const far = below(sector, x * 2 + 1, end, lower);
+      const next = below(sector, x * 2 + 1, end + 2, lower);
+      return Joined({
+        even: over(near.a, far.a),
+        bent: average(over(near.a, far.b), over(near.b, next.a)),
+        next: over(near.b, next.b),
       });
     };
   };
 
-  /** Odd directions have no straight path through shorter intervals, so two bent ones stand in */
-  const joinPair = (level: number): ReadPair => {
-    const halves = readHalves(level);
-    return (sector, x, y, direction) => {
-      'use gpu';
-      const half = halves(sector, x, y, direction >> 1);
-      const bent = average(over(half.near.a, half.far.b), over(half.near.b, half.next.a));
-      if ((direction & 1) === 0) return Pair({ a: over(half.near.a, half.far.a), b: bent });
-      return Pair({ a: bent, b: over(half.near.b, half.next.b) });
-    };
-  };
-
   const readPair = (level: number): ReadPair => {
-    if (!isStored(level)) return joinPair(level);
+    if (!isStored(level)) {
+      const joined = join(level);
+      return (sector, x, y, direction) => {
+        'use gpu';
+        const three = joined(sector, x, y, direction >> 1);
+        if ((direction & 1) === 0) return Pair({ a: three.even, b: three.bent });
+        return Pair({ a: three.bent, b: three.next });
+      };
+    }
     const read = readInterval(level);
     return (sector, x, y, direction) => {
       'use gpu';
@@ -160,11 +162,11 @@ export function createKernels(
 
   const readEvenPair = (level: number): ReadPair => {
     if (!isStored(level)) {
-      const halves = readHalves(level);
+      const joined = join(level);
       return (sector, x, y, lower) => {
         'use gpu';
-        const half = halves(sector, x, y, lower);
-        return Pair({ a: over(half.near.a, half.far.a), b: over(half.near.b, half.next.b) });
+        const three = joined(sector, x, y, lower);
+        return Pair({ a: three.even, b: three.next });
       };
     }
     const read = readInterval(level);
@@ -274,7 +276,7 @@ export function createKernels(
   const merge = (level: number) => {
     const half = 2 ** (level - 1);
     const jobAt = jobOf(passes.up(level), half + 1, RUN);
-    const join = joinPair(level);
+    const joined = join(level);
     const indexOf = intervalIndexOf(level);
     const target = intervals[level]!.as('mutable');
     return tgpu.computeFn({ workgroupSize: [RUN], in: input })(({ group, local }) => {
@@ -282,11 +284,10 @@ export function createKernels(
       const job = jobAt(group);
       const y = job.row + d.i32(local);
       if (y >= job.end) return;
-      const direction = job.direction * 2;
-      const pair = join(job.sector, job.x, y, direction);
-      const index = indexOf(job.sector, job.x, y, direction);
-      target.$[index] = transport.pack(pair.a);
-      if (job.direction < half) target.$[index + rowsOf(job.sector)] = transport.pack(pair.b);
+      const three = joined(job.sector, job.x, y, job.direction);
+      const index = indexOf(job.sector, job.x, y, job.direction * 2);
+      target.$[index] = transport.pack(three.even);
+      if (job.direction < half) target.$[index + rowsOf(job.sector)] = transport.pack(three.bent);
     });
   };
 
@@ -296,10 +297,12 @@ export function createKernels(
 
   const readLight = (level: number): ReadLight => {
     const step = 2 ** level;
+    const columns = perAxis(columnsAt(level));
     if (level === top) {
       const read = readPair(top);
       return (sector, x, y, direction) => {
         'use gpu';
+        if (x >= columns(sector) || y < 0 || y >= rowsOf(sector)) return d.vec3f();
         const pair = read(sector, x, y, direction);
         return (
           pair.a.radiance * angleOf(step, direction * 2) +
@@ -307,7 +310,6 @@ export function createKernels(
         );
       };
     }
-    const columns = perAxis(columnsAt(level));
     const buffer = fluence[level % 2]!.as('readonly');
     return (sector, x, y, direction) => {
       'use gpu';
