@@ -1,5 +1,7 @@
+import { invariant } from '../errors.ts';
 import { $internal } from '../shared/symbols.ts';
-import { type Origin, type OriginToPtrParams, originToPtrParams } from './snippet.ts';
+import { concretize } from '../tgsl/generationHelpers.ts';
+import { type Origin, type OriginToPtrParams, originToPtrParams, type Snippet } from './snippet.ts';
 import type { WgslBuffer } from './buffer.ts';
 import type { Access, AddressSpace, BaseData, Ptr, StorableData } from './wgslTypes.ts';
 
@@ -63,6 +65,18 @@ export function createPtrFromOrigin(origin: Origin, innerDataType: StorableData)
   }
 
   return undefined;
+}
+
+/**
+ * Derives the type of a pointer to the memory that `snippet` refers to, based on its origin.
+ * The pointed-to type is concretized, since pointers cannot point to abstract types.
+ *
+ * Only valid for snippets with an addressable origin (see `isAddressableOrigin`).
+ */
+export function ptrTypeFor(snippet: Snippet): Ptr {
+  const ptrType = createPtrFromOrigin(snippet.origin, concretize(snippet.dataType as StorableData));
+  invariant(ptrType !== undefined, `Creating pointer type from origin ${snippet.origin}`);
+  return ptrType;
 }
 
 export function implicitFrom(ptr: Ptr): Ptr {
