@@ -223,7 +223,21 @@ function stringifyExpression(node: tinyest.Expression): string {
     return result + '`';
   }
 
+  if (node[0] === NODE.arrowFn) {
+    const params = node[1].map(stringifyParam).join(', ');
+    return `(${params}) => ${stringifyStatement(node[2], '')}`;
+  }
+
   assertExhaustive(node);
+}
+
+function stringifyParam(param: tinyest.FuncParameter): string {
+  if (param.type === tinyest.FuncParameterType.destructuredObject) {
+    return `{ ${param.props.map(({ name, alias }) => (name === alias ? name : `${name}: ${alias}`)).join(', ')} }`;
+  }
+  return param.default === undefined
+    ? param.name
+    : `${param.name} = ${stringifyExpression(param.default)}`;
 }
 
 function assertExhaustive(value: never): never {
@@ -251,7 +265,8 @@ function isExpression(node: tinyest.AnyNode): node is tinyest.Expression {
     node[0] === NODE.objectExpr ||
     node[0] === NODE.conditionalExpr ||
     node[0] === NODE.nullLiteral ||
-    node[0] === NODE.templateLiteral
+    node[0] === NODE.templateLiteral ||
+    node[0] === NODE.arrowFn
   ) {
     node satisfies tinyest.Expression;
     return true;

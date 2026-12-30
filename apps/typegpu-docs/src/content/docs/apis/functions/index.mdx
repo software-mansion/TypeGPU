@@ -317,6 +317,49 @@ console.log(tgpu.resolve([main]));
 ```
 :::
 
+### Nested functions
+
+Arrow functions defined inside a TypeGPU function don't need a `'use gpu'` directive of their own. They can read and modify
+the variables around them, which makes them a good fit for small helpers.
+
+```ts twoslash
+import { d, std } from 'typegpu';
+
+// ---cut---
+const sceneDistance = (point: d.v3f) => {
+  'use gpu';
+  let closest = d.f32(100);
+
+  const addSphere = (center: d.v3f, radius: number) => {
+    closest = std.min(closest, std.distance(point, center) - radius);
+  };
+
+  addSphere(d.vec3f(0, 1, 0), 1.5);
+  addSphere(d.vec3f(2, 0, 0), 0.5);
+  return closest;
+};
+```
+
+WGSL has no nested functions, so `addSphere` becomes a separate function that accepts the variables it uses as additional parameters:
+
+```wgsl
+fn addSphere(center: vec3f, radius: f32, closest: ptr<function, f32>, point: vec3f) {
+  (*closest) = min((*closest), (distance(point, center) - radius));
+}
+
+fn sceneDistance(point: vec3f) -> f32 {
+  var closest = 100f;
+  addSphere(vec3f(0, 1, 0), 1.5f, &closest, point);
+  addSphere(vec3f(2, 0, 0), 0.5f, &closest, point);
+  return closest;
+}
+```
+
+There are a few limitations:
+- A nested function has to be assigned to a `const`, and cannot be passed to another function or returned.
+- References to other values, such as `const boid = boids.$[0]`, cannot be used inside a nested function. Use `boids.$[0]` directly, or make a copy.
+- JS and WGSL read some values at different times, so `pos.mul(move())` is rejected if `move` modifies `pos`. Call `move` in a separate statement instead.
+
 ### Supported JavaScript functionality
 
 You can generally assume that all JavaScript syntax is supported, and in the occasion that it is not, we'll throw a
@@ -332,7 +375,7 @@ Without it, you can still use operators for numbers,
 but for vectors and matrices you have to use supplementary functions from `typegpu/std` (*add, mul, eq, lt, ge...*), or use a fluent interface (*abc.mul(xyz), ...*)
 
 * **Calling other functions** --
-Only functions marked with `'use gpu'` can be called from within a shader. There are two exceptions to that rule: [`console.log`](/TypeGPU/apis/utils#consolelog), which allows for tracking runtime behavior
+Only functions marked with `'use gpu'` (and functions [nested](#nested-functions) in them) can be called from within a shader. There are two exceptions to that rule: [`console.log`](/TypeGPU/apis/utils#consolelog), which allows for tracking runtime behavior
 of shaders in a familiar way, as well as most `Math` functions.
 
 :::caution

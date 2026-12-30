@@ -213,6 +213,9 @@ const visitors = {
   templateLiteral(ctx: Context, node: tinyest.TemplateLiteral) {
     return [NODE.templateLiteral, node[1], node[2].map((expression) => obf(ctx, expression))];
   },
+  arrowFn(ctx: Context, node: tinyest.ArrowFunction) {
+    return [NODE.arrowFn, node[1].map((param) => obfuscateParam(ctx, param)), obf(ctx, node[2])];
+  },
   nullLiteral(_: Context, node: tinyest.Null) {
     return node;
   },

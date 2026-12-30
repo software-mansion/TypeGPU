@@ -11,6 +11,7 @@ import {
   type I32,
   isMatInstance,
   isNaturallyEphemeral,
+  isPtr,
   isVecInstance,
   Void,
   type WgslArray,
@@ -42,6 +43,19 @@ export function extractId(ident: tinyest.Identifier): string {
     return ident;
   }
   return ident[1];
+}
+
+export function getObjectProperties([
+  _,
+  props,
+]: tinyest.ObjectExpression): tinyest.ObjectProperty[] {
+  return Array.isArray(props)
+    ? props
+    : Object.entries(props).map(([key, value]) => [key, value, false]);
+}
+
+export function isExplicitPtr(dataType: BaseData | UnknownData): boolean {
+  return isPtr(dataType) && !dataType.implicit;
 }
 
 export function getFunctionScope(ctx: ResolutionCtx): FunctionScopeLayer {

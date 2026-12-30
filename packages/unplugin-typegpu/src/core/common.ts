@@ -63,6 +63,8 @@ export interface Options {
   earlyPruning?: boolean | undefined;
 }
 
+const NESTED_DIRECTIVE_MESSAGE = `Nesting 'use gpu' functions is not allowed. Arrow functions nested in a 'use gpu' function run on the GPU already, so the inner directive can be removed.`;
+
 export function checkOpts<T extends Options>(opts: T): T {
   if (opts.unstable_obfuscate && opts.autoNamingEnabled) {
     throw new Error(
@@ -722,7 +724,7 @@ export const functionVisitor: TraverseOptions<PluginState> = {
       if (containsUseGpuDirective(path.node) && getEmbeddedTypegpuMetadata(path) === undefined) {
         fnNodeToTranspiledMap.set(path.node, transpile(this, path.node));
         if (state.inUseGpuScope) {
-          throw new Error(`Nesting 'use gpu' functions is not allowed`);
+          throw new Error(NESTED_DIRECTIVE_MESSAGE);
         }
         state.inUseGpuScope = true;
       }
@@ -735,7 +737,7 @@ export const functionVisitor: TraverseOptions<PluginState> = {
       if (containsUseGpuDirective(path.node) && getEmbeddedTypegpuMetadata(path) === undefined) {
         fnNodeToTranspiledMap.set(path.node, transpile(this, path.node));
         if (state.inUseGpuScope) {
-          throw new Error(`Nesting 'use gpu' functions is not allowed`);
+          throw new Error(NESTED_DIRECTIVE_MESSAGE);
         }
         state.inUseGpuScope = true;
       }
@@ -748,7 +750,7 @@ export const functionVisitor: TraverseOptions<PluginState> = {
       if (containsUseGpuDirective(path.node) && getEmbeddedTypegpuMetadata(path) === undefined) {
         fnNodeToTranspiledMap.set(path.node, transpile(this, path.node));
         if (state.inUseGpuScope) {
-          throw new Error(`Nesting 'use gpu' functions is not allowed`);
+          throw new Error(NESTED_DIRECTIVE_MESSAGE);
         }
         state.inUseGpuScope = true;
       }

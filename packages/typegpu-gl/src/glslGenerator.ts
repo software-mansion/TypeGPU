@@ -1536,6 +1536,15 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
     return `${this.ctx.pre}{\n${lines.join('\n')}\n${this.ctx.pre}}`;
   }
 
+  // GLSL has no pointers, so variables modified by nested functions are passed as `inout`
+  protected override _emitAddressOf(name: string): string {
+    return name;
+  }
+
+  protected override _emitPointee(name: string): string {
+    return name;
+  }
+
   override declareFunction(options: FunctionDeclarationOptions): void {
     if (options.functionType === 'normal') {
       super.declareFunction(options);
@@ -1563,12 +1572,14 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
     }
 
     try {
-      const body = this._block(
-        options.body,
-        /* allowInlining */ false,
-        /* externalMap */ undefined,
-        options.omittedParams,
-      ).code;
+      const body = this._fillPlaceholders(
+        this._block(
+          options.body,
+          /* allowInlining */ false,
+          /* externalMap */ undefined,
+          options.omittedParams,
+        ).code,
+      );
       const returnType = options.determineReturnType();
 
       if (options.functionType !== 'normal') {
@@ -1748,10 +1759,11 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
       }
 
       const argList = options.args
-        .map(
-          ({ decoratedType, name }) =>
-            `${this.ctx.resolve(decoratedType).value} ${name}${resolveArraySizeSuffix(this.ctx, decoratedType)}`,
-        )
+        .map(({ decoratedType, name }) => {
+          const isPtr = d.isPtr(decoratedType);
+          const type = isPtr ? decoratedType.inner : decoratedType;
+          return `${isPtr ? 'inout ' : ''}${this.ctx.resolve(type).value} ${name}${resolveArraySizeSuffix(this.ctx, type)}`;
+        })
         .join(', ');
 
       return `${this.ctx.resolve(returnType).value}${resolveArraySizeSuffix(this.ctx, returnType)} ${options.name}(${argList}) ${body}`;

@@ -52,6 +52,8 @@ import type { Namespace } from './core/resolve/namespace.ts';
 import type { StorageFlag } from './extension.ts';
 import type { TgpuBufferBinding } from './core/buffer/bufferBinding.ts';
 import type { ShelllessRepository } from './tgsl/shellless.ts';
+import type { AccessPath } from './tgsl/accessPath.ts';
+import type { Capture, Closure } from './tgsl/closure.ts';
 import type { SupportedLogOp } from './tgsl/consoleLog/types.ts';
 
 export type ResolvableObject =
@@ -100,6 +102,8 @@ export interface ResolveFunctionOptions {
   body: Block;
   params: FuncParameter[];
   externalMap: Record<string, unknown>;
+  /** For nested functions: the scopes they were defined in, used instead of `externalMap` */
+  enclosingScopes?: readonly StackLayer[] | undefined;
   /**
    * For entry functions: positional args and optional data struct.
    * When provided, takes precedence over `argTypes` for WGSL header generation.
@@ -129,6 +133,8 @@ export interface FunctionArgument {
 export type FunctionScopeLayer = {
   type: 'functionScope';
   functionType: 'normal' | 'compute' | 'vertex' | 'fragment';
+  /** Grows while the body is being generated, as captured variables become arguments as well */
+  args: FunctionArgument[];
   argAccess: Record<string, FunctionArgumentAccess>;
   externalMap: Record<string, unknown>;
   /** Snippets of externals already looked up in this function, so each is only coerced once */
@@ -150,8 +156,16 @@ export type FunctionScopeLayer = {
    * Local variables that need `var` modifier.
    */
   modifiedVariables: Set<Snippet>;
+  enclosingScopes: readonly StackLayer[] | undefined;
+  captures: Capture[];
+  /** Maps variables that are references to what they refer to */
+  aliases: Map<Snippet, AccessPath>;
+  /** Maps variables to their values, if known at comptime */
+  constants: Map<Snippet, Snippet>;
   /** Maps expressions like `cond ? a : b` to the branch that was chosen at comptime */
   chosenBranches: Map<Expression, Expression>;
+  /** Writes to variables of this function made by nested functions, in call order */
+  closureWrites: { closure: Closure; path: AccessPath }[];
 };
 
 export type SlotBindingLayer = {
@@ -167,6 +181,12 @@ export type BlockScopeLayer = {
 };
 
 export type StackLayer = ItemLayer | SlotBindingLayer | FunctionScopeLayer | BlockScopeLayer;
+
+export interface FoundSnippet {
+  snippet: Snippet;
+  /** The function that the snippet belongs to, `undefined` for externals */
+  owner: FunctionScopeLayer | undefined;
+}
 
 export interface ItemStateStack {
   readonly itemDepth: number;
@@ -185,6 +205,7 @@ export interface ItemStateStack {
      */
     returnType: BaseData | undefined,
     externalMap: Record<string, unknown>,
+    enclosingScopes?: readonly StackLayer[],
   ): FunctionScopeLayer;
   pushBlockScope(): void;
   setBlockExternals(externals: Record<string, Snippet>): void;
@@ -194,7 +215,8 @@ export interface ItemStateStack {
   pop(): StackLayer | undefined;
 
   readSlot<T>(slot: TgpuSlot<T>): T | undefined;
-  getSnippetById(id: string): Snippet | undefined;
+  findSnippet(id: string): FoundSnippet | undefined;
+  getVisibleScopes(): readonly StackLayer[];
   defineBlockVariable(id: string, snippet: Snippet): void;
 }
 
@@ -344,6 +366,7 @@ export interface ResolutionCtx {
   resolveFunction(options: ResolveFunctionOptions): {
     code: string;
     returnType: BaseData;
+    captures: readonly Capture[];
   };
 
   withVaryingLocations<T>(locations: Record<string, number>, callback: () => T): T;
@@ -409,6 +432,12 @@ export interface ResolutionCtx {
   popBlockScope(): void;
   generateLog(op: SupportedLogOp, args: readonly Snippet[]): Snippet;
   getById(id: string): Snippet | null;
+  getVisibleScopes(): readonly StackLayer[];
+  /**
+   * Makes a variable of an enclosing function accessible in the current one, turning it
+   * into a parameter if necessary.
+   */
+  capture(name: string, source: Snippet, owner: FunctionScopeLayer): Snippet;
   defineVariable(id: string, snippet: Snippet): void;
   setBlockExternals(externals: Record<string, Snippet>): void;
   clearBlockExternals(): void;

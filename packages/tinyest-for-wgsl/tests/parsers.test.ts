@@ -578,6 +578,23 @@ describe('transpileBabelFn and transpileAcornFn', () => {
       `);
     }),
   );
+
+  it(
+    'parses nested arrow functions',
+    dualTest((p, transpileFn) => {
+      const { body, externalNames } = transpileFn(
+        p(`(a) => {
+          const f = (b, c = a) => b + c + later + external;
+          const later = 1;
+        }`),
+      );
+
+      expect(JSON.stringify(body)).toMatchInlineSnapshot(
+        `"[0,[[13,"f",[109,[{"type":"i","name":"b"},{"type":"i","name":"c","default":"a"}],[0,[[10,[1,[1,[1,"b","+","c"],"+","later"],"+","external"]]]]]],[13,"later",[5,"1"]]]]"`,
+      );
+      expect([...externalNames.keys()]).toStrictEqual(['external']);
+    }),
+  );
 });
 
 describe('legacy transpileFn', () => {

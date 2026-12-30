@@ -38,13 +38,15 @@ A shader that resolves has valid TypeGPU semantics. WGSL validation and pipeline
 
 The message starts with `Resolution of the following tree failed:`, then lists the path from `<root>` down to the failing function, then the cause. Plain callbacks appear as `fn*:name(argTypes)`, which shows the specialization that failed (`fn*:foo(i32)` when a caller passed an integer where `f32` was meant). Some causes add a `Try ...` suggestion between `-----` lines.
 
-Unsupported syntax (`var`, prefix `++i`, destructuring declarations, arrow functions inside the body) fails earlier, in the build plugin, with the file name.
+Unsupported syntax (`var`, prefix `++i`, destructuring declarations, function declarations inside the body) fails earlier, in the build plugin, with the file name.
 
 | Message contains | Cause | Fix |
 |---|---|---|
 | `references cannot be assigned` | A vector, matrix, struct or array variable was assigned to a `let` or reassigned | Copy with its schema (`d.vec3f(v)`, `MyStruct(s)`) or use `const`. See `references/shaders.md` |
 | `non-pointer arguments cannot be mutated` | A function wrote to its parameter | Return the new value, or take a pointer (`d.ref<T>`, `d.ptrFn`). See `references/shaders.md` |
 | `uniform buffers cannot be mutated`, `readonly buffers cannot be mutated`, `immediate variables cannot be mutated`, `textures and samplers cannot be mutated`, `the left side is a constant`, `the left side is immutable` | A write to a uniform, readonly buffer, immediate, handle, `tgpu.const`, captured JS value or temporary | Use a mutable buffer, `tgpu.privateVar`, or a local copy |
+| `modifies '...' before the expression gets to use it` | A nested function changes a value that the expression calling it also uses | Call it in a separate statement, or copy the value. See `references/shaders.md` |
+| `cannot be used in a nested function, because it is a reference` | A nested function uses an outer `const p = v.pos` or `const b = buffer.$[i]` | Use the original value inside, or copy it with its schema |
 | `cannot take a reference to a scalar value` | `d.ref(x)` on an existing scalar | Copy it, `d.ref(d.f32(x))`, or declare the scalar as `const x = d.ref(0)` |
 | `Missing metadata for tgpu.fn function body`, `is not marked with the 'use gpu' directive` | The function has no `'use gpu'` directive, or `unplugin-typegpu` isn't applied to this file | Add the directive; check the bundler or vitest config includes the plugin (see Troubleshooting in `references/setup.md`) |
 | `Expected function to have a single return type, got [i32, u32]` | `return` statements of different concrete types | Cast the outlier (`d.u32(x)`). See `references/types.md` |

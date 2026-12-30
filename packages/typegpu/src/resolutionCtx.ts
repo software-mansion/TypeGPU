@@ -19,16 +19,27 @@ import {
   type TgpuSlot,
 } from './core/slot/slotTypes.ts';
 import { shaderStageSlot } from './core/slot/internalSlots.ts';
-import { isData, UnknownData } from './data/dataTypes.ts';
+import { isData, UnknownData, unptr } from './data/dataTypes.ts';
 import { bool } from './data/numeric.ts';
+import { ptrFn } from './data/ptr.ts';
 import {
+  isAddressableOrigin,
   type Origin,
   type ResolvedSnippet,
   snip,
   type Snippet,
   withValue,
 } from './data/snippet.ts';
-import { type BaseData, isPtr, isVoid, isWgslArray, isWgslStruct, Void } from './data/wgslTypes.ts';
+import {
+  type BaseData,
+  isNaturallyEphemeral,
+  isPtr,
+  isVoid,
+  isWgslArray,
+  isWgslStruct,
+  type StorableData,
+  Void,
+} from './data/wgslTypes.ts';
 import { invariant, MissingSlotValueError, ResolutionError, WgslTypeError } from './errors.ts';
 import { provideCtx, topLevelState } from './execMode.ts';
 import { naturalsExcept } from './shared/generators.ts';
@@ -43,9 +54,11 @@ import {
   type TgpuBindGroupLayout,
   type TgpuLayoutEntry,
 } from './tgpuBindGroupLayout.ts';
+import { type Capture, Closure } from './tgsl/closure.ts';
 import { LogGeneratorImpl, LogGeneratorNullImpl } from './tgsl/consoleLog/logGenerator.ts';
 import type { LogGenerator, LogResources, SupportedLogOp } from './tgsl/consoleLog/types.ts';
 import { getBestConversion } from './tgsl/conversion.ts';
+import { failResolution } from './tgsl/failResolution.ts';
 import { coerceToSnippet, concretize, numericLiteralToSnippet } from './tgsl/generationHelpers.ts';
 import type { OmittedParam, ShaderGenerator } from './tgsl/shaderGenerator.ts';
 import { WgslGenerator } from './tgsl/wgslGenerator.ts';
@@ -55,6 +68,7 @@ import type {
   ExecState,
   ResolveFunctionOptions,
   FunctionArgumentAccess,
+  FoundSnippet,
   FunctionScopeLayer,
   ItemLayer,
   ItemStateStack,
@@ -64,7 +78,13 @@ import type {
   Wgsl,
   CombinedSourceMap,
 } from './types.ts';
-import { CodegenState, isSelfResolvable, NormalState, type FunctionArgument } from './types.ts';
+import {
+  asComptime,
+  CodegenState,
+  isSelfResolvable,
+  NormalState,
+  type FunctionArgument,
+} from './types.ts';
 import type { WgslEnableExtension } from './wgslExtensions.ts';
 import { getName, hasTinyestMetadata, isNamable, setName } from './shared/meta.ts';
 import { FuncParameterType, type SourceMap } from 'tinyest';
@@ -74,7 +94,7 @@ import { isShelllessImpl } from './core/function/shelllessImpl.ts';
 import { isTgpuFn } from './core/function/tgpuFn.ts';
 import type { IOData } from './core/function/fnTypes.ts';
 import { AutoStruct } from './data/autoStruct.ts';
-import { EntryInputRouter } from './core/function/entryInputRouter.ts';
+import { CapturedEntryInput, EntryInputRouter } from './core/function/entryInputRouter.ts';
 import {
   validateIdentifier,
   sanitizePrimer,
@@ -103,6 +123,36 @@ export type ResolutionCtxImplOptions = {
   readonly namespace: Namespace;
   readonly minify: boolean;
 };
+
+function findSnippet(layers: readonly StackLayer[], id: string): FoundSnippet | undefined {
+  let local: Snippet | undefined;
+
+  for (let i = layers.length - 1; i >= 0; --i) {
+    const layer = layers[i];
+
+    if (layer?.type === 'blockScope') {
+      // the order matters
+      local ??= layer.declarations.get(id) ?? layer.externals.get(id);
+    } else if (layer?.type === 'functionScope') {
+      if (!local && Object.hasOwn(layer.argAccess, id)) {
+        local = layer.argAccess[id]?.();
+        if (!local) {
+          return undefined;
+        }
+      }
+      if (local) {
+        return { snippet: local, owner: layer };
+      }
+      if (layer.enclosingScopes) {
+        return findSnippet(layer.enclosingScopes, id);
+      }
+      const external = findExternal(layer, id);
+      return external && { snippet: external, owner: undefined };
+    }
+  }
+
+  return local && { snippet: local, owner: undefined };
+}
 
 function findExternal(layer: FunctionScopeLayer, id: string): Snippet | undefined {
   const cached = layer.externalSnippets.get(id);
@@ -181,10 +231,12 @@ class ItemStateStackImpl implements ItemStateStack {
     argAccess: Record<string, FunctionArgumentAccess>,
     returnType: BaseData | undefined,
     externalMap: Record<string, unknown>,
+    enclosingScopes?: readonly StackLayer[],
   ): FunctionScopeLayer {
     const scope: FunctionScopeLayer = {
       type: 'functionScope',
       functionType,
+      args: [],
       argAccess,
       returnType,
       externalMap,
@@ -192,7 +244,12 @@ class ItemStateStackImpl implements ItemStateStack {
       reportedReturnTypes: new Set(),
       placeholderForVariable: new Map(),
       modifiedVariables: new Set(),
+      enclosingScopes,
+      captures: [],
+      aliases: new Map(),
+      constants: new Map(),
       chosenBranches: new Map(),
+      closureWrites: [],
     };
 
     this._stack.push(scope);
@@ -245,31 +302,8 @@ class ItemStateStackImpl implements ItemStateStack {
     return slot.defaultValue;
   }
 
-  getSnippetById(id: string): Snippet | undefined {
-    for (let i = this._stack.length - 1; i >= 0; --i) {
-      const layer = this._stack[i];
-
-      if (layer?.type === 'functionScope') {
-        const access = Object.hasOwn(layer.argAccess, id) ? layer.argAccess[id] : undefined;
-        if (access) {
-          return access();
-        }
-
-        return findExternal(layer, id);
-      }
-
-      if (layer?.type === 'blockScope') {
-        // the order matters
-        const snippet = layer.declarations.get(id) ?? layer.externals.get(id);
-        if (snippet !== undefined) {
-          return snippet;
-        }
-      } else {
-        // Skip
-      }
-    }
-
-    return undefined;
+  findSnippet(id: string): FoundSnippet | undefined {
+    return findSnippet(this._stack, id);
   }
 
   /**
@@ -313,8 +347,18 @@ class ItemStateStackImpl implements ItemStateStack {
     return false;
   }
 
+  getVisibleScopes(): readonly StackLayer[] {
+    return this._stack.slice(this._stack.findLastIndex((e) => e.type === 'functionScope'));
+  }
+
+  /** Reserves an identifier in the whole body of the current function, not just in the current block */
+  reserveFunctionIdentifier(id: string): void {
+    const functionBlock = this.getVisibleScopes().find((e) => e.type === 'blockScope');
+    functionBlock?.takenLocalIdentifiers.add(id);
+  }
+
   defineBlockVariable(id: string, snippet: Snippet): void {
-    if (snippet.dataType === UnknownData) {
+    if (snippet.dataType === UnknownData && !(snippet.value instanceof Closure)) {
       throw Error(`Tried to define variable '${id}' of unknown type`);
     }
 
@@ -433,6 +477,23 @@ function createArgumentPropAccess(
     }
     return accessProp(argSnippet, prop);
   };
+}
+
+/** Whether a snippet stands for memory of a different variable (e.g. `const pos = boid.pos`) */
+function isReference({ dataType, origin }: Snippet): boolean {
+  if (isPtr(dataType)) {
+    return dataType.implicit;
+  }
+  return isAddressableOrigin(origin) && !isNaturallyEphemeral(dataType);
+}
+
+function capturedOrigin({ dataType, origin }: Snippet): Origin {
+  if (isPtr(dataType)) {
+    return origin;
+  }
+  return origin === 'constant-immutable-def' || origin === 'runtime-immutable-def'
+    ? 'runtime-immutable-def'
+    : 'argument';
 }
 
 export class ResolutionCtxImpl implements ResolutionCtx {
@@ -603,13 +664,97 @@ export class ResolutionCtxImpl implements ResolutionCtx {
   }
 
   getById(id: string): Snippet | null {
-    const item = this._itemStateStack.getSnippetById(id);
+    const found = this._itemStateStack.findSnippet(id);
 
-    if (item === undefined) {
+    if (found === undefined) {
       return null;
     }
 
-    return item;
+    return found.owner ? this.capture(id, found.snippet, found.owner) : found.snippet;
+  }
+
+  getVisibleScopes(): readonly StackLayer[] {
+    return this._itemStateStack.getVisibleScopes();
+  }
+
+  capture(id: string, source: Snippet, owner: FunctionScopeLayer): Snippet {
+    const scope = this._itemStateStack.topFunctionScope;
+    invariant(scope, 'Internal error, expected function scope to be present.');
+
+    if (scope === owner) {
+      return source;
+    }
+
+    const known = owner.constants.get(source) ?? source;
+    if (known.origin === 'handle' || isVoid(known.dataType) || asComptime(known)) {
+      // Has the same meaning in every function
+      return known;
+    }
+
+    if (source.dataType instanceof EntryInputRouter || source.dataType instanceof AutoStruct) {
+      const input = new CapturedEntryInput((propName) => {
+        const accessed = accessProp(source, propName);
+        return accessed && this.capture(propName, accessed, owner);
+      });
+      return snip(input, input, 'argument', false);
+    }
+
+    const sourceCode = this.resolveSnippet(source).value;
+    const existing = scope.captures.find((c) => c.owner === owner && c.sourceCode === sourceCode);
+    if (existing) {
+      return existing.inner;
+    }
+
+    const dataType = concretize(source.dataType as BaseData);
+    const isVariable = owner.placeholderForVariable.has(source);
+    if (!isVariable && isReference(source)) {
+      const typeStr = this.resolve(unptr(dataType)).value;
+      failResolution(
+        `'${id}' cannot be used in a nested function, because it is a reference to another value.`,
+        undefined,
+        [
+          `- Try using the original value in the nested function, instead of going through '${id}'.`,
+          `- Try 'const ${id} = ${typeStr}(...)' if '${id}' can be a copy.`,
+        ],
+      );
+    }
+
+    const name = this.makeUniqueIdentifier(id, 'block');
+    this._itemStateStack.reserveFunctionIdentifier(name);
+
+    const placeholder = isVariable ? `#CAPTURE_${scope.captures.length}#` : undefined;
+    const inner = snip(
+      placeholder ?? name,
+      dataType,
+      isVariable ? 'function' : capturedOrigin(source),
+      /* possibleSideEffects */ false,
+    );
+    if (placeholder) {
+      scope.placeholderForVariable.set(inner, placeholder);
+    }
+
+    const capture: Capture = {
+      name,
+      owner,
+      source,
+      sourceCode,
+      inner,
+      get byPointer() {
+        return scope.modifiedVariables.has(inner);
+      },
+      writes: [],
+    };
+    scope.captures.push(capture);
+    scope.args.push({
+      name,
+      used: true,
+      access: () => inner,
+      get decoratedType() {
+        return capture.byPointer ? ptrFn(dataType as StorableData) : dataType;
+      },
+    });
+
+    return inner;
   }
 
   defineVariable(id: string, snippet: Snippet) {
@@ -655,13 +800,18 @@ export class ResolutionCtxImpl implements ResolutionCtx {
     return this.#logGenerator.logResources;
   }
 
-  resolveFunction(options: ResolveFunctionOptions): { code: string; returnType: BaseData } {
+  resolveFunction(options: ResolveFunctionOptions): {
+    code: string;
+    returnType: BaseData;
+    captures: readonly Capture[];
+  } {
     try {
       const scope = this._itemStateStack.pushFunctionScope(
         options.functionType,
         {},
         options.returnType,
         options.externalMap,
+        options.enclosingScopes,
       );
       // Pushing a block scope as well, so that any identifiers declared at this point will be scoped to the function body.
       this._itemStateStack.pushBlockScope();
@@ -679,7 +829,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
         }
       }
 
-      const args: FunctionArgument[] = [];
+      const { args } = scope;
 
       if (options.entryInput) {
         const { dataSchema, positionalArgs } = options.entryInput;
@@ -869,6 +1019,7 @@ export class ResolutionCtxImpl implements ResolutionCtx {
       return {
         code,
         returnType,
+        captures: scope.captures,
       };
     } finally {
       this._itemStateStack.pop('blockScope');

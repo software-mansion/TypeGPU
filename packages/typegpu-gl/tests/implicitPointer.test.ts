@@ -238,4 +238,39 @@ describe('implicit pointers in GLSL', () => {
       }"
     `);
   });
+
+  it('passes variables modified by nested functions as inout parameters', () => {
+    function main() {
+      'use gpu';
+      const boids = [Boid(), Boid()];
+      let total = 0;
+      const step = (index: number) => {
+        const pos = boids[index]!.pos;
+        pos.x += 1;
+        total += pos.x;
+      };
+      step(1);
+      return total;
+    }
+
+    expect(tgpu.resolve([main], glOptions())).toMatchInlineSnapshot(`
+      "struct Boid {
+        vec3 pos;
+        vec3 vel;
+      };
+
+      void step_1(int index, inout Boid boids[2], inout int total) {
+        int idx = index;
+        boids[idx].pos.x += 1.0;
+        total += int(boids[idx].pos.x);
+      }
+
+      int main_1() {
+        Boid boids[2] = Boid[2](Boid(), Boid());
+        int total = 0;
+        step_1(1, boids, total);
+        return total;
+      }"
+    `);
+  });
 });

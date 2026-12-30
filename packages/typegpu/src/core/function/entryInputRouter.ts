@@ -57,3 +57,20 @@ export class EntryInputRouter implements BaseData, SelfResolvable, WithComptimeV
     return undefined;
   }
 }
+
+/**
+ * The input of an entry function, as seen by a nested function. It's spread across
+ * many arguments, so each prop is captured separately, when accessed.
+ */
+export class CapturedEntryInput extends EntryInputRouter {
+  readonly #captureProp: (propName: string) => Snippet | undefined;
+
+  constructor(captureProp: (propName: string) => Snippet | undefined) {
+    super(undefined, []);
+    this.#captureProp = captureProp;
+  }
+
+  override accessProp(propName: string): Snippet | undefined {
+    return this.#captureProp(propName);
+  }
+}
