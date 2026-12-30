@@ -213,12 +213,6 @@ describe('textureLoad', () => {
     )(() => textureLoad(someLayout.$.tex2d, d.vec2i(0, 0), d.i32(0)));
 
     // @ts-expect-error — raw schema must not be accepted
-    const _invalidFn = tgpu.fn(
-      [],
-      d.vec4f,
-    )(() =>
-      // @ts-expect-error
-      textureLoad(d.texture2d(), d.vec2i(0, 0), 0),
-    );
+    const _invalidFn = () => textureLoad(d.texture2d(), d.vec2i(0, 0), 0);
   });
 });

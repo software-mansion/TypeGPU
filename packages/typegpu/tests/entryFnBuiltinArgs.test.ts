@@ -13,20 +13,10 @@ describe('entry functions accepting only the allowed subset of builtins', () => 
     });
 
     // @ts-expect-error
-    tgpu.vertexFn({
-      in: { pos: d.builtin.sampleIndex },
-      out: {
-        uv: d.vec4f,
-      },
-    });
+    tgpu.vertexFn({ in: { pos: d.builtin.sampleIndex }, out: { uv: d.vec4f } });
 
     // @ts-expect-error
-    tgpu.vertexFn({
-      in: { pos: d.builtin.position },
-      out: {
-        uv: d.vec4f,
-      },
-    });
+    tgpu.vertexFn({ in: { pos: d.builtin.position }, out: { uv: d.vec4f } });
 
     tgpu.vertexFn({
       out: {
@@ -57,10 +47,7 @@ describe('entry functions accepting only the allowed subset of builtins', () => 
     });
 
     // @ts-expect-error
-    tgpu.fragmentFn({
-      in: { pos: d.builtin.vertexIndex },
-      out: d.vec4f,
-    });
+    tgpu.fragmentFn({ in: { pos: d.builtin.vertexIndex }, out: d.vec4f });
 
     tgpu.fragmentFn({
       // @ts-expect-error
@@ -75,10 +62,7 @@ describe('entry functions accepting only the allowed subset of builtins', () => 
     });
 
     // @ts-expect-error
-    tgpu.computeFn({
-      in: { pos: d.builtin.position },
-      workgroupSize: [1],
-    });
+    tgpu.computeFn({ in: { pos: d.builtin.position }, workgroupSize: [1] });
   });
 });
 
