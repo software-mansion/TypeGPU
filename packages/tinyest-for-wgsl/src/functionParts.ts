@@ -1,7 +1,9 @@
 import type * as babel from '@babel/types';
 import type * as acorn from 'acorn';
 import * as tinyest from 'tinyest';
-import type { JsNode } from './types.ts';
+import type { Context, JsNode, Scope, Transpile } from './types.ts';
+
+const { NodeTypeCatalog: NODE } = tinyest;
 
 type FunctionNode =
   | acorn.ArrowFunctionExpression
@@ -123,12 +125,11 @@ function parseParamDefaults(
   );
 }
 
-export function extractFunctionParts(rootNode: JsNode): {
+function extractFunctionParts(rootNode: JsNode): {
   params: tinyest.FuncParameter[];
   /**
    * Raw default value expressions (`(a, b = 2) => ...`), aligned by index
-   * with `params`. Transpiled and attached to the params by `transpileFn`,
-   * which owns the transpilation context.
+   * with `params`. Transpiled and attached to the params by `transpileFunctionParts`.
    */
   paramDefaults: (babel.Expression | acorn.Expression | undefined)[];
   body: acorn.BlockStatement | acorn.Expression | babel.BlockStatement | babel.Expression;
@@ -142,4 +143,46 @@ export function extractFunctionParts(rootNode: JsNode): {
     paramDefaults: parseParamDefaults(functionNode),
     body: functionNode.body,
   };
+}
+
+function paramNames(param: tinyest.FuncParameter): string[] {
+  return param.type === tinyest.FuncParameterType.identifier
+    ? [param.name]
+    : param.props.map((prop) => prop.alias);
+}
+
+export function transpileFunctionParts(
+  ctx: Context,
+  rootNode: JsNode,
+  transpile: Transpile<JsNode>,
+): { params: tinyest.FuncParameter[]; body: tinyest.Block } {
+  const { params: rawParams, paramDefaults, body } = extractFunctionParts(rootNode);
+  const paramScope: Scope = { declaredNames: [] };
+  ctx.stack.push(paramScope);
+
+  try {
+    // Just like in JS, a default value can only reference params declared before it,
+    // so a param is declared only after its own default value has been transpiled.
+    const params = rawParams.map((param, i) => {
+      const defaultNode = paramDefaults[i];
+      const transpiled =
+        defaultNode && param.type === tinyest.FuncParameterType.identifier
+          ? { ...param, default: transpile(ctx, defaultNode) as tinyest.Expression }
+          : param;
+      paramScope.declaredNames.push(...paramNames(param));
+      return transpiled;
+    });
+
+    const tinyestBody = transpile(ctx, body);
+
+    return {
+      params,
+      body:
+        body.type === 'BlockStatement'
+          ? (tinyestBody as tinyest.Block)
+          : [NODE.block, [[NODE.return, tinyestBody as tinyest.Expression]]],
+    };
+  } finally {
+    ctx.stack.pop();
+  }
 }

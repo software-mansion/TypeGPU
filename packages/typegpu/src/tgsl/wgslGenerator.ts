@@ -46,6 +46,9 @@ import {
   ArrayExpression,
   coerceToSnippet,
   concretize,
+  extractId,
+  getFunctionScope,
+  isId,
   numericLiteralToSnippet,
   TemplateLiteralExpression,
 } from './generationHelpers.ts';
@@ -522,14 +525,7 @@ export class WgslGenerator implements ShaderGenerator {
           return undefined;
         }
 
-        const converted = args.flatMap((s, idx) => {
-          const argType = shellless.argTypes[idx];
-          if (argType === undefined || wgsl.isVoid(argType)) {
-            // Omitted, the parameter's default value is used instead
-            return [];
-          }
-          return [tryConvertSnippet(this.ctx, s, argType, /* verbose */ false)];
-        });
+        const converted = this.#convertArgs(args, shellless.argTypes);
 
         return this.ctx.withResetIndentLevel(() => {
           const snippet = this.ctx.resolve(shellless);
@@ -543,6 +539,17 @@ export class WgslGenerator implements ShaderGenerator {
     );
 
     return shelllessCall;
+  }
+
+  #convertArgs(args: readonly Snippet[], argTypes: readonly wgsl.BaseData[]): Snippet[] {
+    return args.flatMap((s, idx) => {
+      const argType = argTypes[idx];
+      if (argType === undefined || wgsl.isVoid(argType)) {
+        // Omitted, the parameter's default value is used instead
+        return [];
+      }
+      return [tryConvertSnippet(this.ctx, s, argType, /* verbose */ false)];
+    });
   }
 
   /**
@@ -1199,21 +1206,7 @@ The generated shader will evaluate them in declaration order.`,
       /* externalMap */ undefined,
       options.omittedParams,
     );
-    const scope = this.ctx.topFunctionScope;
-    invariant(scope, 'Expected function scope to be present');
-    if (scope.placeholderForVariable.size > 0) {
-      const keywordForPlaceholder = new Map<string, string>();
-      for (const [variable, placeholder] of scope.placeholderForVariable) {
-        keywordForPlaceholder.set(
-          placeholder,
-          scope.modifiedVariables.has(variable) ? 'var' : 'let',
-        );
-      }
-      body.code = body.code.replace(
-        /#VAR_\d+#/g,
-        (match) => keywordForPlaceholder.get(match) ?? '#ERR',
-      );
-    }
+    body.code = this._fillPlaceholders(body.code);
 
     // Only after generating the body can we determine the return type
     const returnType = options.determineReturnType();
@@ -1244,6 +1237,20 @@ The generated shader will evaluate them in declaration order.`,
     }
 
     return `${attributes}fn ${options.name}${head}${body.code || '{}'}`;
+  }
+
+  protected _fillPlaceholders(code: string): string {
+    const scope = getFunctionScope(this.ctx);
+    if (scope.placeholderForVariable.size === 0) {
+      return code;
+    }
+
+    const replacements = new Map<string, string>();
+    for (const [variable, placeholder] of scope.placeholderForVariable) {
+      replacements.set(placeholder, scope.modifiedVariables.has(variable) ? 'var' : 'let');
+    }
+
+    return code.replace(/#VAR_\d+#/g, (match) => replacements.get(match) ?? '#ERR');
   }
 
   /**
@@ -2457,17 +2464,6 @@ function extractObject(expr: tinyest.Expression): string | undefined {
   if (isId(object)) {
     return extractId(object);
   }
-}
-
-function isId(expr: unknown): expr is tinyest.Identifier {
-  return typeof expr === 'string' || (Array.isArray(expr) && expr[0] === NODE.identifier);
-}
-
-function extractId(ident: tinyest.Identifier): string {
-  if (typeof ident === 'string') {
-    return ident;
-  }
-  return ident[1];
 }
 
 function isBool(expr: unknown): expr is tinyest.Bool {
