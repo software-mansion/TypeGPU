@@ -36,6 +36,14 @@ async function setupViteConfig(filePath: string) {
     failAndExit(`Could not parse ${path.basename(filePath)}.`);
   }
 
+  // The local name may differ from the one below, e.g. our templates import it as `typegpu`
+  if (config.imports.$items.some((item) => item.from === 'unplugin-typegpu/vite')) {
+    p.log.info(
+      `${path.basename(filePath)} already imports unplugin-typegpu/vite, leaving it unchanged.`,
+    );
+    return;
+  }
+
   addVitePlugin(config, { from: 'unplugin-typegpu/vite', constructor: 'typegpuPlugin' });
   await writeFile(config, filePath);
   p.log.success(`Updated ${path.basename(filePath)}.`);
