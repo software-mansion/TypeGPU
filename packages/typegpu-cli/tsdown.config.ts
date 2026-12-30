@@ -29,6 +29,8 @@ function getWorkspacePackageVersions(): Record<string, string> {
 export default defineConfig({
   entry: ['src/index.ts'],
   format: ['esm'],
+  // `bin` points at `dist/index.js`
+  fixedExtension: false,
   target: 'esnext',
   dts: false,
   clean: true,

@@ -22,9 +22,14 @@ export default defineConfig({
   },
   deps: {
     onlyBundle: false,
+    // tsdown inlines devDependencies by default. With only packages/* installed, TS 7
+    // follows webpack into tapable and fast-uri, whose declarations fail to bundle.
+    neverBundle: ['rollup', 'webpack'],
   },
   outDir: 'dist',
   format: ['cjs', 'esm'],
+  // The export map points at `.js` and `.cjs` files
+  fixedExtension: false,
   tsconfig: './tsconfig.json',
   target: 'es2017',
   platform: 'node',
