@@ -356,11 +356,9 @@ describe('TGSL tgpu.fn function', () => {
     // @ts-expect-error
     tgpu.computeFn({ in: { vid: builtin.vertexIndex }, workgroupSize: [24] })(() => {});
 
+    // oxfmt-ignore
     // @ts-expect-error
-    tgpu.computeFn({
-      in: { gid: builtin.globalInvocationId, random: d.f32 },
-      workgroupSize: [24],
-    })(() => {});
+    tgpu.computeFn({ in: { gid: builtin.globalInvocationId, random: d.f32 }, workgroupSize: [24] })(() => {});
   });
 
   it('resolves fragmentFn', () => {
