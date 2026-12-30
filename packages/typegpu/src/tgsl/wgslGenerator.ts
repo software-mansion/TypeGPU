@@ -39,6 +39,7 @@ import {
   isConstant,
   isGPUCallable,
   type BindableBufferUsage,
+  type FunctionScopeLayer,
   type ResolutionCtx,
 } from '../types.ts';
 import { convertStructValues, convertToCommonType, tryConvertSnippet } from './conversion.ts';
@@ -721,6 +722,7 @@ export class WgslGenerator implements ShaderGenerator {
         }
 
         const rhsExpr = this._expression(rhs);
+        this.ctx.topFunctionScope?.chosenBranches.set(expression, rhs);
         const knownRhs = asComptime(rhsExpr);
 
         if (knownRhs) {
@@ -740,6 +742,7 @@ export class WgslGenerator implements ShaderGenerator {
 
       // A runtime value is never null or undefined, so `??` never reaches its rhs
       if (op === '??') {
+        this.ctx.topFunctionScope?.chosenBranches.set(expression, lhs);
         return lhsExpr;
       }
 
@@ -858,10 +861,6 @@ export class WgslGenerator implements ShaderGenerator {
       const _callee = this._expression(calleeNode);
       const callee = mathToStd.get(_callee.value as AnyFn) ?? (_callee.value as AnyFn);
 
-      if ((callee === _ref || callee === unroll) && argNodes[0]) {
-        this.tryMarkModified(argNodes[0]);
-      }
-
       let args: readonly Snippet[];
 
       if (isGPUCallable(callee) && callee[$gpuCallableStrictSignature]) {
@@ -882,6 +881,10 @@ export class WgslGenerator implements ShaderGenerator {
         });
       } else {
         args = argNodes.map((arg) => this._expression(arg));
+      }
+
+      if (callee === _ref || callee === unroll) {
+        this.tryMarkModified(argNodes[0]);
       }
 
       return this.call(callee, args, _callee);
@@ -1073,9 +1076,9 @@ The generated shader will evaluate them in declaration order.`,
 
       const knownTest = asComptime(test);
       if (knownTest) {
-        return knownTest.value
-          ? this._expression(consequentNode)
-          : this._expression(alternativeNode);
+        const branch = knownTest.value ? consequentNode : alternativeNode;
+        this.ctx.topFunctionScope?.chosenBranches.set(expression, branch);
+        return this._expression(branch);
       } else {
         const convertedTest = tryConvertSnippet(this.ctx, test, bool, false);
         const consequent = this._expression(consequentNode);
@@ -2006,14 +2009,13 @@ ${this.ctx.pre}else ${alternate}`,
         throw new WgslTypeError('Only `for (const ... of ... )` loops are supported');
       }
 
-      this.tryMarkModified(iterable); // overly-defensive, but let's not tempt fate
-
       let ctxIndent = false;
       const prevUnrollingChain = this.#unrollingChain;
 
       try {
         this.ctx.pushBlockScope();
         const iterableExpr = this._expression(iterable);
+        this.tryMarkModified(iterable); // overly-defensive, but let's not tempt fate
         const shouldUnroll = iterableExpr.value instanceof UnrollableIterable;
         const iterableSnippet = shouldUnroll ? iterableExpr.value.snippet : iterableExpr;
         const range = forOfUtils.getRangeSnippets(this.ctx, iterableSnippet, shouldUnroll);
@@ -2354,14 +2356,14 @@ ${stringifyNode(statement)}`);
    * tryMarkModified('this.buffer.$') // `this` is not marked, since there is no placeholder for it
    */
   private tryMarkModified(expr?: tinyest.Expression) {
-    if (!expr) {
+    const scope = this.ctx.topFunctionScope;
+    if (!expr || !scope) {
       return;
     }
-    const maybeObject = extractObject(expr);
+    const maybeObject = extractObject(expr, scope.chosenBranches);
     if (maybeObject !== undefined) {
       const snippet = this.ctx.getById(maybeObject);
-      const scope = this.ctx.topFunctionScope;
-      if (snippet && scope && scope.placeholderForVariable.has(snippet)) {
+      if (snippet && scope.placeholderForVariable.has(snippet)) {
         scope.modifiedVariables.add(snippet);
       }
     }
@@ -2453,13 +2455,16 @@ function blockifySingleStatement(statement: tinyest.Statement): tinyest.Block {
     : statement;
 }
 
-function extractObject(expr: tinyest.Expression): string | undefined {
-  let object = expr;
+function extractObject(
+  expr: tinyest.Expression,
+  chosenBranches: FunctionScopeLayer['chosenBranches'],
+): string | undefined {
+  let object = chosenBranches.get(expr) ?? expr;
   while (
     Array.isArray(object) &&
     (object[0] === NODE.memberAccess || object[0] === NODE.indexAccess)
   ) {
-    object = object[1];
+    object = chosenBranches.get(object[1]) ?? object[1];
   }
   if (isId(object)) {
     return extractId(object);

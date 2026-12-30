@@ -1,4 +1,4 @@
-import type { Block, FuncParameter, SourceMap } from 'tinyest';
+import type { Block, Expression, FuncParameter, SourceMap } from 'tinyest';
 import type { IndexFlag, TgpuBuffer, UniformFlag, VertexFlag } from './core/buffer/buffer.ts';
 import type { TgpuConst } from './core/constant/tgpuConstant.ts';
 import type { TgpuDeclare } from './core/declare/tgpuDeclare.ts';
@@ -150,6 +150,8 @@ export type FunctionScopeLayer = {
    * Local variables that need `var` modifier.
    */
   modifiedVariables: Set<Snippet>;
+  /** Maps expressions like `cond ? a : b` to the branch that was chosen at comptime */
+  chosenBranches: Map<Expression, Expression>;
 };
 
 export type SlotBindingLayer = {

@@ -192,6 +192,7 @@ class ItemStateStackImpl implements ItemStateStack {
       reportedReturnTypes: new Set(),
       placeholderForVariable: new Map(),
       modifiedVariables: new Set(),
+      chosenBranches: new Map(),
     };
 
     this._stack.push(scope);

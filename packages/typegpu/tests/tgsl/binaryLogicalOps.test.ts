@@ -689,7 +689,7 @@ describe('binaryLogicalOps', () => {
 
         expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
           "fn f() {
-            let v = vec3f();
+            var v = vec3f();
             let y = (&v);
           }"
         `);
@@ -738,7 +738,7 @@ describe('binaryLogicalOps', () => {
 
         expect(tgpu.resolve([f])).toMatchInlineSnapshot(`
           "fn f() {
-            let v = vec3f();
+            var v = vec3f();
             let y = (&v);
           }"
         `);
