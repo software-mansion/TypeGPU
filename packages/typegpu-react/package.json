@@ -41,7 +41,7 @@
     "types": "./dist/browser/index.d.ts"
   },
   "scripts": {
-    "build": "bun build.mjs",
+    "build": "tgpu-dev-cli build",
     "test:types": "pnpm tsc --p ./tsconfig.json --noEmit",
     "prepublishOnly": "tgpu-dev-cli prepack"
   },
@@ -52,8 +52,6 @@
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@webgpu/types": "catalog:types",
-    "bun": "catalog:",
-    "consola": "^3.4.0",
     "jiti": "catalog:build",
     "jsdom": "^27.0.0",
     "react": "catalog:",
