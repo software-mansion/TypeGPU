@@ -13,7 +13,7 @@ Examples of **incorrect** code for this rule:
 ```ts
 const fn = () => { 
   'use gpu'; 
-  const helper = (n) => 2 * n; // ArrowFunctionExpression
+  let helper = (n) => 2 * n; // ArrowFunctionExpression outside of a 'const' declaration
   return helper(1);
 }
 ```
@@ -58,6 +58,13 @@ const fn = () => {
   }
   return a;
 } 
+```
+```ts
+const fn = () => { 
+  'use gpu'; 
+  const helper = (n) => 2 * n;
+  return helper(1);
+}
 ```
 
 > [!NOTE]

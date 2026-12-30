@@ -16,14 +16,27 @@ describe('noUnsupportedSyntax', () => {
       "function fn(arg = 1) { 'use gpu'; }",
       "const fn = function(arg = 1) { 'use gpu'; }",
       "const fn = () => { 'use gpu'; const x = `hello`; }",
+      "const fn = () => { 'use gpu'; const nested = () => {}; }",
+      "const fn = () => { 'use gpu'; const x = (() => { const deeper = () => 1; return deeper(); })(); }",
     ],
     invalid: [
       {
-        code: "const fn = () => { 'use gpu'; const nested = () => {}; }",
+        code: "const fn = () => { 'use gpu'; const nested = () => { let x = () => {}; map(() => 1); a ||= 1; }; }",
         errors: [
           {
             messageId: 'unexpected',
-            data: { snippet: '() => {}', syntax: 'arrow function' },
+            data: {
+              snippet: '() => {}',
+              syntax: "arrow function outside of a 'const' declaration",
+            },
+          },
+          {
+            messageId: 'unexpected',
+            data: { snippet: '() => 1', syntax: "arrow function outside of a 'const' declaration" },
+          },
+          {
+            messageId: 'unexpected',
+            data: { snippet: 'a ||= 1', syntax: "assignment expression '||='" },
           },
         ],
       },

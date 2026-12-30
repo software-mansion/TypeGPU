@@ -8,9 +8,13 @@ export type FunctionNode =
   | TSESTree.ArrowFunctionExpression;
 
 export type DirectiveData = {
+  /** Nested arrow functions are a part of the 'use gpu' function around them */
   getEnclosingTypegpuFunction: () => FunctionNode | undefined;
-  getDirectiveStack: () => readonly { node: FunctionNode; directives: string[] }[];
+  /** Same as above, but starts the search outside of the current function */
+  getOuterTypegpuFunction: () => FunctionNode | undefined;
 };
+
+type StackEntry = { node: FunctionNode; directives: string[] };
 
 /**
  * A RuleEnhancer that tracks whether the current node is inside a 'use gpu' function.
@@ -22,7 +26,7 @@ export type DirectiveData = {
  * - top level directives.
  */
 export const directiveTracking: RuleEnhancer<DirectiveData> = () => {
-  const stack: { node: FunctionNode; directives: string[] }[] = [];
+  const stack: StackEntry[] = [];
 
   const visitors: RuleListener = {
     FunctionDeclaration(node) {
@@ -49,19 +53,19 @@ export const directiveTracking: RuleEnhancer<DirectiveData> = () => {
   return {
     visitors,
     state: {
-      getEnclosingTypegpuFunction() {
-        const current = stack.at(-1);
-        if (current && current.directives.includes('use gpu')) {
-          return current.node;
-        }
-        return undefined;
-      },
-      getDirectiveStack() {
-        return stack;
-      },
+      getEnclosingTypegpuFunction: () => findTypegpuFunction(stack),
+      getOuterTypegpuFunction: () => findTypegpuFunction(stack.slice(0, -1)),
     },
   };
 };
+
+function findTypegpuFunction(stack: StackEntry[]): FunctionNode | undefined {
+  const boundary = stack.findLast(
+    ({ node, directives }) =>
+      directives.includes('use gpu') || node.type !== 'ArrowFunctionExpression',
+  );
+  return boundary?.directives.includes('use gpu') ? boundary.node : undefined;
+}
 
 function getDirectives(
   node:
