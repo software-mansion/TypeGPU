@@ -22,8 +22,9 @@ export default defineConfig({
   },
   deps: {
     onlyBundle: false,
-    // A devDependency, so tsdown would otherwise inline its types into our declarations
-    neverBundle: ['rollup'],
+    // tsdown inlines devDependencies by default. With only packages/* installed, TS 7
+    // follows webpack into tapable and fast-uri, whose declarations fail to bundle.
+    neverBundle: ['rollup', 'webpack'],
   },
   outDir: 'dist',
   format: ['cjs', 'esm'],
