@@ -786,6 +786,30 @@ describe('GlslGenerator - function definitions', () => {
     `);
   });
 
+  it('includes array sizes in function signatures', () => {
+    const double = (values: number[]) => {
+      'use gpu';
+      return [values[0]! * 2, values[1]! * 2];
+    };
+
+    const main = () => {
+      'use gpu';
+      const doubled = double([1, 2]);
+      return doubled[1]!;
+    };
+
+    expect(tgpu.resolve([main], glOptions())).toMatchInlineSnapshot(`
+      "int[2] double_1(int values[2]) {
+        return int[2]((values[0] * 2), (values[1] * 2));
+      }
+
+      int main_1() {
+        int doubled[2] = double_1(int[2](1, 2));
+        return doubled[1];
+      }"
+    `);
+  });
+
   it('translates vec3f to vec3 in function body', () => {
     const fragFn = tgpu.fragmentFn({
       out: d.vec4f,
