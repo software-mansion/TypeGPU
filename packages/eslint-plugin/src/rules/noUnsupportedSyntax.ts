@@ -1,6 +1,7 @@
 import type { TSESTree } from '@typescript-eslint/utils';
 import { enhanceRule } from '../enhanceRule.ts';
 import { directiveTracking } from '../enhancers/directiveTracking.ts';
+import { getNonTransparentParent } from '../nodeHelpers.ts';
 import { createRule } from '../ruleCreator.ts';
 
 export const noUnsupportedSyntax = createRule({
@@ -31,8 +32,15 @@ export const noUnsupportedSyntax = createRule({
 
     return {
       ArrowFunctionExpression(node) {
-        if (directives.getDirectiveStack().at(-2)?.directives.includes('use gpu')) {
-          report(node, 'arrow function');
+        if (!directives.getOuterTypegpuFunction()) {
+          return;
+        }
+        const parent = getNonTransparentParent(node);
+        const isConst = parent?.type === 'VariableDeclarator' && parent.parent.kind === 'const';
+        const isCalledInPlace =
+          node.parent.type === 'CallExpression' && node.parent.callee === node;
+        if (!isConst && !isCalledInPlace) {
+          report(node, "arrow function outside of a 'const' declaration");
         }
       },
 
@@ -113,13 +121,13 @@ export const noUnsupportedSyntax = createRule({
       },
 
       FunctionDeclaration(node) {
-        if (directives.getDirectiveStack().at(-2)?.directives.includes('use gpu')) {
+        if (directives.getOuterTypegpuFunction()) {
           report(node, 'function declaration');
         }
       },
 
       FunctionExpression(node) {
-        if (directives.getDirectiveStack().at(-2)?.directives.includes('use gpu')) {
+        if (directives.getOuterTypegpuFunction()) {
           report(node, 'function expression');
         }
       },

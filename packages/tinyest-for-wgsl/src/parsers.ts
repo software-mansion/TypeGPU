@@ -4,7 +4,6 @@ import * as tinyest from 'tinyest';
 import type {
   Context,
   JsNode,
-  Scope,
   TranspilationOptions,
   TranspilationResult,
   Transpile,
@@ -17,23 +16,16 @@ import {
   transpileAcornProperty,
   transpileBabelObjectProperty,
 } from './transpilers.ts';
-import { extractFunctionParts } from './functionParts.ts';
+import { transpileFunctionParts } from './functionParts.ts';
 
 const { NodeTypeCatalog: NODE } = tinyest;
-
-function paramNames(param: tinyest.FuncParameter): string[] {
-  return param.type === tinyest.FuncParameterType.identifier
-    ? [param.name]
-    : param.props.map((prop) => prop.alias);
-}
 
 function createContext(opts: TranspilationOptions): Context {
   return {
     externalNames: new Map(),
     ignoreExternalDepth: 0,
     visitedNodes: new Set(),
-    // Params get declared one by one, as their default values are transpiled
-    stack: [{ declaredNames: [] }],
+    stack: [],
     generatedSourceMap: new Map(),
     opts,
   };
@@ -121,36 +113,10 @@ function createParser(kind: 'acorn' | 'babel' | 'legacy') {
 
   return {
     transpileFn(rootNode: JsNode, options: TranspilationOptions): TranspilationResult {
-      const { params: rawParams, paramDefaults, body } = extractFunctionParts(rootNode);
       const ctx = createContext(options);
-      const paramScope = ctx.stack[0] as Scope;
-
-      // Just like in JS, a default value can only reference params declared before it,
-      // so a param is declared only after its own default value has been transpiled.
-      const params = rawParams.map((param, i) => {
-        const defaultNode = paramDefaults[i];
-        const transpiled =
-          defaultNode && param.type === tinyest.FuncParameterType.identifier
-            ? { ...param, default: transpile(ctx, defaultNode) as tinyest.Expression }
-            : param;
-        paramScope.declaredNames.push(...paramNames(param));
-        return transpiled;
-      });
-
-      const tinyestBody = transpile(ctx, body);
-
-      if (body.type === 'BlockStatement') {
-        return {
-          params,
-          body: tinyestBody as tinyest.Block,
-          externalNames: ctx.externalNames,
-          sourceMap: ctx.generatedSourceMap,
-        };
-      }
 
       return {
-        params,
-        body: [NODE.block, [[NODE.return, tinyestBody as tinyest.Expression]]],
+        ...transpileFunctionParts(ctx, rootNode, transpile),
         externalNames: ctx.externalNames,
         sourceMap: ctx.generatedSourceMap,
       };

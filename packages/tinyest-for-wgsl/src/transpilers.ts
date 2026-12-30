@@ -1,6 +1,7 @@
 import type * as acorn from 'acorn';
 import type * as babel from '@babel/types';
 import * as tinyest from 'tinyest';
+import { transpileFunctionParts } from './functionParts.ts';
 import type { Context, JsNode, Transpile, Transpilers } from './types.ts';
 
 const { NodeTypeCatalog: NODE } = tinyest;
@@ -22,12 +23,13 @@ export const baseTranspilers = {
     return transpile(ctx, node.expression);
   },
 
-  ArrowFunctionExpression() {
-    throw new Error('Arrow functions are not supported inside TGSL.');
+  ArrowFunctionExpression(ctx, node, transpile) {
+    const { params, body } = transpileFunctionParts(ctx, node, transpile);
+    return [NODE.arrowFn, params, body];
   },
 
   BlockStatement(ctx, node, transpile) {
-    ctx.stack.push({ declaredNames: [] });
+    ctx.stack.push({ declaredNames: declaredNames(node.body) });
 
     try {
       return [
@@ -228,7 +230,7 @@ export const baseTranspilers = {
   SwitchStatement(ctx, node, transpile) {
     const discriminant = transpile(ctx, node.discriminant) as tinyest.Expression;
 
-    ctx.stack.push({ declaredNames: [] });
+    ctx.stack.push({ declaredNames: node.cases.flatMap((c) => declaredNames(c.consequent)) });
     const cases = node.cases.map((c) => {
       const test = c.test ? (transpile(ctx, c.test) as tinyest.Expression) : null;
       const consequent = c.consequent.map((s) => transpile(ctx, s) as tinyest.Statement);
@@ -439,4 +441,13 @@ function extractId(ident: tinyest.Identifier): string {
     return ident;
   }
   return ident[1];
+}
+
+/** Collected before transpiling a block, since nested functions can use variables declared after them */
+function declaredNames(statements: (babel.Statement | acorn.Statement)[]): string[] {
+  return statements.flatMap((statement) =>
+    statement.type === 'VariableDeclaration'
+      ? statement.declarations.flatMap(({ id }) => (id.type === 'Identifier' ? [id.name] : []))
+      : [],
+  );
 }

@@ -554,6 +554,20 @@ describe('obfuscate', () => {
     expect(externalNames).toMatchInlineSnapshot(`Map {}`);
   });
 
+  it('obfuscates nested arrow functions', () => {
+    const code = `({ prop }) => { const helper = (first, second = first) => first + second + prop; return helper(1); }`;
+    const { body } = obfuscate(transpileBabelFn(parse(code)));
+
+    expect(stringifyNode(body)).toMatchInlineSnapshot(`
+      "{
+        const b = (c, d = c) => {
+        return (c + d) + a;
+      };
+        return b(1);
+      }"
+    `);
+  });
+
   it('remembers obfuscated names in computed access', () => {
     const code = `() => { const variable = 1; const array = [1, 2]; return array[variable]; }`;
     const transpiled = transpileBabelFn(parse(code));

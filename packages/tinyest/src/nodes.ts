@@ -37,6 +37,7 @@ export const NodeTypeCatalog = {
   nullLiteral: 106,
   booleanLiteral: 107,
   templateLiteral: 108,
+  arrowFn: 109,
 } as const;
 
 export type NodeTypeCatalog = typeof NodeTypeCatalog;
@@ -268,6 +269,16 @@ export type TemplateLiteral = readonly [
   expressions: Expression[],
 ];
 
+/**
+ * Represents an arrow function nested in another function.
+ * Concise bodies (`(x) => x + 1`) are represented as a block with a single return statement.
+ */
+export type ArrowFunction = readonly [
+  type: NodeTypeCatalog['arrowFn'],
+  params: FuncParameter[],
+  body: Block,
+];
+
 export type Literal = Num | Str | Bool | Null;
 
 export type Expression =
@@ -285,6 +296,7 @@ export type Expression =
   | PostUpdate
   | Call
   | TemplateLiteral
+  | ArrowFunction
   | Literal;
 
 export type AnyNode = Statement | Expression;

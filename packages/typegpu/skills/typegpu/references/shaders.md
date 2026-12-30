@@ -57,7 +57,8 @@ const getGradient = tgpu.fn([d.f32], d.vec3f)`(t) {
 | Unsupported | Alternative |
 |---|---|
 | Object/array spreading (`{...obj}`) | Build the result manually |
-| Inline functions / arrow fns, object methods | Define outside and capture; GPU methods on objects are properties (`fn: (x) => { 'use gpu'; ... }`) |
+| Function declarations and expressions in the body | `const helper = (x) => ...` (see Nested functions below), or define outside and capture |
+| Object methods | GPU methods on objects are properties (`fn: (x) => { 'use gpu'; ... }`) |
 | `==`, `!=` | `===`, `!==` |
 | `??`, `??=`, `&&=`, `\|\|=`, `**=`, `in`, `instanceof`, `typeof x === '...'` | `if`/`std.select`; `x = x ** n`; `.kind` or `std.typeOf` for type checks |
 | `<`, `>`, `!` on vectors | `std.lt`, `std.gt`, ..., `std.not` (componentwise, references/std.md) |
@@ -71,6 +72,31 @@ const getGradient = tgpu.fn([d.f32], d.vec3f)`(t) {
 | Destructuring declarations (`const { pos } = p`) | `const pos = p.pos` (one level of object destructuring in parameters is fine) |
 | Default or rest parameters | Pass every argument explicitly |
 | Object literals without a target type (`return { a, b }` from a plain callback) | Wrap in the struct schema: `return Result({ a, b })` |
+
+### Nested functions
+
+An arrow function assigned to a `const` inside a `'use gpu'` function is a local helper. It needs no directive, is specialized per call signature like any plain callback, and can read and modify the locals around it:
+
+```ts
+const sceneDistance = (point: d.v3f) => {
+  'use gpu';
+  let closest = d.f32(100);
+
+  const addSphere = (center: d.v3f, radius: number) => {
+    closest = std.min(closest, std.distance(point, center) - radius);
+  };
+
+  addSphere(d.vec3f(0, 1, 0), 1.5);
+  addSphere(d.vec3f(2, 0, 0), 0.5);
+  return closest;
+};
+```
+
+Each helper becomes a module-scope WGSL function with the locals it uses as extra parameters, by pointer when modified and by value otherwise. An array that is only read is copied on each call, so keep big lookup tables in a `tgpu.const`.
+
+- Only call helpers directly. Passing one as an argument, returning it, or recursion throws.
+- Inside a helper, use the original (`boids.$[i]`) rather than an outer reference to it (`const boid = boids.$[i]`), or copy it with its schema first.
+- Call a helper in its own statement when it modifies something the expression also uses. `pos.mul(move())`, where `move` modifies `pos`, and `descend() ? depth : 0`, where `descend` modifies `depth`, both throw, because JS and WGSL read the value at different times.
 
 ### Ternaries
 

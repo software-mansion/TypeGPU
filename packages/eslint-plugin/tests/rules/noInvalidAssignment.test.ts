@@ -14,6 +14,7 @@ describe('noInvalidAssignment', () => {
       // not using parameter
       "const fn = (a) => { 'use gpu'; let b = 0; b = 1; }",
       "const fn = (a) => { 'use gpu'; { let a = 1; a = 2; } }",
+      "const fn = () => { 'use gpu'; let b = 0; const nested = () => { b = 1; }; }",
 
       // correctly accessed
       "const fn = (a) => { 'use gpu'; a.$ = 1 }",
@@ -24,6 +25,13 @@ describe('noInvalidAssignment', () => {
       {
         code: "const fn = (a) => { 'use gpu'; a = 1; }",
         errors: [{ messageId: 'parameterAssignment', data: { snippet: 'a' } }],
+      },
+      {
+        code: "const fn = (a) => { 'use gpu'; const nested = (b) => { a = 1; b = 1; }; }",
+        errors: [
+          { messageId: 'parameterAssignment', data: { snippet: 'a' } },
+          { messageId: 'parameterAssignment', data: { snippet: 'b' } },
+        ],
       },
       {
         code: "let a; const fn = (a) => { 'use gpu'; a = 1; }",
