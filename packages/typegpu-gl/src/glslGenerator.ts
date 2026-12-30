@@ -1748,10 +1748,13 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
       }
 
       const argList = options.args
-        .map((arg) => `${this.ctx.resolve(arg.decoratedType).value} ${arg.name}`)
+        .map(
+          ({ decoratedType, name }) =>
+            `${this.ctx.resolve(decoratedType).value} ${name}${resolveArraySizeSuffix(this.ctx, decoratedType)}`,
+        )
         .join(', ');
 
-      return `${this.ctx.resolve(returnType).value} ${options.name}(${argList}) ${body}`;
+      return `${this.ctx.resolve(returnType).value}${resolveArraySizeSuffix(this.ctx, returnType)} ${options.name}(${argList}) ${body}`;
     } finally {
       this.#functionType = lastFunctionType;
       this.#entryFnState = lastEntryFnState;
