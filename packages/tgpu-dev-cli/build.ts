@@ -1,9 +1,9 @@
 import { type PluginItem, type PluginObj, transformFileAsync, types as t } from '@babel/core';
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { glob, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
 import color from './colors.ts';
 
 export interface BuildConfig {
@@ -140,44 +140,31 @@ async function transpile(root: string, files: string[], config: BuildConfig, ver
  * Emits `.d.ts` files with tsc. Type-checking is skipped (`noCheck`), as it takes most of
  * the build time and `pnpm test:types` already covers it.
  */
-function emitDeclarations(root: string, files: string[]) {
-  const parsed = ts.getParsedCommandLineOfConfigFile(
-    join(root, 'tsconfig.json'),
-    {
+async function emitDeclarations(root: string, files: string[]) {
+  // Both TS 6 and 7 ship the tsc CLI. Only TS 6 exposes the old JS compiler API.
+  const tsc = join(dirname(resolvePath('typescript/package.json')), 'bin', 'tsc');
+  const project = join(root, 'dist', 'tsconfig.build.json');
+  const config = {
+    extends: '../tsconfig.json',
+    // Use the same sources as Babel (plus declarations), even if the package includes tests.
+    include: [],
+    files: files.map((file) => join('..', file)),
+    compilerOptions: {
       noEmit: false,
       declaration: true,
       emitDeclarationOnly: true,
       noCheck: true,
       rewriteRelativeImportExtensions: true,
-      rootDir: join(root, 'src'),
-      outDir: join(root, 'dist'),
+      rootDir: '../src',
+      outDir: '.',
     },
-    {
-      ...ts.sys,
-      onUnRecoverableConfigFileDiagnostic: (diagnostic) => {
-        throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'));
-      },
-    },
-  );
-  if (!parsed) {
-    throw new Error(`Could not read ${join(root, 'tsconfig.json')}`);
-  }
+  };
 
-  const program = ts.createProgram({
-    rootNames: files.map((file) => join(root, file)),
-    options: parsed.options,
-  });
-
-  const { diagnostics } = program.emit();
-  if (diagnostics.length > 0) {
-    console.error(
-      ts.formatDiagnosticsWithColorAndContext(diagnostics, {
-        getCanonicalFileName: (f) => f,
-        getCurrentDirectory: () => root,
-        getNewLine: () => '\n',
-      }),
-    );
-    throw new Error('Emitting declarations failed');
+  try {
+    await writeFile(project, JSON.stringify(config));
+    execFileSync('node', [tsc, '--project', project], { stdio: 'inherit' });
+  } finally {
+    await rm(project, { force: true });
   }
 }
 
@@ -221,6 +208,7 @@ async function build() {
   );
 
   await rm(join(root, 'dist'), { recursive: true, force: true });
+  await mkdir(join(root, 'dist'));
 
   await transpile(
     root,
@@ -228,7 +216,7 @@ async function build() {
     config,
     version,
   );
-  emitDeclarations(root, files);
+  await emitDeclarations(root, files);
   await config.onDone?.();
 
   const seconds = ((performance.now() - start) / 1000).toFixed(2);
