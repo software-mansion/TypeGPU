@@ -1,3 +1,4 @@
+import * as tinyest from 'tinyest';
 import { UnknownData } from '../data/dataTypes.ts';
 import { abstractFloat, abstractInt, bool, f32, i32 } from '../data/numeric.ts';
 import { isRef } from '../data/ref.ts';
@@ -18,16 +19,36 @@ import {
 import {
   asComptime,
   type ComptimeValue,
+  type FunctionScopeLayer,
   getOwnSnippet,
   type ResolutionCtx,
   type SelfResolvable,
   type WithComptimeValue,
 } from '../types.ts';
-import { WgslTypeError } from '../errors.ts';
+import { invariant, WgslTypeError } from '../errors.ts';
 import { $comptimeValueOf, $internal, $resolve } from '../shared/symbols.ts';
 import { DEV } from '../shared/env.ts';
 import { logger } from '../tgpuLogger.ts';
 import { stringifySnippet } from './stringifySnippet.ts';
+
+const { NodeTypeCatalog: NODE } = tinyest;
+
+export function isId(expr: unknown): expr is tinyest.Identifier {
+  return typeof expr === 'string' || (Array.isArray(expr) && expr[0] === NODE.identifier);
+}
+
+export function extractId(ident: tinyest.Identifier): string {
+  if (typeof ident === 'string') {
+    return ident;
+  }
+  return ident[1];
+}
+
+export function getFunctionScope(ctx: ResolutionCtx): FunctionScopeLayer {
+  const scope = ctx.topFunctionScope;
+  invariant(scope, 'Expected function scope to be present');
+  return scope;
+}
 
 export function numericLiteralToSnippet(value: number): Snippet {
   if (value >= 2 ** 63 || value < -(2 ** 63)) {

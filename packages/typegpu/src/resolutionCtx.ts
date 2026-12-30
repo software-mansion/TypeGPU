@@ -104,6 +104,24 @@ export type ResolutionCtxImplOptions = {
   readonly minify: boolean;
 };
 
+function findExternal(layer: FunctionScopeLayer, id: string): Snippet | undefined {
+  const cached = layer.externalSnippets.get(id);
+  if (cached) {
+    return cached;
+  }
+  if (!Object.hasOwn(layer.externalMap, id)) {
+    return undefined;
+  }
+
+  const external = layer.externalMap[id];
+  if (isNamable(external) && getName(external) === undefined) {
+    setName(external, id.replaceAll('.', '_'));
+  }
+  const snippet = coerceToSnippet(external);
+  layer.externalSnippets.set(id, snippet);
+  return snippet;
+}
+
 class ItemStateStackImpl implements ItemStateStack {
   private _stack: StackLayer[] = [];
   private _itemDepth = 0;
@@ -236,21 +254,7 @@ class ItemStateStackImpl implements ItemStateStack {
           return access();
         }
 
-        const cached = layer.externalSnippets.get(id);
-        if (cached) {
-          return cached;
-        }
-        if (Object.hasOwn(layer.externalMap, id)) {
-          const external = layer.externalMap[id];
-          if (isNamable(external) && getName(external) === undefined) {
-            setName(external, id.replaceAll('.', '_'));
-          }
-          const snippet = coerceToSnippet(external);
-          layer.externalSnippets.set(id, snippet);
-          return snippet;
-        }
-
-        return undefined;
+        return findExternal(layer, id);
       }
 
       if (layer?.type === 'blockScope') {

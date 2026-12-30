@@ -696,16 +696,8 @@ export class GlslGenerator extends WgslGenerator {
   #functionType: ShaderStage | 'normal' | undefined;
   #entryFnState: EntryFnState | undefined;
   #vertexOutPropToVarMap: Record<string, string> = {};
-  /**
-   * The function whose body is currently being generated, with the indices of its
-   * texture parameters by identifier.
-   */
-  #currentFn:
-    | {
-        readonly name: string;
-        readonly textureParams: Map<string, number>;
-      }
-    | undefined;
+  /** The function whose body is currently being generated */
+  #currentFn: FunctionDefinitionOptions | undefined;
   /**
    * For every helper function that samples one of its texture parameters, the sampler
    * that parameter is sampled with, keyed by function name and then by parameter index.
@@ -907,10 +899,13 @@ export class GlslGenerator extends WgslGenerator {
    */
   #pairTextureWithSampler(textureName: string, samplerName: string) {
     const currentFn = this.#currentFn;
-    const paramIdx = currentFn?.textureParams.get(textureName);
+    const paramIdx =
+      currentFn?.args.findIndex(
+        (arg) => arg.name === textureName && isTextureSchema(arg.decoratedType),
+      ) ?? -1;
     let pairs: Map<string | number, string>;
     let key: string | number;
-    if (currentFn && paramIdx !== undefined) {
+    if (currentFn && paramIdx !== -1) {
       let paramPairs = this.#textureParamSamplers.get(currentFn.name);
       if (!paramPairs) {
         paramPairs = new Map();
@@ -1559,14 +1554,7 @@ The generated shader will omit it, so its runtime side effects will not occur.`)
     const lastEntryFnState = this.#entryFnState;
     const lastFn = this.#currentFn;
     this.#functionType = options.functionType;
-    this.#currentFn = {
-      name: options.name,
-      textureParams: new Map(
-        options.args.flatMap((arg, idx) =>
-          isTextureSchema(arg.decoratedType) ? [[arg.name, idx] as const] : [],
-        ),
-      ),
-    };
+    this.#currentFn = options;
     if (options.functionType !== 'normal') {
       if (this.#entryFnState) {
         throw new Error('Cannot nest entry functions');
