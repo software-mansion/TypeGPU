@@ -139,6 +139,9 @@ export async function bundleWithTsdown(entryUrl: URL, outDir: URL): Promise<URL>
       entry: {
         [`${entryFileName}.tsdown`]: entryUrl.pathname,
       },
+      // We only measure JS. Newer versions of tsdown generate declarations by default when
+      // the tsconfig has `declaration: true`, and never free the TypeScript programs they create.
+      dts: false,
       noExternal: /.*/,
       alias: builtWorkspaceDeps,
     });
