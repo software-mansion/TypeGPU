@@ -129,6 +129,26 @@ function deserialize(data: Uint32Array, dataType: BaseData): unknown {
 }
 
 /**
+ * Returns the number of u32 words the log serializer writes for a value of the given type.
+ * Struct members and array elements are written back to back, with no alignment or trailing padding,
+ * so this can be less than `sizeOf(dataType) / 4`.
+ *
+ * @param dataType - The WGSL data type of the serialized value
+ */
+function serializedWordCount(dataType: BaseData): number {
+  if (isWgslStruct(dataType)) {
+    return Object.values(dataType.propTypes).reduce(
+      (acc: number, propType) => acc + serializedWordCount(propType),
+      0,
+    );
+  }
+  if (isWgslArray(dataType)) {
+    return dataType.elementCount * serializedWordCount(dataType.elementType);
+  }
+  return Math.ceil(sizeOf(dataType) / 4);
+}
+
+/**
  * Deserializes a list of elements from a Uint32Array buffer using provided type information.
  * If there is a string value among the type information, it is returned as is.
  *
@@ -141,7 +161,7 @@ function deserializeCompound(data: Uint32Array, dataTypes: (BaseData | string)[]
     if (!isWgslData(info)) {
       return info;
     }
-    const size = Math.ceil(sizeOf(info) / 4);
+    const size = serializedWordCount(info);
     const value = deserialize(data.subarray(index, index + size), info);
     index += size;
     return value;
