@@ -392,12 +392,16 @@ export function unify<T extends (BaseData | UnknownData)[] | []>(
  * Creates an error for when `unify(args, restrictTo)` fails, telling apart
  * arguments that aren't supported at all from arguments that are each supported,
  * but have no common type.
+ * Pass `strict` when the failed call was `unifyStrict`, so that arguments that are
+ * only supported through an implicit conversion are reported as unsupported.
  */
 export function signatureError(
   args: BaseData[],
   restrictTo: BaseData[],
+  strict = false,
 ): SignatureNotSupportedError {
-  const unsupported = args.filter((arg) => !unify([arg], restrictTo));
+  const unifyFn = strict ? unifyStrict : unify;
+  const unsupported = args.filter((arg) => !unifyFn([arg], restrictTo));
   return new SignatureNotSupportedError(args, restrictTo, unsupported);
 }
 
