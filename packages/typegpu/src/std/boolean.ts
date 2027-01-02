@@ -30,6 +30,7 @@ import {
   numericOrBooleanKind,
   assertEqualKinds,
   assertKind,
+  type ToBool,
 } from '../data/generalizeFn.ts';
 import {
   type AnyBooleanVecInstance,
@@ -122,16 +123,31 @@ export const allEq = dualImpl({
   sideEffects: false,
 });
 
-const cpuEq = <T extends AnyVecInstance>(lhs: T, rhs: T) => {
-  assertKind([lhs, rhs], numericOrBooleanKind);
-  assertEqualKinds(lhs, rhs);
-  return generalizeBoolFn((a, b) => a === b, [lhs, rhs]);
-};
+type Equatable = number | boolean | AnyVecInstance;
+type Orderable = number | AnyNumericVecInstance;
+
+/**
+ * Creates the CPU implementation of a component-wise comparison.
+ * `fn` is applied to each pair of components, or to the operands themselves if they're scalars.
+ */
+function cpuComparison<C extends Equatable>(
+  validKinds: typeof numericKind,
+  fn: (a: number, b: number) => boolean,
+) {
+  return <T extends C>(lhs: T, rhs: T): ToBool<T> => {
+    assertKind([lhs, rhs], validKinds);
+    assertEqualKinds(lhs, rhs);
+    return generalizeBoolFn(fn, [lhs, rhs]);
+  };
+}
+
+const cpuEq = cpuComparison<Equatable>(numericOrBooleanKind, (a, b) => a === b);
 
 /**
  * Checks **component-wise** whether `lhs == rhs`.
  * This function does **not** return `bool`, for that use-case, wrap the result in `all`, or use `allEq`.
  * @example
+ * eq(1, 1) // returns true
  * eq(vec2f(0.0, 1.0), vec2f(0.0, 2.0)) // returns vec2b(true, false)
  * eq(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(false, true, false)
  * all(eq(vec4i(4, 3, 2, 1), vec4i(4, 3, 2, 1))) // returns true
@@ -149,6 +165,7 @@ export const eq = dualImpl({
  * Checks **component-wise** whether `lhs != rhs`.
  * This function does **not** return `bool`, for that use-case, wrap the result in `any`.
  * @example
+ * ne(1, 1) // returns false
  * ne(vec2f(0.0, 1.0), vec2f(0.0, 2.0)) // returns vec2b(false, true)
  * ne(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(true, false, true)
  * any(ne(vec4i(4, 3, 2, 1), vec4i(4, 2, 2, 1))) // returns true
@@ -156,21 +173,16 @@ export const eq = dualImpl({
 export const ne = dualImpl({
   name: 'ne',
   signature: comparisonSignature(numericOrBooleanTypes),
-  normalImpl: <T extends AnyVecInstance>(lhs: T, rhs: T) => cpuNot(cpuEq(lhs, rhs)),
+  normalImpl: cpuComparison<Equatable>(numericOrBooleanKind, (a, b) => a !== b),
   codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '!=', rhs),
   sideEffects: false,
 });
-
-const cpuLt = <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => {
-  assertKind([lhs, rhs], numericKind);
-  assertEqualKinds(lhs, rhs);
-  return generalizeBoolFn((a, b) => a < b, [lhs, rhs]);
-};
 
 /**
  * Checks **component-wise** whether `lhs < rhs`.
  * This function does **not** return `bool`, for that use-case, wrap the result in `all`.
  * @example
+ * lt(1, 2) // returns true
  * lt(vec2f(0.0, 0.0), vec2f(0.0, 1.0)) // returns vec2b(false, true)
  * lt(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(true, false, false)
  * all(lt(vec4i(1, 2, 3, 4), vec4i(2, 3, 4, 5))) // returns true
@@ -178,7 +190,7 @@ const cpuLt = <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => {
 export const lt = dualImpl({
   name: 'lt',
   signature: comparisonSignature(numericTypes),
-  normalImpl: cpuLt,
+  normalImpl: cpuComparison<Orderable>(numericKind, (a, b) => a < b),
   codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '<', rhs),
   sideEffects: false,
 });
@@ -187,6 +199,7 @@ export const lt = dualImpl({
  * Checks **component-wise** whether `lhs <= rhs`.
  * This function does **not** return `bool`, for that use-case, wrap the result in `all`.
  * @example
+ * le(2, 2) // returns true
  * le(vec2f(0.0, 0.0), vec2f(0.0, 1.0)) // returns vec2b(true, true)
  * le(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(true, true, false)
  * all(le(vec4i(1, 2, 3, 4), vec4i(2, 3, 3, 5))) // returns true
@@ -194,8 +207,7 @@ export const lt = dualImpl({
 export const le = dualImpl({
   name: 'le',
   signature: comparisonSignature(numericTypes),
-  normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
-    cpuOr(cpuLt(lhs, rhs), cpuEq(lhs, rhs)),
+  normalImpl: cpuComparison<Orderable>(numericKind, (a, b) => a <= b),
   codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '<=', rhs),
   sideEffects: false,
 });
@@ -204,6 +216,7 @@ export const le = dualImpl({
  * Checks **component-wise** whether `lhs > rhs`.
  * This function does **not** return `bool`, for that use-case, wrap the result in `all`.
  * @example
+ * gt(1, 2) // returns false
  * gt(vec2f(0.0, 0.0), vec2f(0.0, 1.0)) // returns vec2b(false, false)
  * gt(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(false, false, true)
  * all(gt(vec4i(2, 3, 4, 5), vec4i(1, 2, 3, 4))) // returns true
@@ -211,8 +224,7 @@ export const le = dualImpl({
 export const gt = dualImpl({
   name: 'gt',
   signature: comparisonSignature(numericTypes),
-  normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) =>
-    cpuAnd(cpuNot(cpuLt(lhs, rhs)), cpuNot(cpuEq(lhs, rhs))),
+  normalImpl: cpuComparison<Orderable>(numericKind, (a, b) => a > b),
   codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '>', rhs),
   sideEffects: false,
 });
@@ -221,6 +233,7 @@ export const gt = dualImpl({
  * Checks **component-wise** whether `lhs >= rhs`.
  * This function does **not** return `bool`, for that use-case, wrap the result in `all`.
  * @example
+ * ge(2, 1) // returns true
  * ge(vec2f(0.0, 0.0), vec2f(0.0, 1.0)) // returns vec2b(true, false)
  * ge(vec3u(0, 1, 2), vec3u(2, 1, 0)) // returns vec3b(false, true, true)
  * all(ge(vec4i(2, 2, 4, 5), vec4i(1, 2, 3, 4))) // returns true
@@ -228,7 +241,7 @@ export const gt = dualImpl({
 export const ge = dualImpl({
   name: 'ge',
   signature: comparisonSignature(numericTypes),
-  normalImpl: <T extends AnyNumericVecInstance>(lhs: T, rhs: T) => cpuNot(cpuLt(lhs, rhs)),
+  normalImpl: cpuComparison<Orderable>(numericKind, (a, b) => a >= b),
   codegenImpl: (ctx, [lhs, rhs]) => ctx.gen.emitBinaryOp(lhs, '>=', rhs),
   sideEffects: false,
 });
